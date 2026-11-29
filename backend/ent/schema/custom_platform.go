@@ -58,20 +58,20 @@ func (CustomPlatform) Fields() []ent.Field {
 		field.Int("sort_order").
 			Default(0),
 
-		// icon_type: 图标类型，仅允许 builtin / url / data_url / letter
+		// icon_type: 图标类型，仅允许 builtin / lobehub / url / data_url / letter
 		field.String("icon_type").
 			MaxLen(16).
 			Default("letter").
 			Validate(func(s string) error {
 				switch s {
-				case "builtin", "url", "data_url", "letter":
+				case "builtin", "lobehub", "url", "data_url", "letter":
 					return nil
 				default:
 					return fmt.Errorf("icon_type %q is not supported", s)
 				}
 			}),
 
-		// icon_value: 图标值（内置图标名 / 外链 URL / data URL / 首字母）
+		// icon_value: 图标值（内置图标名 / LobeHub 图标名 / 外链 URL / data URL / 首字母）
 		field.Text("icon_value").
 			Default(""),
 

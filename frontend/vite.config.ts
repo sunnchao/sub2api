@@ -140,6 +140,11 @@ export default defineConfig(({ mode }) => {
               return 'vendor-stripe'
             }
 
+            // LobeHub 图标库仅在使用 lobehub 图标或配置自定义平台时按需加载。
+            if (id.includes('/@lobehub/icons-vue/')) {
+              return 'vendor-lobe-icons'
+            }
+
             // 其他小型第三方库合并
             return 'vendor-misc'
           }

@@ -164,6 +164,21 @@ func TestCustomPlatformServiceValidation(t *testing.T) {
 				Value: "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte("<svg/onload=alert(1)></svg>")),
 			}
 		}, "icon.value"},
+		{"empty lobehub icon", func(p *CustomPlatform) {
+			p.Icon = domain.PlatformIconSpec{Type: domain.PlatformIconTypeLobeHub, Value: "  "}
+		}, "icon.value"},
+		{"lobehub icon with whitespace", func(p *CustomPlatform) {
+			p.Icon = domain.PlatformIconSpec{Type: domain.PlatformIconTypeLobeHub, Value: "Open AI"}
+		}, "icon.value"},
+		{"lobehub icon path traversal", func(p *CustomPlatform) {
+			p.Icon = domain.PlatformIconSpec{Type: domain.PlatformIconTypeLobeHub, Value: "foo..bar"}
+		}, "icon.value"},
+		{"lobehub icon with slash", func(p *CustomPlatform) {
+			p.Icon = domain.PlatformIconSpec{Type: domain.PlatformIconTypeLobeHub, Value: "icons/openai"}
+		}, "icon.value"},
+		{"lobehub icon xss", func(p *CustomPlatform) {
+			p.Icon = domain.PlatformIconSpec{Type: domain.PlatformIconTypeLobeHub, Value: "<script>"}
+		}, "icon.value"},
 		{"no dialogue protocol", func(p *CustomPlatform) {
 			p.Profile.Modes[0].BaseURLs = map[string]string{APIProtocolEmbeddings: "https://api.example.com/v1"}
 		}, "multi_protocol.modes[0].base_urls"},
@@ -279,4 +294,41 @@ func TestCustomPlatformServiceConcurrentReloadAndClose(t *testing.T) {
 
 	svc.Close()
 	require.ErrorIs(t, cache.subCtx.Err(), context.Canceled)
+}
+
+func TestCustomPlatformServiceAcceptsLobeHubIcons(t *testing.T) {
+	t.Cleanup(domain.ResetDynamicPlatforms)
+	t.Cleanup(ResetDynamicProviderProfiles)
+
+	svc := NewCustomPlatformService(newFakeCustomPlatformRepo(), nil, nil)
+	ctx := context.Background()
+
+	validNames := []struct {
+		id    string
+		value string
+		want  string
+	}{
+		{"sf_one", " SiliconCloud ", "SiliconCloud"},
+		{"sf_two", "silicon-cloud", "silicon-cloud"},
+		{"sf_three", "DeepSeek:mono", "DeepSeek:mono"},
+		{"sf_four", "OpenAI.Color", "OpenAI.Color"},
+	}
+
+	for _, tc := range validNames {
+		p := newTestCustomPlatform(tc.id, "Platform "+tc.id)
+		p.Icon = domain.PlatformIconSpec{
+			Type:  domain.PlatformIconTypeLobeHub,
+			Value: tc.value,
+		}
+		created, err := svc.Create(ctx, p)
+		require.NoError(t, err, tc.value)
+		require.Equal(t, domain.PlatformIconTypeLobeHub, created.Icon.Type)
+		require.Equal(t, tc.want, created.Icon.Value)
+
+		spec, ok := domain.LookupPlatform(tc.id)
+		require.True(t, ok)
+		require.NotNil(t, spec.Icon)
+		require.Equal(t, domain.PlatformIconTypeLobeHub, spec.Icon.Type)
+		require.Equal(t, tc.want, spec.Icon.Value)
+	}
 }

@@ -8,7 +8,8 @@ import (
 )
 
 // PlatformIconSpec 描述自定义平台的图标来源。前端只会以安全的方式渲染：
-// builtin 走内置单色 SVG 白名单，url/data_url 走 <img>，letter 走首字母徽标。
+// builtin 走内置单色 SVG 白名单，lobehub 按 @lobehub/icons-vue 图标名加载，
+// url/data_url 走 <img>，letter 走首字母徽标。
 type PlatformIconSpec struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -16,6 +17,7 @@ type PlatformIconSpec struct {
 
 const (
 	PlatformIconTypeBuiltin = "builtin"
+	PlatformIconTypeLobeHub = "lobehub"
 	PlatformIconTypeURL     = "url"
 	PlatformIconTypeDataURL = "data_url"
 	PlatformIconTypeLetter  = "letter"

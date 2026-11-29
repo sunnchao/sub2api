@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { BUILTIN_PLATFORM_ICON_KEYS } from '@/constants/platformIcons'
@@ -166,5 +166,84 @@ describe('PlatformIcon custom platform rendering', () => {
     expect(wrapper.find('[data-testid="platform-icon-letter"]').exists()).toBe(false)
     expect(wrapper.find('svg').exists()).toBe(true)
     expect(wrapper.find('svg').attributes('viewBox')).toBe('0 0 24 24')
+  })
+
+  it('renders a local LobeHub icon by name or slug as an inline SVG', async () => {
+    const wrapper = mountCustom({
+      ...customBase,
+      id: 'sf_lobe',
+      display_name: 'SiliconFlow',
+      icon: { type: 'lobehub', value: 'SiliconCloud' }
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(wrapper.find('[data-testid="platform-icon-lobehub"]').exists()).toBe(true)
+      },
+      { timeout: 10000 }
+    )
+    const svg = wrapper.find('[data-testid="platform-icon-lobehub"]')
+    expect(svg.element.tagName.toLowerCase()).toBe('svg')
+    expect(wrapper.findAll('img, svg, [data-testid="platform-icon-letter"]')).toHaveLength(1)
+    wrapper.unmount()
+
+    const monoWrapper = mountCustom({
+      ...customBase,
+      id: 'sf_lobe_mono',
+      display_name: 'SiliconFlow Mono',
+      icon: { type: 'lobehub', value: 'silicon-cloud:mono' }
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(monoWrapper.find('[data-testid="platform-icon-lobehub"]').exists()).toBe(true)
+      },
+      { timeout: 10000 }
+    )
+    const monoSvg = monoWrapper.find('[data-testid="platform-icon-lobehub"]')
+    expect(monoSvg.attributes('fill')).toBe('currentColor')
+    monoWrapper.unmount()
+  })
+
+  it('falls back to CDN SVG then mono SVG then letter badge for unknown LobeHub icon names', async () => {
+    const wrapper = mountCustom({
+      ...customBase,
+      id: 'brand_new_ai',
+      display_name: 'BrandNewAI',
+      icon: { type: 'lobehub', value: 'BrandNewUpstreamAI' }
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(wrapper.find('[data-testid="platform-icon-lobehub-cdn"]').exists()).toBe(true)
+      },
+      { timeout: 10000 }
+    )
+    const img = wrapper.find('[data-testid="platform-icon-lobehub-cdn"]')
+    expect(img.attributes('src')).toContain('/icons/brandnewupstreamai-color.svg')
+
+    await img.trigger('error')
+    expect(wrapper.find('[data-testid="platform-icon-lobehub-cdn"]').attributes('src')).toContain(
+      '/icons/brandnewupstreamai.svg'
+    )
+
+    await wrapper.find('[data-testid="platform-icon-lobehub-cdn"]').trigger('error')
+    expect(wrapper.find('[data-testid="platform-icon-lobehub-cdn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="platform-icon-letter"]').text()).toBe('B')
+    wrapper.unmount()
+  })
+
+  it('rejects unsafe LobeHub icon values and falls back to the letter badge', () => {
+    const wrapper = mountCustom({
+      ...customBase,
+      id: 'bad_lobe',
+      display_name: 'Unsafe Lobe',
+      icon: { type: 'lobehub', value: '<script>' }
+    })
+
+    expect(wrapper.find('[data-testid="platform-icon-lobehub"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="platform-icon-lobehub-cdn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="platform-icon-letter"]').text()).toBe('U')
+    wrapper.unmount()
   })
 })

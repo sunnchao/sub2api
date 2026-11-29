@@ -134,6 +134,18 @@ func TestCustomPlatformHandlerCreateAndList(t *testing.T) {
 	require.NotEmpty(t, payload.Data.Builtin)
 	require.Len(t, payload.Data.Custom, 1)
 	require.Equal(t, "siliconflow", payload.Data.Custom[0].ID)
+
+	lobePayload := validCustomPlatformPayload("openrouter")
+	lobePayload["display_name"] = "OpenRouter"
+	lobePayload["icon"] = map[string]any{"type": "lobehub", "value": "OpenRouter"}
+	lobeRec := performJSON(r, http.MethodPost, "/api/v1/admin/custom-platforms", lobePayload)
+	require.Equal(t, http.StatusCreated, lobeRec.Code, lobeRec.Body.String())
+	var createdResp struct {
+		Data service.CustomPlatform `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(lobeRec.Body.Bytes(), &createdResp))
+	require.Equal(t, domain.PlatformIconTypeLobeHub, createdResp.Data.Icon.Type)
+	require.Equal(t, "OpenRouter", createdResp.Data.Icon.Value)
 }
 
 func TestCustomPlatformHandlerRejectsInvalidPayload(t *testing.T) {

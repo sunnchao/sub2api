@@ -299,8 +299,11 @@ func (s *CustomPlatformService) refresh(ctx context.Context) error {
 var (
 	customPlatformIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
 	customPlatformModePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-	svgEventHandlerPattern    = regexp.MustCompile(`(?i)(?:^|[\s/])on[a-z]+\s*=`)
-	builtinIconKeys           = map[string]struct{}{
+	// LobeHub 图标名（支持组件 ID 如 SiliconCloud、docsUrl 如 silicon-cloud，
+	// 以及可选的 :color / :mono 或 .Color / .Mono 风格后缀）。
+	lobeHubIconNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+	svgEventHandlerPattern = regexp.MustCompile(`(?i)(?:^|[\s/])on[a-z]+\s*=`)
+	builtinIconKeys        = map[string]struct{}{
 		"cloud": {}, "cube": {}, "bolt": {}, "spark": {}, "server": {}, "globe": {}, "brain": {}, "leaf": {},
 	}
 	reservedCustomPlatformIDs = map[string]struct{}{
@@ -361,6 +364,10 @@ func normalizeCustomPlatformIcon(icon domain.PlatformIconSpec) (domain.PlatformI
 	case domain.PlatformIconTypeBuiltin:
 		if _, ok := builtinIconKeys[icon.Value]; !ok {
 			return icon, customPlatformValidationError("icon.value", "unknown builtin icon %q", icon.Value)
+		}
+	case domain.PlatformIconTypeLobeHub:
+		if !lobeHubIconNamePattern.MatchString(icon.Value) || strings.Contains(icon.Value, "..") {
+			return icon, customPlatformValidationError("icon.value", "lobehub icon name must be 1-64 characters of letters, digits, ., -, _ or :")
 		}
 	case domain.PlatformIconTypeURL:
 		if len(icon.Value) > 2048 {

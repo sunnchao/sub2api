@@ -1,7 +1,17 @@
 <template>
+  <!-- Custom platform: LobeHub icon by name -->
+  <LobeHubIcon
+    v-if="lobeHubIconName && !lobeHubError"
+    :name="lobeHubIconName"
+    :size="pixelSize"
+    :svg-class="sizeClass"
+    :img-class="`${sizeClass} rounded object-contain`"
+    :alt="iconAlt"
+    @error="lobeHubError = true"
+  />
   <!-- Custom platform: URL / data URL icon -->
   <img
-    v-if="imageUrl && !imageError"
+    v-else-if="imageUrl && !imageError"
     :src="imageUrl"
     :alt="iconAlt"
     :class="[sizeClass, 'rounded object-contain']"
@@ -131,7 +141,9 @@ import {
   type BuiltinPlatformIconKey
 } from '@/constants/platformIcons'
 import { platformBadgeClass, platformIconClass } from '@/utils/platformColors'
+import { isValidLobeHubIconName } from '@/utils/lobeIcons'
 import { sanitizeUrl } from '@/utils/url'
+import LobeHubIcon from './LobeHubIcon.vue'
 
 interface Props {
   platform?: GroupPlatform
@@ -147,6 +159,17 @@ const FALLBACK_ICON_PATH =
 
 const spec = computed(() => getPlatformSpec(props.platform))
 const iconSpec = computed(() => spec.value?.icon)
+
+const lobeHubIconName = computed(() => {
+  const icon = iconSpec.value
+  if (!icon || icon.type !== 'lobehub') return ''
+  return isValidLobeHubIconName(icon.value) ? icon.value.trim() : ''
+})
+
+const lobeHubError = ref(false)
+watch(lobeHubIconName, () => {
+  lobeHubError.value = false
+})
 
 const imageUrl = computed(() => {
   const icon = iconSpec.value
@@ -167,7 +190,7 @@ const letterSource = computed(() => {
   const icon = iconSpec.value
   const current = spec.value
   if (icon?.type === 'letter') return icon.value || current?.display_name || String(props.platform || '')
-  if (icon?.type === 'url' || icon?.type === 'data_url') {
+  if (icon?.type === 'url' || icon?.type === 'data_url' || icon?.type === 'lobehub') {
     return current?.display_name || String(props.platform || '')
   }
   if (!icon && current?.custom) return current.display_name || String(props.platform || '')
@@ -183,6 +206,16 @@ const genericIconPath = computed(() => {
   const icon = iconSpec.value
   if (icon?.type !== 'builtin') return ''
   return BUILTIN_PLATFORM_ICON_PATHS[icon.value as BuiltinPlatformIconKey] ?? BUILTIN_PLATFORM_ICON_PATHS.globe
+})
+
+const pixelSize = computed(() => {
+  const sizes = {
+    xs: 12,
+    sm: 14,
+    md: 16,
+    lg: 20
+  }
+  return sizes[props.size]
 })
 
 const sizeClass = computed(() => {

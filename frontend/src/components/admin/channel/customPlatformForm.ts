@@ -15,6 +15,7 @@ import {
   type PlatformColorPresetName
 } from '@/utils/platformColors'
 import { BUILTIN_PLATFORM_ICON_KEYS } from '@/constants/platformIcons'
+import { isValidLobeHubIconName } from '@/utils/lobeIcons'
 
 export { BUILTIN_PLATFORM_ICON_KEYS }
 
@@ -310,6 +311,11 @@ export function validateIconValue(iconType: PlatformIconType, value: string): st
     return (BUILTIN_PLATFORM_ICON_KEYS as readonly string[]).includes(trimmed)
       ? null
       : 'admin.customPlatforms.errors.iconBuiltinInvalid'
+  }
+  if (iconType === 'lobehub') {
+    return isValidLobeHubIconName(trimmed)
+      ? null
+      : 'admin.customPlatforms.errors.iconLobeHubInvalid'
   }
   if (iconType === 'url') {
     if (trimmed.length === 0) {

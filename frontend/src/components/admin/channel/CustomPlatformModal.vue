@@ -121,7 +121,7 @@
                   :key="tab"
                   type="button"
                   :data-testid="`icon-tab-${tab}`"
-                  class="flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+                  class="flex-1 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors"
                   :class="
                     form.icon_type === tab
                       ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-600 dark:text-white'
@@ -134,8 +134,139 @@
               </div>
             </div>
 
+            <!-- LobeHub icon -->
+            <div v-if="form.icon_type === 'lobehub'" class="space-y-3">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <label class="input-label mb-0" for="custom-platform-icon-lobehub">
+                    {{ t('admin.customPlatforms.form.iconLobeHub') }}
+                  </label>
+                  <a
+                    href="https://lobehub.com/icons"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                  >
+                    {{ t('admin.customPlatforms.form.iconLobeHubBrowse') }} ↗
+                  </a>
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-2">
+                  <div class="relative min-w-[200px] flex-1">
+                    <input
+                      id="custom-platform-icon-lobehub"
+                      v-model="form.icon_value"
+                      data-testid="custom-platform-icon-value"
+                      type="text"
+                      class="input font-mono pr-8"
+                      :class="errors.icon && 'input-error'"
+                      :placeholder="t('admin.customPlatforms.form.iconLobeHubPlaceholder')"
+                      autocomplete="off"
+                    />
+                    <button
+                      v-if="form.icon_value"
+                      type="button"
+                      data-testid="lobehub-icon-clear"
+                      :title="t('admin.customPlatforms.form.iconLobeHubClear')"
+                      class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                      @click="form.icon_value = ''"
+                    >
+                      <Icon name="x" size="xs" />
+                    </button>
+                  </div>
+                  <div
+                    v-if="showLobeHubVariantToggle"
+                    class="inline-flex rounded-lg bg-gray-100 p-0.5 dark:bg-dark-700"
+                  >
+                    <button
+                      type="button"
+                      data-testid="lobehub-variant-color"
+                      class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
+                      :class="
+                        lobeHubCurrentVariant !== 'mono'
+                          ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-600 dark:text-white'
+                          : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                      "
+                      @click="setLobeHubVariant('color')"
+                    >
+                      {{ t('admin.customPlatforms.form.iconLobeHubVariantColor') }}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lobehub-variant-mono"
+                      class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
+                      :class="
+                        lobeHubCurrentVariant === 'mono'
+                          ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-600 dark:text-white'
+                          : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                      "
+                      @click="setLobeHubVariant('mono')"
+                    >
+                      {{ t('admin.customPlatforms.form.iconLobeHubVariantMono') }}
+                    </button>
+                  </div>
+                </div>
+                <p
+                  v-if="resolvedLobeHub?.meta"
+                  data-testid="lobehub-icon-matched"
+                  class="mt-1 text-xs text-emerald-600 dark:text-emerald-400"
+                >
+                  {{ t('admin.customPlatforms.form.iconLobeHubMatched', { name: resolvedLobeHub.meta.fullTitle }) }}
+                </p>
+                <p
+                  v-else-if="form.icon_value.trim() && isValidLobeHubIconName(form.icon_value) && lobeRegistry"
+                  data-testid="lobehub-icon-cdn-hint"
+                  class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+                >
+                  {{ t('admin.customPlatforms.form.iconLobeHubCdnFallback') }}
+                </p>
+                <p v-else class="input-hint">{{ t('admin.customPlatforms.form.iconLobeHubHint') }}</p>
+              </div>
+
+              <div
+                v-if="lobeLoading"
+                class="rounded-xl border border-gray-200 px-3 py-4 text-center text-xs text-gray-500 dark:border-dark-700 dark:text-dark-400"
+              >
+                {{ t('admin.customPlatforms.form.iconLobeHubLoading') }}
+              </div>
+              <div
+                v-else-if="lobeRegistry && lobePickerItems.length"
+                data-testid="lobehub-icon-picker"
+                class="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-gray-200 p-2 dark:border-dark-700 sm:grid-cols-3"
+              >
+                <button
+                  v-for="item in lobePickerItems"
+                  :key="item.id"
+                  type="button"
+                  :data-testid="`lobehub-icon-option-${item.id}`"
+                  :title="item.fullTitle"
+                  class="flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors"
+                  :class="
+                    resolvedLobeHub?.meta?.id === item.id
+                      ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                      : 'border-transparent bg-gray-50 text-gray-700 hover:border-gray-300 hover:bg-white dark:bg-dark-800/60 dark:text-gray-200 dark:hover:border-dark-500'
+                  "
+                  @click="selectLobeHubIcon(item.id)"
+                >
+                  <component
+                    :is="lobePickerComponent(item.id)"
+                    v-if="lobePickerComponent(item.id)"
+                    :size="18"
+                    class="h-[18px] w-[18px] flex-shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span class="truncate font-mono">{{ item.id }}</span>
+                </button>
+              </div>
+              <p
+                v-else-if="lobeRegistry"
+                class="rounded-xl border border-dashed border-gray-200 px-3 py-3 text-xs text-gray-500 dark:border-dark-700 dark:text-dark-400"
+              >
+                {{ t('admin.customPlatforms.form.iconLobeHubNoMatch') }}
+              </p>
+            </div>
+
             <!-- Upload -->
-            <div v-if="form.icon_type === 'data_url'" class="space-y-2">
+            <div v-else-if="form.icon_type === 'data_url'" class="space-y-2">
               <input
                 ref="iconFileInput"
                 data-testid="custom-platform-icon-file"
@@ -259,8 +390,16 @@
                 class="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl border text-lg font-semibold"
                 :class="presetBadgeClass(form.color_preset)"
               >
+                <LobeHubIcon
+                  v-if="previewLobeHubName && !previewFailed"
+                  :name="previewLobeHubName"
+                  :size="28"
+                  svg-class="h-7 w-7"
+                  img-class="h-7 w-7 object-contain"
+                  @error="previewFailed = true"
+                />
                 <img
-                  v-if="previewImage && !previewFailed"
+                  v-else-if="previewImage && !previewFailed"
                   :src="previewImage"
                   alt=""
                   referrerpolicy="no-referrer"
@@ -697,10 +836,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Toggle from '@/components/common/Toggle.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import LobeHubIcon from '@/components/common/LobeHubIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import {
   create as createCustomPlatform,
@@ -710,6 +850,16 @@ import {
 } from '@/api/admin/customPlatforms'
 import type { PlatformIconType } from '@/constants/platformCatalog'
 import { BUILTIN_PLATFORM_ICON_PATHS } from '@/constants/platformIcons'
+import {
+  applyLobeHubIconVariant,
+  getLoadedLobeHubRegistry,
+  isValidLobeHubIconName,
+  loadLobeHubIcons,
+  parseLobeHubIconValue,
+  resolveLobeHubIcon,
+  searchLobeHubIcons,
+  type LobeHubIconRegistry
+} from '@/utils/lobeIcons'
 import { sanitizeUrl } from '@/utils/url'
 import {
   BUILTIN_PLATFORM_ICON_KEYS,
@@ -753,7 +903,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const ICON_TABS: PlatformIconType[] = ['data_url', 'url', 'builtin', 'letter']
+const ICON_TABS: PlatformIconType[] = ['lobehub', 'data_url', 'url', 'builtin', 'letter']
 
 const form = reactive<CustomPlatformFormState>(createEmptyCustomPlatformForm())
 const errors = ref<CustomPlatformFormErrors>({})
@@ -765,6 +915,20 @@ const previewFailed = ref(false)
 const litellmProviders = ref<string[]>([])
 const providersLoaded = ref(false)
 const iconFileInput = ref<HTMLInputElement | null>(null)
+const lobeRegistry = shallowRef<LobeHubIconRegistry | null>(getLoadedLobeHubRegistry())
+const lobeLoading = ref(false)
+
+async function ensureLobeIconsLoaded() {
+  if (lobeRegistry.value || lobeLoading.value) return
+  lobeLoading.value = true
+  try {
+    lobeRegistry.value = await loadLobeHubIcons()
+  } catch {
+    // 图标库加载失败时仍允许直接填写名称走 CDN 兜底。
+  } finally {
+    lobeLoading.value = false
+  }
+}
 
 const creating = computed(() => !props.platform)
 const existingCustomIds = computed(() =>
@@ -783,13 +947,37 @@ const dialogueProtocols = computed<CustomPlatformProtocolKey[]>(() =>
   CUSTOM_PLATFORM_DIALOGUE_PROTOCOL_KEYS.filter(key => form.protocols[key])
 )
 const errorList = computed(() => [...new Set(Object.values(errors.value))])
+const previewLobeHubName = computed(() => {
+  if (form.icon_type !== 'lobehub') return ''
+  if (validateIconValue('lobehub', form.icon_value) !== null) return ''
+  return form.icon_value.trim()
+})
+const resolvedLobeHub = computed(() => {
+  if (form.icon_type !== 'lobehub' || !lobeRegistry.value) return null
+  return resolveLobeHubIcon(lobeRegistry.value, form.icon_value)
+})
+const lobeHubCurrentVariant = computed(() => parseLobeHubIconValue(form.icon_value).variant)
+const showLobeHubVariantToggle = computed(() => {
+  if (form.icon_type !== 'lobehub') return false
+  if (resolvedLobeHub.value?.meta) return resolvedLobeHub.value.meta.hasColor
+  return isValidLobeHubIconName(form.icon_value)
+})
+const lobePickerItems = computed(() => {
+  if (!lobeRegistry.value) return []
+  return searchLobeHubIcons(lobeRegistry.value, form.icon_value, 36)
+})
+function lobePickerComponent(id: string) {
+  const entry = lobeRegistry.value?.components[id]
+  if (!entry) return null
+  return lobeHubCurrentVariant.value === 'mono' ? entry.mono : (entry.color ?? entry.mono)
+}
 const previewImage = computed(() => {
   if (form.icon_type !== 'url' && form.icon_type !== 'data_url') return ''
   if (validateIconValue(form.icon_type, form.icon_value) !== null) return ''
   return sanitizeUrl(form.icon_value, { allowRelative: true, allowDataUrl: true }) ?? ''
 })
 const previewLetter = computed(() => {
-  const explicit = [...form.icon_value.trim()][0]
+  const explicit = form.icon_type === 'letter' ? [...form.icon_value.trim()][0] : undefined
   const first = [...form.display_name.trim()][0]
   return explicit ?? first ?? 'A'
 })
@@ -808,6 +996,9 @@ function resetForm() {
   formError.value = ''
   previewFailed.value = false
   advancedOpen.value = Boolean(form.extra_modes.length || form.protocol_rules.length)
+  if (form.icon_type === 'lobehub') {
+    void ensureLobeIconsLoaded()
+  }
 }
 
 async function loadProviders() {
@@ -848,13 +1039,32 @@ watch(
 )
 
 function selectIconType(type: PlatformIconType) {
+  const prev = form.icon_type
   form.icon_type = type
   if (type === 'builtin' && !(BUILTIN_PLATFORM_ICON_KEYS as readonly string[]).includes(form.icon_value)) {
     form.icon_value = BUILTIN_PLATFORM_ICON_KEYS[0]
   }
   if (type === 'letter') {
-    form.icon_value = form.icon_value.trim().slice(0, 2)
+    form.icon_value = prev === 'data_url' || prev === 'url' ? '' : form.icon_value.trim().slice(0, 2)
   }
+  if (type === 'lobehub') {
+    if (prev === 'data_url' || prev === 'url' || prev === 'builtin') {
+      form.icon_value = ''
+    }
+    void ensureLobeIconsLoaded()
+  }
+  previewFailed.value = false
+}
+
+function selectLobeHubIcon(id: string) {
+  const meta = lobeRegistry.value?.byId.get(id)
+  const keepMono = lobeHubCurrentVariant.value === 'mono' && Boolean(meta?.hasColor)
+  form.icon_value = keepMono ? `${id}:mono` : id
+  previewFailed.value = false
+}
+
+function setLobeHubVariant(variant: 'color' | 'mono') {
+  form.icon_value = applyLobeHubIconVariant(form.icon_value, variant)
   previewFailed.value = false
 }
 

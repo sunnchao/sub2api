@@ -12,9 +12,9 @@ import builtinCatalog from './platformCatalog.builtin.json'
 export type PlatformGateway = 'anthropic' | 'openai' | 'gemini' | 'antigravity'
 export type ProviderRouting = 'by_inbound' | 'by_model'
 export type ProviderNativeProtocol = 'chat_completions' | 'anthropic' | 'responses'
-export type PlatformIconType = 'builtin' | 'url' | 'data_url' | 'letter'
+export type PlatformIconType = 'builtin' | 'lobehub' | 'url' | 'data_url' | 'letter'
 
-/** 自定义平台图标来源；value 的含义随 type 变化（内置图标 key / URL / data URL / 首字母）。 */
+/** 自定义平台图标来源；value 的含义随 type 变化（内置图标 key / LobeHub 图标名 / URL / data URL / 首字母）。 */
 export interface PlatformIconSpec {
   type: PlatformIconType
   value: string

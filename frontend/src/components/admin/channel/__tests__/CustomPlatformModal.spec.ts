@@ -448,4 +448,103 @@ describe('CustomPlatformModal', () => {
     })
     wrapper.unmount()
   })
+
+  it('supports picking and referencing a LobeHub icon by name with color/mono toggle and live preview', async () => {
+    const wrapper = mountModal()
+    await fillMinimumValidForm(wrapper)
+    await wrapper.get('[data-testid="icon-tab-lobehub"]').trigger('click')
+
+    // Picker lazily loads popular icons and allows selecting SiliconCloud
+    await vi.waitFor(
+      () => {
+        expect(wrapper.find('[data-testid="lobehub-icon-option-SiliconCloud"]').exists()).toBe(true)
+      },
+      { timeout: 10000 }
+    )
+    await wrapper.get('[data-testid="lobehub-icon-option-SiliconCloud"]').trigger('click')
+
+    expect(
+      wrapper.get<HTMLInputElement>('[data-testid="custom-platform-icon-value"]').element.value
+    ).toBe('SiliconCloud')
+    expect(wrapper.find('[data-testid="lobehub-icon-matched"]').exists()).toBe(true)
+    await vi.waitFor(
+      () => {
+        expect(
+          wrapper.find('[data-testid="custom-platform-preview"] [data-testid="platform-icon-lobehub"]').exists()
+        ).toBe(true)
+      },
+      { timeout: 10000 }
+    )
+
+    // Switch to mono variant and submit
+    await wrapper.get('[data-testid="lobehub-variant-mono"]').trigger('click')
+    expect(
+      wrapper.get<HTMLInputElement>('[data-testid="custom-platform-icon-value"]').element.value
+    ).toBe('SiliconCloud:mono')
+
+    await submit(wrapper)
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createMock.mock.calls[0][0].icon).toEqual({
+      type: 'lobehub',
+      value: 'SiliconCloud:mono'
+    })
+    wrapper.unmount()
+  })
+
+  it('validates LobeHub icon names and rejects empty or unsafe inputs', async () => {
+    const wrapper = mountModal()
+    await fillMinimumValidForm(wrapper)
+    await wrapper.get('[data-testid="icon-tab-lobehub"]').trigger('click')
+
+    await submit(wrapper)
+    expect(createMock).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="custom-platform-error-icon"]').text()).toBe(
+      'admin.customPlatforms.errors.iconLobeHubInvalid'
+    )
+
+    await wrapper.get('[data-testid="custom-platform-icon-value"]').setValue('bad..name')
+    await submit(wrapper)
+    expect(createMock).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="custom-platform-error-icon"]').text()).toBe(
+      'admin.customPlatforms.errors.iconLobeHubInvalid'
+    )
+
+    await wrapper.get('[data-testid="custom-platform-icon-value"]').setValue('open-router')
+    expect(wrapper.find('[data-testid="custom-platform-error-icon"]').exists()).toBe(false)
+    await submit(wrapper)
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createMock.mock.calls[0][0].icon).toEqual({
+      type: 'lobehub',
+      value: 'open-router'
+    })
+    wrapper.unmount()
+  })
+
+  it('roundtrips an existing platform configured with a LobeHub icon', async () => {
+    const lobePlatform: CustomPlatformAdmin = {
+      ...existingPlatform,
+      icon: { type: 'lobehub', value: 'OpenRouter' }
+    }
+    const wrapper = mountModal({ platform: lobePlatform, customIds: ['siliconflow'] })
+
+    expect(
+      wrapper.get<HTMLInputElement>('[data-testid="custom-platform-icon-value"]').element.value
+    ).toBe('OpenRouter')
+    await vi.waitFor(
+      () => {
+        expect(
+          wrapper.find('[data-testid="custom-platform-preview"] [data-testid="platform-icon-lobehub"]').exists()
+        ).toBe(true)
+      },
+      { timeout: 10000 }
+    )
+
+    await submit(wrapper)
+    expect(updateMock).toHaveBeenCalledTimes(1)
+    expect(updateMock.mock.calls[0][1].icon).toEqual({
+      type: 'lobehub',
+      value: 'OpenRouter'
+    })
+    wrapper.unmount()
+  })
 })
