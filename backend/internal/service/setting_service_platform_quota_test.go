@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
@@ -60,6 +61,36 @@ func newSettingServiceForPlatformQuotaTest(seed map[string]string) *SettingServi
 	return NewSettingService(repo, &config.Config{})
 }
 
+func TestPlatformQuotaDefaultsUseRuntimePlatformCatalog(t *testing.T) {
+	ctx := context.Background()
+	svc := newSettingServiceForPlatformQuotaTest(nil)
+	previous := domain.DynamicPlatforms()
+	t.Cleanup(func() { require.NoError(t, domain.SetDynamicPlatforms(previous)) })
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{
+		{ID: "hunyuan", DisplayName: "Hunyuan"},
+	}))
+
+	t.Run("system defaults", func(t *testing.T) {
+		settings := &SystemSettings{DefaultPlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+			"hunyuan": {DailyLimitUSD: floatPtrPQ(10)},
+		}}
+		require.NoError(t, svc.UpdateSettings(ctx, settings))
+		quotas, err := svc.GetDefaultPlatformQuotas(ctx)
+		require.NoError(t, err)
+		require.Equal(t, settings.DefaultPlatformQuotas["hunyuan"], quotas["hunyuan"])
+	})
+
+	t.Run("auth source defaults", func(t *testing.T) {
+		authDefaults := &AuthSourceDefaultSettings{Email: ProviderDefaultGrantSettings{
+			PlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+				"hunyuan": {WeeklyLimitUSD: floatPtrPQ(0)},
+			},
+		}}
+		require.NoError(t, svc.UpdateSettingsWithAuthSourceDefaults(ctx, &SystemSettings{}, authDefaults))
+		require.Equal(t, authDefaults.Email.PlatformQuotas, svc.GetAuthSourcePlatformQuotas(ctx, "email"))
+	})
+}
+
 func TestGetDefaultPlatformQuotas_ReturnsAllowedPlatforms(t *testing.T) {
 	zero := 0.0
 	svc := newSettingServiceForPlatformQuotaTest(map[string]string{
@@ -71,7 +102,7 @@ func TestGetDefaultPlatformQuotas_ReturnsAllowedPlatforms(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	// 必须包含全部允许 platform key（补齐契约）
-	for _, platform := range AllowedQuotaPlatforms {
+	for _, platform := range AllowedQuotaPlatforms() {
 		if _, ok := got[platform]; !ok {
 			t.Errorf("missing platform key: %q", platform)
 		}
@@ -172,7 +203,7 @@ func TestSystemPlatformQuotas_WriteReadRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 平台补齐契约：无论写了几个 platform，读回必须含全部允许平台
-	for _, p := range AllowedQuotaPlatforms {
+	for _, p := range AllowedQuotaPlatforms() {
 		if _, ok := got[p]; !ok {
 			t.Errorf("allowed-platform contract violated: missing platform %q", p)
 		}
@@ -216,13 +247,13 @@ func TestSystemPlatformQuotas_EmptyMapClearsAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 全部允许平台 key 仍然存在（补齐契约）
-	for _, p := range AllowedQuotaPlatforms {
+	for _, p := range AllowedQuotaPlatforms() {
 		if _, ok := got[p]; !ok {
 			t.Errorf("allowed-platform contract violated after empty write: missing %q", p)
 		}
 	}
 	// 所有字段 nil（全部已清空）
-	for _, p := range AllowedQuotaPlatforms {
+	for _, p := range AllowedQuotaPlatforms() {
 		pq := got[p]
 		if pq == nil {
 			continue

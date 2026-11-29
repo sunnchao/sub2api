@@ -85,7 +85,7 @@ func legacyIsConcreteRequestPlatform(platform string) bool {
 }
 
 func TestPlatformListDerivedListsMatchLegacy(t *testing.T) {
-	require.Equal(t, legacyAllPlatforms, AllowedQuotaPlatforms)
+	require.Equal(t, legacyAllPlatforms, AllowedQuotaPlatforms())
 	require.Equal(t, legacySchedulerSnapshotPlatforms, schedulerSnapshotPlatforms())
 	require.Equal(t, legacyCompositeMatchingPlatforms, matchingPlatforms(PlatformComposite))
 	require.Equal(t, []string{PlatformKimi}, matchingPlatforms(PlatformKimi))
@@ -103,6 +103,7 @@ func TestPlatformListDerivedPredicatesMatchLegacy(t *testing.T) {
 	for _, platform := range platformProbeValues {
 		require.Equal(t, legacyIsCNProvider(platform), IsCNProvider(platform), platform)
 		require.Equal(t, legacyIsConcreteRequestPlatform(platform), isConcreteRequestPlatform(platform), platform)
+		require.Equal(t, legacyIsConcreteRequestPlatform(platform), IsAllowedQuotaPlatform(platform), platform)
 		require.Equal(t, legacyNormalizeOpenAICompatiblePlatform(platform), NormalizeOpenAICompatiblePlatform(platform), platform)
 		require.Equal(t, legacyIsOpenAICompatible(platform), (&Account{Platform: platform}).IsOpenAICompatible(), platform)
 		for _, accountType := range platformProbeAccountTypes {

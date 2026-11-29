@@ -151,7 +151,9 @@ func IsMultiProtocolAPIKeyProvider(platform string) bool {
 
 // AllowedQuotaPlatforms 是允许设置 user × platform quota 的平台列表：全部已登记的
 // 具体平台（domain/platforms.go），ent/schema/user_platform_quota.go 的校验同源。
-var AllowedQuotaPlatforms = domain.ConcretePlatformIDs()
+func AllowedQuotaPlatforms() []string {
+	return domain.ConcretePlatformIDs()
+}
 
 // AllowedSchedulingThresholdPlatforms 是允许设置账号自动停调阈值的平台列表。
 // openai/anthropic/grok 有原生用量窗口；kimi/zhipu/minimax 的 Coding Plan 同样暴露
@@ -170,12 +172,7 @@ var AllowedSchedulingThresholdPlatforms = []string{
 
 // IsAllowedQuotaPlatform 报告 s 是否为合法的 quota platform 标识。
 func IsAllowedQuotaPlatform(s string) bool {
-	for _, p := range AllowedQuotaPlatforms {
-		if p == s {
-			return true
-		}
-	}
-	return false
+	return domain.IsConcretePlatform(s)
 }
 
 // Account type constants

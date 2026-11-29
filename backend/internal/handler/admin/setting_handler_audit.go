@@ -863,7 +863,7 @@ func equalAccountSchedulingThresholds(before, after map[string]int) bool {
 }
 
 func equalPlatformQuotaSettings(before, after map[string]*service.DefaultPlatformQuotaSetting) bool {
-	for _, platform := range service.AllowedQuotaPlatforms {
+	for _, platform := range service.AllowedQuotaPlatforms() {
 		b := before[platform]
 		a := after[platform]
 		if !equalNullableFloat(slotOf(b, "daily"), slotOf(a, "daily")) {

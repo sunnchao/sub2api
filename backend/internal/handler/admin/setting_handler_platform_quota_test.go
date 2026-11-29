@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -172,13 +173,19 @@ func TestSettingHandler_AuthSourcePlatformQuotas_PutGetRoundTrip(t *testing.T) {
 	}
 	svc := service.NewSettingService(repo, &config.Config{Default: config.DefaultConfig{UserConcurrency: 5}})
 	handler := NewSettingHandler(svc, nil, nil, nil, nil, nil, nil)
+	previous := domain.DynamicPlatforms()
+	t.Cleanup(func() { require.NoError(t, domain.SetDynamicPlatforms(previous)) })
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{
+		{ID: "hunyuan", DisplayName: "Hunyuan"},
+	}))
 
-	// PUT：发 email platform quota（openai monthly=20）
 	putBody := map[string]any{
+		"default_platform_quotas": map[string]any{
+			"hunyuan": map[string]any{"daily": 10},
+		},
 		"auth_source_default_email_platform_quotas": map[string]any{
-			"openai": map[string]any{
-				"monthly": 20,
-			},
+			"openai":  map[string]any{"monthly": 20},
+			"hunyuan": map[string]any{"weekly": 0},
 		},
 	}
 	rawBody, err := json.Marshal(putBody)
@@ -189,7 +196,7 @@ func TestSettingHandler_AuthSourcePlatformQuotas_PutGetRoundTrip(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings", bytes.NewReader(rawBody))
 	c.Request.Header.Set("Content-Type", "application/json")
 	handler.UpdateSettings(c)
-	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	// 验证 DB 中写入了 JSON key
 	jsonKey := service.SettingKeyAuthSourcePlatformQuotas("email")
@@ -207,8 +214,16 @@ func TestSettingHandler_AuthSourcePlatformQuotas_PutGetRoundTrip(t *testing.T) {
 	data, ok := resp.Data.(map[string]any)
 	require.True(t, ok)
 
+	globalQuotas, ok := data["default_platform_quotas"].(map[string]any)
+	require.True(t, ok)
+	globalHunyuan, ok := globalQuotas["hunyuan"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, float64(10), globalHunyuan["daily"])
 	emailPQ, ok := data["auth_source_default_email_platform_quotas"].(map[string]any)
 	require.True(t, ok, "expected auth_source_default_email_platform_quotas to be a map")
+	emailHunyuan, ok := emailPQ["hunyuan"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, float64(0), emailHunyuan["weekly"])
 	openaiPQ, ok := emailPQ["openai"].(map[string]any)
 	require.True(t, ok, "expected openai entry in email platform quotas")
 	monthly, ok := openaiPQ["monthly"].(float64)

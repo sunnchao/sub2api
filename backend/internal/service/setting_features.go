@@ -1115,8 +1115,9 @@ func (s *SettingService) SetStreamTimeoutSettings(ctx context.Context, settings 
 // 使用单个 JSON key（default_platform_quotas），一次 DB roundtrip，消除旧 12-KV 格式的 N+1 问题。
 // 容错语义：取值失败或 unmarshal 失败 → 返回补齐全部允许平台 key 的空 map（fail-open，注册不被阻断）。
 func (s *SettingService) GetDefaultPlatformQuotas(ctx context.Context) (map[string]*DefaultPlatformQuotaSetting, error) {
-	out := make(map[string]*DefaultPlatformQuotaSetting, len(AllowedQuotaPlatforms))
-	for _, platform := range AllowedQuotaPlatforms {
+	platforms := AllowedQuotaPlatforms()
+	out := make(map[string]*DefaultPlatformQuotaSetting, len(platforms))
+	for _, platform := range platforms {
 		out[platform] = &DefaultPlatformQuotaSetting{}
 	}
 	raw, err := s.settingRepo.GetValue(ctx, SettingKeyDefaultPlatformQuotas)
@@ -1128,7 +1129,7 @@ func (s *SettingService) GetDefaultPlatformQuotas(ctx context.Context) (map[stri
 		slog.Warn("[Setting] unmarshal default_platform_quotas failed (fail-open)", "error", err)
 		return out, nil
 	}
-	for _, platform := range AllowedQuotaPlatforms {
+	for _, platform := range platforms {
 		if v := parsed[platform]; v != nil {
 			out[platform] = v
 		}
