@@ -82,6 +82,8 @@ vi.mock('vue-i18n', async () => {
 })
 
 import CreateAccountModal from '../CreateAccountModal.vue'
+import AccountPlatformSelect from '../AccountPlatformSelect.vue'
+import Select, { type SelectOption } from '@/components/common/Select.vue'
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -168,9 +170,24 @@ function mountModal(groups: any[] = []) {
 }
 
 async function selectButtonByText(wrapper: ReturnType<typeof mountModal>, text: string) {
+  const platform = accountPlatformOptions(wrapper).find(option => !option.disabled && option.label === text)
+  if (platform) {
+    await selectAccountPlatform(wrapper, String(platform.value))
+    return
+  }
   const button = wrapper.findAll('button').find((candidate) => candidate.text().includes(text))
   expect(button).toBeDefined()
   await button?.trigger('click')
+}
+
+function accountPlatformOptions(wrapper: ReturnType<typeof mountModal>): SelectOption[] {
+  return wrapper.getComponent(AccountPlatformSelect).getComponent(Select).props('options') as SelectOption[]
+}
+
+async function selectAccountPlatform(wrapper: ReturnType<typeof mountModal>, platform: string) {
+  expect(accountPlatformOptions(wrapper)).toContainEqual(expect.objectContaining({ value: platform }))
+  wrapper.getComponent(AccountPlatformSelect).getComponent(Select).vm.$emit('update:modelValue', platform)
+  await wrapper.vm.$nextTick()
 }
 
 async function submitApiKeyAccount(
@@ -677,16 +694,17 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       })
       const wrapper = mountModal()
 
-      const enabledButton = wrapper.get('[data-testid="platform-button-acme_router"]')
-      expect(enabledButton.text()).toContain('Acme Router')
-      expect(wrapper.find('[data-testid="platform-button-acme_disabled"]').exists()).toBe(false)
+      expect(accountPlatformOptions(wrapper)).toContainEqual(expect.objectContaining({
+        value: 'acme_router', label: 'Acme Router'
+      }))
+      expect(accountPlatformOptions(wrapper).some(option => option.value === 'acme_disabled')).toBe(false)
       wrapper.unmount()
     })
 
     it('labels account modes with the catalog label and exposes the admin shortcut', async () => {
       authIsAdmin.value = true
       const wrapper = mountModal()
-      await wrapper.get('[data-testid="platform-button-acme_router"]').trigger('click')
+      await selectAccountPlatform(wrapper, 'acme_router')
 
       const modes = wrapper.get('[data-testid="generic-account-mode"]')
       expect(modes.text()).toContain('标准端点')
@@ -705,7 +723,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
     it('creates a by-model provider account from its profile defaults', async () => {
       const wrapper = mountModal()
-      await wrapper.get('[data-testid="platform-button-acme_router"]').trigger('click')
+      await selectAccountPlatform(wrapper, 'acme_router')
       await wrapper.get('form#create-account-form input[type="text"]').setValue('cc')
       await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-cc')
 
@@ -735,7 +753,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
     it('switches endpoints and default rules with the provider mode', async () => {
       const wrapper = mountModal()
-      await wrapper.get('[data-testid="platform-button-acme_router"]').trigger('click')
+      await selectAccountPlatform(wrapper, 'acme_router')
       await wrapper.get('[data-testid="generic-account-mode"]').findAll('button')[1].trigger('click')
       await wrapper.get('form#create-account-form input[type="text"]').setValue('cc-team')
       await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-cc')
@@ -756,7 +774,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
     it('creates a by-inbound provider account without protocol rules', async () => {
       const wrapper = mountModal()
-      await wrapper.get('[data-testid="platform-button-acme_chat"]').trigger('click')
+      await selectAccountPlatform(wrapper, 'acme_chat')
       // 单一接入模式时不显示模式选择。
       expect(wrapper.find('[data-testid="generic-account-mode"]').exists()).toBe(false)
       await wrapper.get('form#create-account-form input[type="text"]').setValue('acme-chat')
@@ -777,7 +795,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
     it('falls back to the Kimi default mode after a server-only provider', async () => {
       const wrapper = mountModal()
-      await wrapper.get('[data-testid="platform-button-acme_router"]').trigger('click')
+      await selectAccountPlatform(wrapper, 'acme_router')
       await selectButtonByText(wrapper, 'Kimi')
       await wrapper.get('form#create-account-form input[type="text"]').setValue('kimi')
       await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-kimi')
@@ -793,17 +811,18 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     })
   })
 
-  it('groups the aggregators on their own row below the CN providers', () => {
+  it('groups the aggregators after the CN providers in the platform dropdown', () => {
     const wrapper = mountModal()
-    const labels = (testid: string) =>
-      wrapper.get(`[data-testid="${testid}"]`).findAll('button').map(button => button.text().trim())
-    expect(labels('platform-row-cn')).toEqual(['Kimi', 'Zhipu GLM', 'DeepSeek', 'MiniMax', 'Qwen'])
-    expect(labels('platform-row-aggregators')).toEqual(['OpenCode', 'Command Code', 'Cline'])
+    const values = accountPlatformOptions(wrapper).map(option => option.value)
+    expect(values.slice(values.indexOf('group:domestic'))).toEqual([
+      'group:domestic', 'kimi', 'zhipu', 'deepseek', 'minimax', 'qwen',
+      'group:aggregators', 'opencode_go', 'command_code', 'cline'
+    ])
   })
 
   it('creates a Qwen Token Plan account with default Bailian protocol endpoints', async () => {
     const wrapper = mountModal()
-    await wrapper.get('[data-testid="platform-button-qwen"]').trigger('click')
+    await selectAccountPlatform(wrapper, 'qwen')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('qwen-cn')
     await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-sp-test')
 
@@ -829,7 +848,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   it('creates a Cline account without an account type and with only the Chat Completions endpoint', async () => {
     const wrapper = mountModal()
-    await wrapper.get('[data-testid="platform-button-cline"]').trigger('click')
+    await selectAccountPlatform(wrapper, 'cline')
     // 积分与 ClinePass 共用同一个 Key，按模型计费，不需要选择账号类型。
     expect(wrapper.find('[data-testid="generic-account-mode"]').exists()).toBe(false)
     await wrapper.get('form#create-account-form input[type="text"]').setValue('cline')

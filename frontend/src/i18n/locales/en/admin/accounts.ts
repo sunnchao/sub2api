@@ -611,6 +611,13 @@ export default {
       // Create/Edit Account Modal
       platform: 'Platform',
       manageCustomPlatforms: 'Manage custom platforms',
+      platformGroups: {
+        major: 'Major platforms',
+        domestic: 'Chinese providers',
+        aggregators: 'Aggregators and multi-protocol platforms',
+        custom: 'Custom platforms'
+      },
+      platformChangeWarning: 'Changing platforms affects live routing. Historical usage in composite groups or without a group may also be attributed to the new platform. Check the credentials and groups before saving.',
       accountName: 'Account Name',
       enterAccountName: 'Enter account name',
       accountType: 'Account Type',

@@ -730,8 +730,12 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 	}
 
 	var groupIDs []int64
+	var previousPlatform string
+	var previousGroupIDs []int64
 	if payload != nil {
 		groupIDs = parseInt64Slice(payload["group_ids"])
+		previousPlatform, _ = payload["previous_platform"].(string)
+		previousGroupIDs = parseInt64Slice(payload["previous_group_ids"])
 	}
 
 	account, err := s.accountRepo.GetByID(ctx, *accountID)
@@ -742,6 +746,9 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 					return err
 				}
 			}
+			if err := s.rebuildPreviousAccountBuckets(ctx, previousPlatform, previousGroupIDs, seen); err != nil {
+				return err
+			}
 			return s.rebuildByGroupIDs(ctx, groupIDs, "account_miss", seen)
 		}
 		return err
@@ -751,10 +758,28 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 			return err
 		}
 	}
-	if len(groupIDs) == 0 {
+	if previousPlatform != "" {
+		if err := s.rebuildPreviousAccountBuckets(ctx, previousPlatform, previousGroupIDs, seen); err != nil {
+			return err
+		}
+		groupIDs = account.GroupIDs
+	} else if len(groupIDs) == 0 {
 		groupIDs = account.GroupIDs
 	}
 	return s.rebuildByAccount(ctx, account, groupIDs, "account_change", seen)
+}
+
+func (s *SchedulerSnapshotService) rebuildPreviousAccountBuckets(ctx context.Context, platform string, groupIDs []int64, seen map[batchSeenKey]struct{}) error {
+	if platform == "" {
+		return nil
+	}
+	groupIDs = s.normalizeGroupIDs(groupIDs)
+	buckets := s.bucketsForPlatform(platform, groupIDs, seen)
+	if platform == PlatformAntigravity {
+		buckets = append(buckets, s.bucketsForPlatform(PlatformAnthropic, groupIDs, seen)...)
+		buckets = append(buckets, s.bucketsForPlatform(PlatformGemini, groupIDs, seen)...)
+	}
+	return s.rebuildBuckets(ctx, buckets, "account_change")
 }
 
 func (s *SchedulerSnapshotService) handleGroupEvent(ctx context.Context, groupID *int64, seen map[batchSeenKey]struct{}) error {

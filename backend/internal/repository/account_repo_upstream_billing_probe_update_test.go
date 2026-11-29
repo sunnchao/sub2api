@@ -10,6 +10,8 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
+	dbaccountgroup "github.com/Wei-Shaw/sub2api/ent/accountgroup"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 
@@ -404,6 +406,63 @@ func TestUpdateWithAccountBillingSettingsRollsBackWhenOutboxFails(t *testing.T) 
 	require.Equal(t, false, account.Extra[service.UpstreamBillingProbeEnabledExtraKey])
 	require.Equal(t, false, account.Extra[service.UpstreamBillingRateSyncEnabledExtraKey])
 	require.NotContains(t, account.Extra, service.UpstreamBillingProbeExtraKey)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUpdateAccountPlatformAtomicallyClearsGroupsAndRecordsPreviousBuckets(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { _ = client.Close() })
+	repo := newAccountRepositoryWithSQL(client, db, nil)
+	account := &service.Account{
+		ID: 27, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "sk-test"}, Status: service.StatusActive,
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(`(?s)SELECT.*FOR NO KEY UPDATE`).
+		WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
+		WillReturnRows(sqlmock.NewRows([]string{"identity", "ollama_group", "proxy", "probe", "rate_sync", "billing", "ollama_session", "ollama_auto", "ollama_snapshot", "opencode_group", "opencode_auto", "opencode_snapshot", "grok_models", "metadata", "group_sync"}).
+			AddRow(false, true, true, nil, nil, nil, nil, nil, nil, false, nil, nil, nil, []byte(`{"source":"upstream"}`), nil))
+	mock.ExpectExec(`UPDATE "accounts" SET .* WHERE .*"platform" = `).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT .* FROM "accounts" WHERE "id" = \$1`).WithArgs(int64(27)).
+		WillReturnRows(updatedAccountRows(27, `{}`))
+	mock.ExpectQuery(`SELECT .* FROM "account_groups" WHERE .*"account_id" = `).WithArgs(int64(27)).
+		WillReturnRows(sqlmock.NewRows(dbaccountgroup.Columns).AddRow(27, 19, 1, time.Now()))
+	mock.ExpectExec(`DELETE FROM "account_groups" WHERE .*"account_id" = `).WithArgs(int64(27)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO scheduler_outbox").WithArgs(service.SchedulerOutboxEventAccountChanged, int64(27), nil,
+		[]byte(`{"group_ids":[],"previous_group_ids":[19],"previous_platform":"anthropic"}`), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	err = repo.UpdateWithAccountBillingSettings(context.Background(), account, service.AccountBillingSettingsUpdate{
+		ExpectedPlatform: service.PlatformAnthropic, GroupIDs: &[]int64{},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, account.Extra, service.UpstreamModelMetadataExtraKey)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUpdateExtraForAccountConnectionDiscardsAStaleProbe(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { _ = client.Close() })
+	repo := newAccountRepositoryWithSQL(client, db, nil)
+	account := &service.Account{
+		ID: 27, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+		Credentials: map[string]any{"api_key": "sk-test"},
+	}
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("AND platform = $3 AND type = $4 AND credentials = $5::jsonb AND proxy_id IS NOT DISTINCT FROM $6")).
+		WithArgs(`{"openai_responses_supported":true}`, int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectRollback()
+
+	err = repo.UpdateExtraForAccountConnection(context.Background(), account, map[string]any{"openai_responses_supported": true})
+	require.Equal(t, "ACCOUNT_CONNECTION_CHANGED", infraerrors.Reason(err))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

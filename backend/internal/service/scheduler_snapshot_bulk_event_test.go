@@ -27,6 +27,15 @@ func (r *bulkEventAccountRepo) GetByIDs(context.Context, []int64) ([]*Account, e
 	return append([]*Account(nil), r.accounts...), nil
 }
 
+func (r *bulkEventAccountRepo) GetByID(_ context.Context, id int64) (*Account, error) {
+	for _, account := range r.accounts {
+		if account.ID == id {
+			return account, nil
+		}
+	}
+	return nil, ErrAccountNotFound
+}
+
 type bulkEventSnapshotCache struct {
 	*batchSnapshotCache
 
@@ -112,6 +121,20 @@ func TestSchedulerBulkAccountEventScopesOpenAIRebuildToFreshPlatform(t *testing.
 	set, deleted := cache.accountWrites()
 	require.Equal(t, []int64{1}, set)
 	require.Empty(t, deleted)
+}
+
+func TestSchedulerAccountPlatformChangeRebuildsOldGroupsAndNewUngroupedBucket(t *testing.T) {
+	cache := newBulkEventSnapshotCache()
+	account := &Account{ID: 1, Platform: PlatformOpenAI}
+	svc := newBulkEventTestService(cache, newBulkEventAccountRepo(account))
+	err := svc.handleAccountEvent(context.Background(), &account.ID, map[string]any{
+		"previous_platform": PlatformAnthropic, "previous_group_ids": []any{19, 21},
+	}, make(map[batchSeenKey]struct{}))
+	require.NoError(t, err)
+	require.ElementsMatch(t, append(
+		schedulerBucketsForTest([]int64{19, 21}, PlatformAnthropic),
+		schedulerBucketsForTest([]int64{0}, PlatformOpenAI)...,
+	), cache.capturedBuckets())
 }
 
 func TestSchedulerBulkAccountEventScopesCNRebuildToFreshPlatform(t *testing.T) {

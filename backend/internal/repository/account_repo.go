@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	dbpredicate "github.com/Wei-Shaw/sub2api/ent/predicate"
 	dbproxy "github.com/Wei-Shaw/sub2api/ent/proxy"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -492,6 +494,22 @@ func (r *accountRepository) updateAccount(
 		}
 	}
 
+	if settings.GroupIDs != nil {
+		if err := lockLiveGroups(ctx, client, *settings.GroupIDs); err != nil {
+			return err
+		}
+		if settings.ExpectedPlatform != "" && settings.ExpectedPlatform != account.Platform && len(*settings.GroupIDs) > 0 {
+			mismatch, err := client.Group.Query().Where(
+				dbgroup.IDIn(*settings.GroupIDs...), dbgroup.PlatformNotIn(account.Platform, service.PlatformComposite),
+			).Exist(ctx)
+			if err != nil {
+				return err
+			}
+			if mismatch {
+				return service.ErrAccountGroupPlatformMismatch
+			}
+		}
+	}
 	updated, err := r.updateLockedAccount(
 		ctx,
 		client,
@@ -501,7 +519,24 @@ func (r *accountRepository) updateAccount(
 	if err != nil {
 		return translatePersistenceError(err, service.ErrAccountNotFound, nil)
 	}
-	if err := enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, buildSchedulerGroupPayload(account.GroupIDs)); err != nil {
+	payload := buildSchedulerGroupPayload(account.GroupIDs)
+	if settings.GroupIDs != nil {
+		previousGroups, err := loadAccountGroupIDs(ctx, client, account.ID)
+		if err != nil {
+			return err
+		}
+		if err := replaceAccountGroups(ctx, client, account.ID, *settings.GroupIDs); err != nil {
+			return err
+		}
+		payload = buildSchedulerGroupPayload(*settings.GroupIDs)
+		if settings.ExpectedPlatform != account.Platform || !slices.Equal(previousGroups, *settings.GroupIDs) {
+			payload = map[string]any{
+				"group_ids": *settings.GroupIDs, "previous_group_ids": previousGroups,
+				"previous_platform": settings.ExpectedPlatform,
+			}
+		}
+	}
+	if err := enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountChanged, &account.ID, nil, payload); err != nil {
 		return err
 	}
 	if tx != nil {
@@ -548,6 +583,12 @@ func (r *accountRepository) updateLockedAccount(
 		SetSchedulable(schedulable).
 		SetAutoPauseOnExpired(account.AutoPauseOnExpired)
 
+	if settings.ExpectedPlatform != "" {
+		builder.Where(dbaccount.PlatformEQ(settings.ExpectedPlatform))
+		if settings.ExpectedPlatform != account.Platform {
+			builder.Where(dbaccount.TypeEQ(service.AccountTypeAPIKey), dbaccount.ParentAccountIDIsNil())
+		}
+	}
 	if settings.SetName {
 		builder.SetName(account.Name)
 	}
@@ -615,7 +656,11 @@ func (r *accountRepository) updateLockedAccount(
 	builder.SetQuotaDimension(dbaccount.QuotaDimension(account.QuotaDimensionOrDefault()))
 	builder.SetNillableParentAccountID(account.ParentAccountID)
 
-	return builder.Save(ctx)
+	updated, err := builder.Save(ctx)
+	if dbent.IsNotFound(err) && settings.ExpectedPlatform != "" {
+		return nil, infraerrors.Conflict("ACCOUNT_PLATFORM_CHANGED", "account platform or type changed during this edit; reload and try again")
+	}
+	return updated, err
 }
 
 func lockAndMergeAccountProbeExtra(
@@ -796,7 +841,8 @@ func lockAndMergeAccountProbeExtra(
 		}
 	}
 
-	if service.IsOllamaCloudUsageAccount(account) && ollamaGroupIdentityUnchanged {
+	platformChanged := settings.ExpectedPlatform != "" && settings.ExpectedPlatform != account.Platform
+	if !platformChanged && service.IsOllamaCloudUsageAccount(account) && ollamaGroupIdentityUnchanged {
 		for key, raw := range map[string][]byte{
 			service.OllamaCloudUsageSessionExtraKey:     currentOllamaSession,
 			service.OllamaCloudUsageAutoRefreshExtraKey: currentOllamaAutoRefresh,
@@ -820,7 +866,7 @@ func lockAndMergeAccountProbeExtra(
 	// 回填，客户端 DTO 脱敏或并发 refresh 写入都无法覆盖/丢失；身份改变或不再
 	// eligible 时既不回填，写出的 extra 即清除旧状态。
 	// 代理不属于组身份，但 snapshot 外呼与 CAS 经代理，故代理变化时快照失效而开关保留。
-	if service.IsOpenCodeGoUsageAccount(account) && opencodeGroupIdentityUnchanged {
+	if !platformChanged && service.IsOpenCodeGoUsageAccount(account) && opencodeGroupIdentityUnchanged {
 		if value, ok, err := decodeAccountExtraJSON(currentOpenCodeAutoRefresh); err != nil {
 			return nil, err
 		} else if ok {
@@ -841,6 +887,9 @@ func lockAndMergeAccountProbeExtra(
 		service.UpstreamModelMetadataExtraKey: currentUpstreamModelMetadata,
 	} {
 		delete(extra, key)
+		if platformChanged {
+			continue
+		}
 		value, ok, err := decodeAccountExtraJSON(raw)
 		if err != nil {
 			return nil, err
@@ -2037,28 +2086,7 @@ func (r *accountRepository) BindGroups(ctx context.Context, accountID int64, gro
 	if err := lockLiveGroups(ctx, txClient, groupIDs); err != nil {
 		return err
 	}
-
-	if _, err := txClient.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(accountID)).Exec(ctx); err != nil {
-		return err
-	}
-
-	if len(groupIDs) == 0 {
-		if tx != nil {
-			return tx.Commit()
-		}
-		return nil
-	}
-
-	builders := make([]*dbent.AccountGroupCreate, 0, len(groupIDs))
-	for i, groupID := range groupIDs {
-		builders = append(builders, txClient.AccountGroup.Create().
-			SetAccountID(accountID).
-			SetGroupID(groupID).
-			SetPriority(i+1),
-		)
-	}
-
-	if _, err := txClient.AccountGroup.CreateBulk(builders...).Save(ctx); err != nil {
+	if err := replaceAccountGroups(ctx, txClient, accountID, groupIDs); err != nil {
 		return err
 	}
 
@@ -2067,11 +2095,32 @@ func (r *accountRepository) BindGroups(ctx context.Context, accountID int64, gro
 			return err
 		}
 	}
+	if len(groupIDs) == 0 {
+		return nil
+	}
 	payload := buildSchedulerGroupPayload(mergeGroupIDs(existingGroupIDs, groupIDs))
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountGroupsChanged, &accountID, nil, payload); err != nil {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue bind groups failed: account=%d err=%v", accountID, err)
 	}
 	return nil
+}
+
+func replaceAccountGroups(ctx context.Context, client *dbent.Client, accountID int64, groupIDs []int64) error {
+	if _, err := client.AccountGroup.Delete().Where(dbaccountgroup.AccountIDEQ(accountID)).Exec(ctx); err != nil {
+		return err
+	}
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	builders := make([]*dbent.AccountGroupCreate, 0, len(groupIDs))
+	for index, groupID := range groupIDs {
+		builders = append(builders, client.AccountGroup.Create().
+			SetAccountID(accountID).
+			SetGroupID(groupID).
+			SetPriority(index+1))
+	}
+	_, err := client.AccountGroup.CreateBulk(builders...).Save(ctx)
+	return err
 }
 
 func (r *accountRepository) ListSchedulable(ctx context.Context) ([]service.Account, error) {
@@ -2882,6 +2931,14 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.UpdateExtra(ctx, id, updates)
 	}
+	return r.updateExtra(ctx, id, updates, nil)
+}
+
+func (r *accountRepository) UpdateExtraForAccountConnection(ctx context.Context, account *service.Account, updates map[string]any) error {
+	return r.updateExtra(ctx, account.ID, updates, account)
+}
+
+func (r *accountRepository) updateExtra(ctx context.Context, id int64, updates map[string]any, expected *service.Account) error {
 	updates = stripCodexFingerprintSeedFromExtraUpdate(updates)
 	if len(updates) == 0 {
 		return nil
@@ -2918,11 +2975,17 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
 		extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
 	}
-	result, err := client.ExecContext(
-		ctx,
-		"UPDATE accounts SET extra = "+extraExpression+", updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL",
-		string(payload), id,
-	)
+	query := "UPDATE accounts SET extra = " + extraExpression + ", updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL"
+	args := []any{string(payload), id}
+	if expected != nil {
+		credentials, err := json.Marshal(normalizeJSONMap(expected.Credentials))
+		if err != nil {
+			return err
+		}
+		query += " AND platform = $3 AND type = $4 AND credentials = $5::jsonb AND proxy_id IS NOT DISTINCT FROM $6"
+		args = append(args, expected.Platform, expected.Type, string(credentials), expected.ProxyID)
+	}
+	result, err := client.ExecContext(ctx, query, args...)
 
 	if err != nil {
 		return err
@@ -2933,6 +2996,9 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 		return err
 	}
 	if affected == 0 {
+		if expected != nil {
+			return infraerrors.Conflict("ACCOUNT_CONNECTION_CHANGED", "account connection changed while the upstream request was running")
+		}
 		return service.ErrAccountNotFound
 	}
 	if durableSchedulerChange {
@@ -3719,7 +3785,11 @@ func uniquePositiveInt64s(ids []int64) []int64 {
 }
 
 func (r *accountRepository) loadAccountGroupIDs(ctx context.Context, accountID int64) ([]int64, error) {
-	entries, err := r.client.AccountGroup.
+	return loadAccountGroupIDs(ctx, r.client, accountID)
+}
+
+func loadAccountGroupIDs(ctx context.Context, client *dbent.Client, accountID int64) ([]int64, error) {
+	entries, err := client.AccountGroup.
 		Query().
 		Where(dbaccountgroup.AccountIDEQ(accountID)).
 		All(ctx)

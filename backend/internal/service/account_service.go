@@ -142,6 +142,8 @@ type AccountBillingSettingsUpdate struct {
 	ProbeEnabled, RateSyncEnabled, GroupSyncEnabled *bool
 	RateMultiplier                                  *float64
 	SetName, SetNotes                               bool
+	ExpectedPlatform                                string
+	GroupIDs                                        *[]int64
 }
 
 type AccountBillingSettingsRepository interface {

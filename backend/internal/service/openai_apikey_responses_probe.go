@@ -137,13 +137,13 @@ func (s *AccountTestService) ProbeOpenAIAPIKeyResponsesSupport(ctx context.Conte
 		// Responses 端点，落标 force_responses；其余协议显式重置为 auto，避免
 		// 切换后残留强制模式。
 		if account.UsesNativeCNResponses() {
-			_ = s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
+			_ = updateAccountProbeExtra(ctx, s.accountRepo, account, map[string]any{
 				openai_compat.ExtraKeyResponsesMode:      string(openai_compat.ResponsesSupportModeForceResponses),
 				openai_compat.ExtraKeyResponsesSupported: true,
 			})
 			return
 		}
-		_ = s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
+		_ = updateAccountProbeExtra(ctx, s.accountRepo, account, map[string]any{
 			openai_compat.ExtraKeyResponsesMode:      string(openai_compat.ResponsesSupportModeAuto),
 			openai_compat.ExtraKeyResponsesSupported: false,
 		})
@@ -232,7 +232,7 @@ func (s *AccountTestService) ProbeOpenAIAPIKeyResponsesSupport(ctx context.Conte
 
 	supported := decideResponsesProbeSupport(resp.StatusCode, bodyBytes)
 
-	if err := s.accountRepo.UpdateExtra(ctx, accountID, map[string]any{
+	if err := updateAccountProbeExtra(ctx, s.accountRepo, account, map[string]any{
 		openai_compat.ExtraKeyResponsesSupported: supported,
 	}); err != nil {
 		logger.LegacyPrintf("service.openai_probe", "probe_persist_failed: account_id=%d supported=%v err=%v", accountID, supported, err)

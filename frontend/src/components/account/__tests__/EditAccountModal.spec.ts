@@ -338,6 +338,76 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('switches the default endpoint, drops old groups and OpenAI settings, and keeps mappings and quotas', async () => {
+    const account = buildAccount()
+    account.schedulable = true
+    account.group_ids = [2, 3]
+    account.credentials_status = { has_api_key: true }
+    account.credentials = {
+      base_url: 'https://api.openai.com/v1/',
+      model_mapping: { 'client-model': 'upstream-model', 'allowed-model': 'allowed-model' },
+      openai_capabilities: ['embeddings'],
+      header_override_enabled: true,
+      header_overrides: { 'x-custom': 'value' }
+    }
+    account.extra = { openai_passthrough: true, openai_responses_supported: true, quota_limit: 25 }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    await wrapper.get('#edit-account-platform').setValue('gemini')
+    expect(wrapper.text()).toContain('admin.accounts.platformChangeWarning')
+    expect(wrapper.getComponent(GroupSelectorStub).props('modelValue')).toEqual([])
+    expect(wrapper.getComponent(GroupSelectorStub).attributes('platform')).toBe('gemini')
+    expect(wrapper.get<HTMLInputElement>('input[placeholder="https://generativelanguage.googleapis.com"]').element.value)
+      .toBe('https://generativelanguage.googleapis.com')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload.platform).toBe('gemini')
+    expect(payload.group_ids).toEqual([])
+    expect(payload.credentials.model_mapping).toEqual(account.credentials.model_mapping)
+    expect(payload.credentials).not.toHaveProperty('api_key')
+    expect(payload.credentials).not.toHaveProperty('header_overrides')
+    expect(payload.credentials).not.toHaveProperty('openai_capabilities')
+    expect(payload.extra).toMatchObject({ quota_limit: 25 })
+    expect(payload.extra).not.toHaveProperty('openai_responses_supported')
+    wrapper.unmount()
+  })
+
+  it('keeps a custom Anthropic address and request headers when switching to Kimi', async () => {
+    const account = buildAccount()
+    account.platform = 'anthropic'
+    account.credentials.base_url = 'https://relay.example/claude'
+    account.credentials.header_override_enabled = true
+    account.credentials.header_overrides = { 'x-custom': 'value' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await wrapper.get('#edit-account-platform').setValue('kimi')
+    expect(wrapper.text()).not.toContain('admin.accounts.platformChangeWarning')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0]?.[1]).toMatchObject({
+      platform: 'kimi',
+      credentials: {
+        account_mode: 'payg', api_protocol: 'adaptive',
+        api_base_urls: {
+          anthropic: 'https://relay.example/claude',
+          chat_completions: 'https://api.moonshot.cn/v1'
+        },
+        header_overrides: { 'x-custom': 'value' }
+      }
+    })
+    wrapper.unmount()
+  })
+
+  it('hides platform editing for OAuth, Antigravity API key, and shadow accounts', () => {
+    for (const overrides of [{ type: 'oauth' }, { platform: 'antigravity' }, { parent_account_id: 7 }]) {
+      const wrapper = mountModal({ ...buildAccount(), ...overrides })
+      expect(wrapper.find('#edit-account-platform').exists()).toBe(false)
+      wrapper.unmount()
+    }
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'

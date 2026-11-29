@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -597,6 +598,28 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if err != nil {
 		return nil, err
 	}
+	previousPlatform := account.Platform
+	previousProbeIdentity := upstreamBillingProbeIdentity(account)
+	previousOllamaUsageIdentity := ollamaCloudUsageIdentity(account)
+	previousOpenCodeUsageIdentity := openCodeGoUsageIdentity(account)
+	groupIDs := input.GroupIDs
+	platformChanged := input.Platform != nil && strings.TrimSpace(*input.Platform) != previousPlatform
+	if platformChanged {
+		platform := strings.TrimSpace(*input.Platform)
+		if err := validateAccountPlatformChange(account, platform, input.Type); err != nil {
+			return nil, err
+		}
+		if groupIDs == nil {
+			emptyGroups := []int64{}
+			groupIDs = &emptyGroups
+		}
+		update := *input
+		update.Credentials = credentialsForAccountPlatformChange(account, platform, input.Credentials)
+		update.Extra = extraForAccountPlatformChange(input.Extra, platform)
+		input = &update
+		account.Extra = extraForAccountPlatformChange(account.Extra, "")
+		account.Platform = platform
+	}
 	if account.Platform == PlatformTypeSafe && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
 	}
@@ -622,9 +645,6 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			return nil, err
 		}
 	}
-	previousProbeIdentity := upstreamBillingProbeIdentity(account)
-	previousOllamaUsageIdentity := ollamaCloudUsageIdentity(account)
-	previousOpenCodeUsageIdentity := openCodeGoUsageIdentity(account)
 	// 安全/身份不变量(影子账号):通用更新路径被 edit/re-auth/refresh/batch 共用,
 	// 必须在此守住,否则仅在创建时的保证可被这些路径绕过。
 	if account.IsCredentialShadow() {
@@ -668,7 +688,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	} else if len(input.Credentials) > 0 {
 		// 敏感子键采用"incoming 没提供就保留"的合并语义：前端响应已脱敏，
 		// 全对象 PUT 编辑时不会再带回 token，避免覆盖时清空已有凭证。
-		account.Credentials = MergePreservingSensitiveCreds(account.Credentials, input.Credentials)
+		if platformChanged {
+			account.Credentials = input.Credentials
+		} else {
+			account.Credentials = MergePreservingSensitiveCreds(account.Credentials, input.Credentials)
+		}
 		// 校验并规范化请求头覆写配置（header 名小写化、格式检查）
 		if err := NormalizeHeaderOverrideCredentials(account.Credentials); err != nil {
 			return nil, err
@@ -887,23 +911,32 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 
 	// 先验证分组是否存在（在任何写操作之前）
-	if input.GroupIDs != nil {
-		if err := s.validateGroupIDsExist(ctx, *input.GroupIDs); err != nil {
+	if groupIDs != nil {
+		if err := s.validateGroupIDsExist(ctx, *groupIDs); err != nil {
 			return nil, err
 		}
-		if err := s.ValidateAccountGroupBindings(ctx, *input.GroupIDs); err != nil {
+		if err := s.ValidateAccountGroupBindings(ctx, *groupIDs); err != nil {
 			return nil, err
+		}
+		if platformChanged {
+			if err := s.validateAccountPlatformGroups(ctx, account.Platform, *groupIDs); err != nil {
+				return nil, err
+			}
 		}
 
 		// 检查混合渠道风险（除非用户已确认）
 		if !input.SkipMixedChannelCheck {
-			if err := s.checkMixedChannelRisk(ctx, account.ID, account.Platform, *input.GroupIDs); err != nil {
+			if err := s.checkMixedChannelRisk(ctx, account.ID, account.Platform, *groupIDs); err != nil {
 				return nil, err
 			}
 		}
 	}
 
 	billingSettingsAppliedAtomically := false
+	atomicGroupIDs := groupIDs
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		atomicGroupIDs = nil
+	}
 	updater := s.accountBillingRepo
 	if updater == nil {
 		// Unit tests and narrow internal callers may construct adminServiceImpl
@@ -911,12 +944,16 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		// AdminAccountRepository.
 		updater, _ = s.accountRepo.(AccountBillingSettingsRepository)
 	}
+	if platformChanged && (updater == nil || atomicGroupIDs == nil) {
+		return nil, errors.New("account platform changes require an atomic account and group update")
+	}
 	if updater != nil {
 		if err := updater.UpdateWithAccountBillingSettings(
 			ctx, account, AccountBillingSettingsUpdate{
 				ProbeEnabled: requestedProbeEnabledUpdate, RateSyncEnabled: requestedRateSyncEnabledUpdate,
 				GroupSyncEnabled: groupSyncUpdate, RateMultiplier: input.RateMultiplier,
 				SetName: input.Name != "", SetNotes: input.Notes != nil,
+				ExpectedPlatform: previousPlatform, GroupIDs: atomicGroupIDs,
 			},
 		); err != nil {
 			return nil, err
@@ -954,8 +991,8 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 
 	// 绑定分组
-	if input.GroupIDs != nil {
-		if err := s.accountRepo.BindGroups(ctx, account.ID, *input.GroupIDs); err != nil {
+	if groupIDs != nil && (!billingSettingsAppliedAtomically || atomicGroupIDs == nil) {
+		if err := s.accountRepo.BindGroups(ctx, account.ID, *groupIDs); err != nil {
 			return nil, err
 		}
 	}

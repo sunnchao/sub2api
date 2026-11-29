@@ -739,6 +739,13 @@ export default {
       // Create/Edit Account Modal
       platform: '平台',
       manageCustomPlatforms: '管理自定义平台',
+      platformGroups: {
+        major: '主流平台',
+        domestic: '国产厂商',
+        aggregators: '聚合与多协议',
+        custom: '自定义平台'
+      },
+      platformChangeWarning: '切换平台会改变在线请求的调度路由。组合分组和无分组的历史用量也可能按新平台统计。保存前请核对凭据和分组。',
       accountName: '账号名称',
       enterAccountName: '请输入账号名称',
       accountType: '账号类型',

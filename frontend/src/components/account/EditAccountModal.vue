@@ -40,6 +40,24 @@
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
 
+      <div v-if="canChangePlatform">
+        <label for="edit-account-platform" class="input-label">{{ t('admin.accounts.platform') }}</label>
+        <AccountPlatformSelect
+          id="edit-account-platform"
+          :model-value="platform"
+          :disabled="submitting"
+          api-key-only
+          @update:model-value="selectPlatform"
+        />
+        <p
+          v-if="platformChanged && (account.last_used_at || account.schedulable)"
+          role="status"
+          class="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-300"
+        >
+          {{ t('admin.accounts.platformChangeWarning') }}
+        </p>
+      </div>
+
       <!-- API Key fields (only for apikey type) -->
       <div v-if="account.type === 'apikey'" class="space-y-4">
         <div v-if="!isCNApiKeyAccount || editApiProtocol !== 'adaptive'">
@@ -48,17 +66,7 @@
             v-model="editBaseUrl"
             type="text"
             class="input"
-            :placeholder="
-              account.platform === 'openai'
-                ? 'https://api.openai.com'
-                : account.platform === 'gemini'
-                  ? 'https://generativelanguage.googleapis.com'
-                  : account.platform === 'antigravity'
-                    ? 'https://cloudcode-pa.googleapis.com'
-                    : account.platform === 'grok'
-                      ? 'https://api.x.ai/v1'
-                      : 'https://api.anthropic.com'
-            "
+            :placeholder="account.platform === 'antigravity' ? 'https://cloudcode-pa.googleapis.com' : defaultBaseUrl"
           />
           <p v-if="baseUrlHint" class="input-hint">{{ baseUrlHint }}</p>
           <GrokBaseUrlPresets
@@ -361,7 +369,7 @@
             </div>
 
             <GrokModelDiagnosticsPanel
-              v-if="account.platform === 'grok'"
+              v-if="account.platform === 'grok' && !platformChanged"
               :key="'grok-diagnostics-' + account.id"
               :diagnostics="grokDiagnostics"
               :loading="diagnosticsLoading"
@@ -378,8 +386,8 @@
               v-model="allowedModels"
               :model-mappings="modelMappings"
               :platform="account?.platform || 'anthropic'"
-              :account-id="account?.id"
-              :show-sync-button="account.platform !== 'grok' || !account.id"
+              :account-id="platformChanged ? undefined : account.id"
+              :show-sync-button="!platformChanged && (account.platform !== 'grok' || !account.id)"
               @upstream-sync-finished="refreshGrokDiagnostics"
             />
 
@@ -419,8 +427,8 @@
                 v-model:model-mappings="modelMappings"
                 v-model:allowed-models="allowedModels"
                 :platform="account?.platform || 'anthropic'"
-                :account-id="account?.id"
-                :show-upstream-sync="account.platform !== 'grok' || !account.id"
+                :account-id="platformChanged ? undefined : account.id"
+                :show-upstream-sync="!platformChanged && (account.platform !== 'grok' || !account.id)"
                 @upstream-sync-finished="refreshGrokDiagnostics"
               />
 
@@ -2339,13 +2347,13 @@
       </div>
 
       <OllamaCloudUsageSettings
-        v-if="account?.ollama_cloud_usage?.eligible"
+        v-if="!platformChanged && account.ollama_cloud_usage?.eligible"
         :account="account"
         @updated="handleOllamaCloudUsageUpdated"
       />
 
       <section
-        v-if="account?.opencode_go_usage?.eligible"
+        v-if="!platformChanged && account.opencode_go_usage?.eligible"
         class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600"
         data-testid="opencode-go-usage-settings"
       >
@@ -2742,11 +2750,11 @@
         <div class="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
           <span class="font-medium">{{ t(openAICompactStatusKey) }}</span>
           <span
-            v-if="account?.extra?.openai_compact_checked_at"
+            v-if="savedPlatformExtra?.openai_compact_checked_at"
             class="ml-2 text-gray-500 dark:text-gray-400"
           >
             {{ t('admin.accounts.openai.compactLastChecked') }}:
-            {{ formatDateTime(new Date(String(account.extra.openai_compact_checked_at))) }}
+            {{ formatDateTime(new Date(String(savedPlatformExtra.openai_compact_checked_at))) }}
           </span>
         </div>
         <div>
@@ -3497,6 +3505,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
+import AccountPlatformSelect from '@/components/account/AccountPlatformSelect.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import ModelMappingBatchPanel from '@/components/account/ModelMappingBatchPanel.vue'
 import GrokModelDiagnosticsPanel from '@/components/account/GrokModelDiagnosticsPanel.vue'
@@ -3549,6 +3558,12 @@ import {
   type OpenCodeGoProtocolRule
 } from '@/components/account/credentialsBuilder'
 import {
+  customPlatformBaseUrl,
+  defaultAPIKeyBaseUrl,
+  portablePlatformCredentials,
+  portablePlatformExtra
+} from '@/components/account/accountPlatformChange'
+import {
   formatDateTime,
   formatDateTimeLocalInput,
   getBrowserTimeZone,
@@ -3594,6 +3609,13 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const appStore = useAppStore()
 const browserTimeZone = getBrowserTimeZone()
+const editPlatform = ref<Account['platform']>()
+const platform = computed(() => editPlatform.value ?? props.account?.platform ?? 'anthropic')
+const platformChanged = computed(() => !!props.account && platform.value !== props.account.platform)
+const savedPlatformExtra = computed(() => platformChanged.value ? undefined : props.account?.extra)
+const account = computed(() => props.account && (platformChanged.value
+  ? { ...props.account, platform: platform.value }
+  : props.account))
 
 const selectableGroups = computed(() => {
   const groups = new Map<number, Group>(props.groups.map(group => [group.id, group]))
@@ -3609,6 +3631,9 @@ const selectableGroups = computed(() => {
 // Spark 影子账号(parent_account_id 非空):代理恒继承母账号,不可独立编辑(外审 B/P1),
 // 故隐藏代理选择器。
 const isSparkShadow = computed(() => props.account?.parent_account_id != null)
+const canChangePlatform = computed(() =>
+  props.account?.type === 'apikey' && props.account.platform !== 'antigravity' && !isSparkShadow.value
+)
 
 const hideAccountLongContextBilling = computed(() => {
   return allSelectedGroupsEnableLongContextPricing(form.group_ids, props.groups)
@@ -3703,9 +3728,9 @@ onMounted(() => {
 // Platform-specific hint for Base URL
 const baseUrlHint = computed(() => {
   if (!props.account) return t('admin.accounts.baseUrlHint')
-  if (props.account.platform === 'openai') return t('admin.accounts.openai.baseUrlHint')
-  if (props.account.platform === 'gemini') return t('admin.accounts.gemini.baseUrlHint')
-  if (props.account.platform === 'grok') return ''
+  if (platform.value === 'openai') return t('admin.accounts.openai.baseUrlHint')
+  if (platform.value === 'gemini') return t('admin.accounts.gemini.baseUrlHint')
+  if (platform.value === 'grok') return ''
   return t('admin.accounts.baseUrlHint')
 })
 
@@ -3737,31 +3762,31 @@ const editApiKey = ref('')
 // 二者均可修正（早期创建的账号可能存错默认值），切换时重置 base_url 预置。
 // 覆盖全部多协议 API Key 供应商（国产厂商、OpenCode 与走通用表单的供应商）。
 const isCNApiKeyAccount = computed(
-  () => props.account?.type === 'apikey' && isMultiProtocolApiKeyPlatform(props.account.platform)
+  () => props.account?.type === 'apikey' && isMultiProtocolApiKeyPlatform(platform.value)
 )
 // 前端没有专属界面、走通用表单的多协议供应商：模式 / 协议 / 默认端点来自 profile。
 const isGenericMultiProtocolAccount = computed(
   () =>
     isCNApiKeyAccount.value &&
-    !isCNProviderPlatform(props.account?.platform ?? '') &&
-    props.account?.platform !== 'opencode_go'
+    !isCNProviderPlatform(platform.value ?? '') &&
+    platform.value !== 'opencode_go'
 )
-const genericAccountModes = computed(() => providerAccountModes(props.account?.platform ?? ''))
+const genericAccountModes = computed(() => providerAccountModes(platform.value ?? ''))
 // 模式文案优先使用平台清单里的 label（自定义平台由管理员配置），否则回落内置本地化名称。
 function genericAccountModeLabel(mode: string): string {
-  return providerModeDisplayLabel(props.account?.platform, mode, t)
+  return providerModeDisplayLabel(platform.value, mode, t)
 }
 // CnBaseUrlPresets 的 platform prop 是平台字面量联合类型，模板里不能写
 // `as` 断言（其中的 `|` 会被 eslint 误判为 Vue2 filter 语法），经此 computed 传递。
 const cnPresetPlatform = computed<CnProviderPlatform>(() => {
-  const platform = props.account?.platform
-  if (isCNProviderPlatform(platform ?? '')) {
-    return platform as CnProviderPlatform
+  const selected = platform.value
+  if (isCNProviderPlatform(selected)) {
+    return selected
   }
   return 'kimi'
 })
 const adaptivePresetPlatform = computed<string>(() => {
-  if (isCNApiKeyAccount.value) return props.account!.platform
+  if (isCNApiKeyAccount.value) return platform.value
   return cnPresetPlatform.value
 })
 const editApiProtocol = ref<CnApiProtocol>('adaptive')
@@ -3772,7 +3797,7 @@ const editOpenCodeAccountMode = ref<OpenCodeAccountMode>('go')
 // 国产厂商的接入模式只有 payg / coding。
 const cnPresetMode = computed<CnAccountMode>(() => (editAccountMode.value === 'coding' ? 'coding' : 'payg'))
 function currentOpenCodeOrCNMode(): string {
-  return props.account?.platform === 'opencode_go' ? editOpenCodeAccountMode.value : editAccountMode.value
+  return platform.value === 'opencode_go' ? editOpenCodeAccountMode.value : editAccountMode.value
 }
 // 智谱团队版 Coding Plan：组织/项目 ID，写入 credentials 供额度探测切换团队端点
 const editZhipuOrganization = ref('')
@@ -3790,7 +3815,7 @@ const syncingForm = ref(false)
 const cnAccountModeOptions = computed<Array<{ value: CnAccountMode; labelKey: 'payg' | 'coding' }>>(
   () => {
     // DeepSeek 无 coding 套餐（与创建弹窗一致），仅保留按量付费。
-    if (props.account?.platform === 'deepseek') {
+    if (platform.value === 'deepseek') {
       return [{ value: 'payg', labelKey: 'payg' }]
     }
     return [
@@ -3806,7 +3831,7 @@ const NATIVE_PROTOCOL_LABEL_KEYS: Record<CnNativeApiProtocol, string> = {
 }
 // 当前供应商与接入模式提供原生端点的协议（profile 中有默认基址的协议）。
 const editAdaptiveProtocolOptions = computed<Array<{ value: CnNativeApiProtocol; labelKey: string }>>(() =>
-  providerNativeProtocols(props.account?.platform ?? '', currentOpenCodeOrCNMode()).map(value => ({
+  providerNativeProtocols(platform.value ?? '', currentOpenCodeOrCNMode()).map(value => ({
     value,
     labelKey: NATIVE_PROTOCOL_LABEL_KEYS[value]
   }))
@@ -3830,25 +3855,25 @@ watch(editApiProtocol, (protocol, previousProtocol) => {
   }
   if (previousProtocol === 'adaptive') {
     editBaseUrl.value = editAdaptiveBaseUrls.value[protocol] ||
-      defaultCNBaseUrl(props.account!.platform, currentOpenCodeOrCNMode(), protocol)
+      defaultCNBaseUrl(platform.value, currentOpenCodeOrCNMode(), protocol)
     return
   }
-  editBaseUrl.value = defaultCNBaseUrl(props.account!.platform, currentOpenCodeOrCNMode(), protocol)
+  editBaseUrl.value = defaultCNBaseUrl(platform.value, currentOpenCodeOrCNMode(), protocol)
 })
 watch(editAccountMode, (mode, previousMode) => {
   if (!isCNApiKeyAccount.value || syncingForm.value) return
-  if (props.account?.platform === 'opencode_go') return
+  if (platform.value === 'opencode_go') return
   // 供应商没有的接入模式（如 deepseek 无 coding 套餐）防御性回退默认模式（UI 已隐藏该选项）。
-  const effectiveMode = resolveProviderAccountMode(props.account!.platform, mode)
+  const effectiveMode = resolveProviderAccountMode(platform.value, mode)
   if (effectiveMode !== mode) {
     editAccountMode.value = effectiveMode
     return
   }
-  if (providerRoutesByModel(props.account!.platform)) {
-    const previousRules = JSON.stringify(defaultProviderProtocolRules(props.account!.platform, previousMode))
+  if (providerRoutesByModel(platform.value)) {
+    const previousRules = JSON.stringify(defaultProviderProtocolRules(platform.value, previousMode))
     if (JSON.stringify(editOpenCodeGoProtocolRules.value) === previousRules) {
       editOpenCodeGoProtocolRules.value = cloneOpenCodeGoProtocolRules(
-        defaultProviderProtocolRules(props.account!.platform, mode)
+        defaultProviderProtocolRules(platform.value, mode)
       )
     }
   }
@@ -3863,10 +3888,10 @@ watch(editAccountMode, (mode, previousMode) => {
     editBaseUrl.value = editAdaptiveBaseUrls.value.chat_completions
     return
   }
-  editBaseUrl.value = defaultCNBaseUrl(props.account!.platform, mode, editApiProtocol.value)
+  editBaseUrl.value = defaultCNBaseUrl(platform.value, mode, editApiProtocol.value)
 })
 watch(editOpenCodeAccountMode, (mode, previousMode) => {
-  if (!isCNApiKeyAccount.value || props.account?.platform !== 'opencode_go' || syncingForm.value) return
+  if (!isCNApiKeyAccount.value || platform.value !== 'opencode_go' || syncingForm.value) return
   if (editApiProtocol.value === 'adaptive') {
     const previousDefaults = defaultCNAdaptiveBaseUrls('opencode_go', previousMode)
     const nextDefaults = defaultCNAdaptiveBaseUrls('opencode_go', mode)
@@ -3967,7 +3992,7 @@ const headerOverrideRows = ref<HeaderOverrideRow[]>([])
 // 身份上报变量仅 api_key 账号可用：OAuth 订阅上游不能收到网关用户身份
 const headerOverrideAllowVariables = computed(() => props.account?.type === 'apikey')
 const headerOverrideCapable = computed(
-  () => !!props.account && isHeaderOverrideCapable(props.account.platform, props.account.type)
+  () => !!props.account && isHeaderOverrideCapable(platform.value, props.account.type)
 )
 
 // Grok OAuth 自定义上游地址（仅转发端点；OAuth 授权/令牌刷新不受影响）
@@ -4197,7 +4222,7 @@ const accountSchedulingThresholdOverrideEnabled = ref(false)
 const accountSchedulingThresholdOverrideValue = ref(100)
 const ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY = 'account_scheduling_threshold'
 const supportsAccountSchedulingThresholdOverride = computed(() =>
-  supportsAccountSchedulingThresholdOverridePlatform(props.account?.platform)
+  supportsAccountSchedulingThresholdOverridePlatform(platform.value)
 )
 const tempUnschedRules = ref<TempUnschedRuleForm[]>([])
 const getModelMappingKey = createStableObjectKeyResolver<ModelMapping>('edit-model-mapping')
@@ -4403,7 +4428,7 @@ const openAITextEndpointCapabilityLabel = computed(() => {
   if (openAIResponsesMode.value === 'force_chat_completions') {
     return t('admin.accounts.openai.capabilityChatCompletions')
   }
-  const extra = props.account?.extra as Record<string, unknown> | undefined
+  const extra = savedPlatformExtra.value
   if (extra?.openai_responses_supported === true) {
     return t('admin.accounts.openai.capabilityResponsesAuto')
   }
@@ -4483,7 +4508,7 @@ const normalizeOpenAIResponsesMode = (mode: unknown): OpenAIResponsesMode => {
   return 'auto'
 }
 const isOpenAIModelRestrictionDisabled = computed(() =>
-  props.account?.platform === 'openai' && openaiPassthroughEnabled.value && !openaiPassthroughModelFilterEnabled.value
+  platform.value === 'openai' && openaiPassthroughEnabled.value && !openaiPassthroughModelFilterEnabled.value
 )
 const openAIResponsesStatusKey = computed(() => {
   if (openAIResponsesMode.value === 'force_responses') {
@@ -4492,7 +4517,7 @@ const openAIResponsesStatusKey = computed(() => {
   if (openAIResponsesMode.value === 'force_chat_completions') {
     return 'admin.accounts.openai.responsesStatusForcedChatCompletions'
   }
-  const extra = props.account?.extra as Record<string, unknown> | undefined
+  const extra = savedPlatformExtra.value
   if (extra?.openai_responses_supported === true) {
     return 'admin.accounts.openai.responsesStatusAutoSupported'
   }
@@ -4502,8 +4527,7 @@ const openAIResponsesStatusKey = computed(() => {
   return 'admin.accounts.openai.responsesStatusAutoUnknown'
 })
 const openAICompactStatusKey = computed(() => {
-  const extra = props.account?.extra as Record<string, unknown> | undefined
-  if (!props.account || props.account.platform !== 'openai') return ''
+  const extra = savedPlatformExtra.value
   const mode = typeof extra?.openai_compact_mode === 'string' ? extra.openai_compact_mode : 'auto'
   if (mode === 'force_on') return 'admin.accounts.openai.compactSupported'
   if (mode === 'force_off') return 'admin.accounts.openai.compactUnsupported'
@@ -4516,7 +4540,7 @@ const openAICompactStatusKey = computed(() => {
 })
 
 // Computed: current preset mappings based on platform
-const presetMappings = computed(() => getPresetMappingsByPlatform(props.account?.platform || 'anthropic'))
+const presetMappings = computed(() => getPresetMappingsByPlatform(platform.value))
 const tempUnschedScopeOptions = computed<Array<{ value: TempUnschedulableScope; label: string; description: string }>>(() => [
   {
     value: 'model',
@@ -4565,16 +4589,10 @@ const tempUnschedPresets = computed(() => [
 
 // Computed: default base URL based on platform
 const defaultBaseUrl = computed(() => {
-  if (props.account?.platform === 'openai') return 'https://api.openai.com'
-  if (props.account?.platform === 'gemini') return 'https://generativelanguage.googleapis.com'
-  if (props.account?.platform === 'grok') return 'https://api.x.ai/v1'
-  if (props.account?.platform === 'typesafe') return 'https://api.typesafe.ai'
-  // CN 供应商：按当前模式/协议回落到官方预设（清空输入框提交时使用），
-  // 不能落到 anthropic 默认值（会被当 CC base 拼出错误端点）。
-  if (props.account && isMultiProtocolApiKeyPlatform(props.account.platform)) {
-    return defaultCNBaseUrl(props.account.platform, currentOpenCodeOrCNMode(), editApiProtocol.value)
+  if (isMultiProtocolApiKeyPlatform(platform.value)) {
+    return defaultCNBaseUrl(platform.value, currentOpenCodeOrCNMode(), editApiProtocol.value)
   }
-  return 'https://api.anthropic.com'
+  return defaultAPIKeyBaseUrl(platform.value) || 'https://api.anthropic.com'
 })
 
 const mixedChannelWarningMessageText = computed(() => {
@@ -4615,9 +4633,9 @@ const upstreamGroupSource = computed(() => {
   if (!account) return null
   const apiKey = editApiKey.value.trim()
   if (apiKey && billingBaseUrl.value) {
-    return { platform: account.platform, base_url: billingBaseUrl.value, api_key: apiKey, proxy_id: form.proxy_id }
+    return { platform: platform.value, base_url: billingBaseUrl.value, api_key: apiKey, proxy_id: form.proxy_id }
   }
-  if (billingBaseUrl.value === savedBillingBaseUrl.value && form.proxy_id === account.proxy_id && !apiKey) {
+  if (!platformChanged.value && billingBaseUrl.value === savedBillingBaseUrl.value && form.proxy_id === account.proxy_id && !apiKey) {
     return { account_id: account.id }
   }
   return null
@@ -4699,72 +4717,19 @@ const applyOpenAIModelMappingCredentials = (credentials: Record<string, unknown>
   }
 }
 
-const syncFormFromAccount = (newAccount: Account | null) => {
-  if (!newAccount) {
-    return
-  }
-  // 进入回填窗口：抑制 CN 模式/协议 watcher 联动重置 base_url（见 syncingForm 注释）。
-  syncingForm.value = true
-  void nextTick(() => {
-    syncingForm.value = false
-  })
-  antigravityMixedChannelConfirmed.value = false
-  showMixedChannelWarning.value = false
-  mixedChannelWarningDetails.value = null
-  mixedChannelWarningRawMessage.value = ''
-  mixedChannelWarningAction.value = null
-  form.name = newAccount.name
-  form.notes = newAccount.notes || ''
-  form.proxy_id = newAccount.proxy_id
-  form.concurrency = newAccount.concurrency
-  form.load_factor = newAccount.load_factor ?? null
-  form.priority = newAccount.priority
-  form.rate_multiplier = newAccount.rate_multiplier ?? 1
-  form.status = (newAccount.status === 'active' || newAccount.status === 'inactive' || newAccount.status === 'error')
-    ? newAccount.status
-    : 'active'
-  form.group_ids = newAccount.group_ids || []
-  form.expires_at = newAccount.expires_at ?? null
-
-  // Load intercept warmup requests setting (applies to all account types)
-  const credentials = newAccount.credentials as Record<string, unknown> | undefined
-  interceptWarmupRequests.value = credentials?.intercept_warmup_requests === true
-  autoPauseOnExpired.value = newAccount.auto_pause_on_expired === true
-  editVertexProjectId.value = ''
-  editVertexClientEmail.value = ''
-  editVertexLocation.value = 'us-central1'
-  editVertexApiKey.value = ''
-  antigravityProjectId.value =
-    newAccount.platform === 'antigravity' &&
-    newAccount.type === 'oauth' &&
-    typeof credentials?.antigravity_project_id === 'string'
-      ? credentials.antigravity_project_id.trim()
-      : ''
-
-  // Load mixed scheduling setting (only for antigravity accounts)
-  mixedScheduling.value = false
-  allowOverages.value = false
-	const extra = newAccount.extra as Record<string, unknown> | undefined
-	mixedScheduling.value = extra?.mixed_scheduling === true
-	allowOverages.value = extra?.allow_overages === true
-	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
-	openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
-	openAIImageSizeTiers.value = readOpenAIImageSizeTiers(extra)
-	autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
-	autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
-	autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
-	autoPause7dDisabled.value = extra?.auto_pause_7d_disabled === true
-	autoResetCreditEnabled.value = extra?.auto_reset_credit_enabled === true
-	autoResetCredit5hThreshold.value =
-		typeof extra?.auto_reset_credit_5h_threshold === 'number' ? extra.auto_reset_credit_5h_threshold * 100 : 100
-	autoResetCredit7dThreshold.value =
-		typeof extra?.auto_reset_credit_7d_threshold === 'number' ? extra.auto_reset_credit_7d_threshold * 100 : 100
-	upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
-  upstreamGroupSyncEnabled.value =
-    upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_group_sync_enabled === true
-  upstreamBillingRateSyncEnabled.value =
-    upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_rate_sync_enabled === true
-
+function loadPlatformOptions(newAccount: Pick<Account, 'platform' | 'type' | 'credentials' | 'extra'>) {
+  const extra = newAccount.extra
+  openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
+  openAIImageSizeTiers.value = readOpenAIImageSizeTiers(extra)
+  autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
+  autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
+  autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
+  autoPause7dDisabled.value = extra?.auto_pause_7d_disabled === true
+  autoResetCreditEnabled.value = extra?.auto_reset_credit_enabled === true
+  autoResetCredit5hThreshold.value =
+    typeof extra?.auto_reset_credit_5h_threshold === 'number' ? extra.auto_reset_credit_5h_threshold * 100 : 100
+  autoResetCredit7dThreshold.value =
+    typeof extra?.auto_reset_credit_7d_threshold === 'number' ? extra.auto_reset_credit_7d_threshold * 100 : 100
   // Load OpenAI passthrough toggle (OpenAI OAuth/SetupToken/API Key)
   openaiPassthroughEnabled.value = false
   openaiPassthroughModelFilterEnabled.value = false
@@ -4862,6 +4827,179 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       webSearchEmulationMode.value = 'default'
     }
   }
+}
+
+function loadAPIKeyEndpoints(targetPlatform: string, credentials: Record<string, unknown>) {
+  editZhipuOrganization.value = ''
+  editZhipuProject.value = ''
+  editOpenCodeGoProtocolRules.value = []
+  // 国产供应商：读取 account_mode 与 api_protocol 作为可编辑初始值
+  // （编辑弹窗允许修正两者，用于修复早期存错默认值的账号）。
+  if (isMultiProtocolApiKeyPlatform(targetPlatform)) {
+    if (targetPlatform === 'opencode_go') {
+      editOpenCodeAccountMode.value = resolveOpenCodeAccountMode(credentials.account_mode)
+    } else if (isCNProviderPlatform(targetPlatform)) {
+      editAccountMode.value = credentials.account_mode === 'coding' ? 'coding' : 'payg'
+    } else {
+      editAccountMode.value = resolveProviderAccountMode(targetPlatform, credentials.account_mode)
+    }
+    const storedProtocol = credentials.api_protocol
+    const fallbackProtocol = providerRoutesByModel(targetPlatform) ? 'adaptive' : 'chat_completions'
+    editApiProtocol.value =
+      storedProtocol === 'adaptive' ||
+      storedProtocol === 'chat_completions' ||
+      storedProtocol === 'anthropic' ||
+      storedProtocol === 'responses'
+        ? storedProtocol
+        : fallbackProtocol
+    if (!cnSupportsNativeResponses(targetPlatform, currentOpenCodeOrCNMode()) && editApiProtocol.value === 'responses') {
+      editApiProtocol.value = fallbackProtocol
+    }
+    const adaptiveDefaults = defaultCNAdaptiveBaseUrls(targetPlatform, currentOpenCodeOrCNMode())
+    const storedBaseUrls = (credentials.api_base_urls as Record<string, unknown> | undefined) || {}
+    const legacyBaseUrl = typeof credentials.base_url === 'string' ? credentials.base_url.trim() : ''
+    const storedChatBaseUrl = typeof storedBaseUrls.chat_completions === 'string'
+      ? storedBaseUrls.chat_completions.trim()
+      : ''
+    const storedAnthropicBaseUrl = typeof storedBaseUrls.anthropic === 'string'
+      ? storedBaseUrls.anthropic.trim()
+      : ''
+    const storedResponsesBaseUrl = typeof storedBaseUrls.responses === 'string'
+      ? storedBaseUrls.responses.trim()
+      : ''
+    const nextAdaptiveBaseUrls: Record<CnNativeApiProtocol, string> = {
+      chat_completions: storedChatBaseUrl || adaptiveDefaults.chat_completions,
+      anthropic: storedAnthropicBaseUrl || adaptiveDefaults.anthropic,
+      responses: storedResponsesBaseUrl || adaptiveDefaults.responses
+    }
+    const legacyProtocol: CnNativeApiProtocol = editApiProtocol.value === 'anthropic'
+      ? 'anthropic'
+      : editApiProtocol.value === 'responses'
+        ? 'responses'
+        : 'chat_completions'
+    const storedLegacyBaseUrl = legacyProtocol === 'anthropic'
+      ? storedAnthropicBaseUrl
+      : legacyProtocol === 'responses'
+        ? storedResponsesBaseUrl
+        : storedChatBaseUrl
+    if (legacyBaseUrl && !storedLegacyBaseUrl) {
+      nextAdaptiveBaseUrls[legacyProtocol] = legacyBaseUrl
+    }
+    editAdaptiveBaseUrls.value = nextAdaptiveBaseUrls
+    // 智谱团队版 Coding Plan：回填组织/项目 ID
+    if (targetPlatform === 'zhipu') {
+      editZhipuOrganization.value = typeof credentials.zhipu_organization === 'string' ? credentials.zhipu_organization : ''
+      editZhipuProject.value = typeof credentials.zhipu_project === 'string' ? credentials.zhipu_project : ''
+    }
+    if (providerRoutesByModel(targetPlatform)) {
+      editOpenCodeGoProtocolRules.value =
+        parseOpenCodeGoProtocolRules(credentials.protocol_rules) ??
+        cloneOpenCodeGoProtocolRules(defaultProviderProtocolRules(targetPlatform, currentOpenCodeOrCNMode()))
+    }
+  }
+  editBaseUrl.value = isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
+    ? editAdaptiveBaseUrls.value.chat_completions
+    : (credentials.base_url as string) || defaultBaseUrl.value
+}
+
+function selectPlatform(targetPlatform: string) {
+  const saved = props.account
+  const sourcePlatform = platform.value
+  if (!saved || !canChangePlatform.value || targetPlatform === sourcePlatform) return
+
+  const wasAdaptive = isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
+  const previousUrls = wasAdaptive ? { ...editAdaptiveBaseUrls.value } : undefined
+  const sourceProtocol = wasAdaptive
+    ? editAdaptiveProtocolOptions.value[0]?.value ?? 'chat_completions'
+    : isCNApiKeyAccount.value && editApiProtocol.value !== 'adaptive' ? editApiProtocol.value
+    : sourcePlatform === 'anthropic' ? 'anthropic' : 'chat_completions'
+  const customUrl = customPlatformBaseUrl(sourcePlatform, previousUrls?.[sourceProtocol] ?? editBaseUrl.value)
+
+  syncingForm.value = true
+  editPlatform.value = targetPlatform
+  form.group_ids = []
+  antigravityMixedChannelConfirmed.value = false
+  clearMixedChannelDialog()
+
+  const credentials: Record<string, unknown> = targetPlatform === saved.platform
+    ? saved.credentials ?? {}
+    : { api_protocol: 'adaptive' }
+  loadPlatformOptions(targetPlatform === saved.platform ? saved : { platform: targetPlatform, type: 'apikey' })
+  loadAPIKeyEndpoints(targetPlatform, credentials)
+  explicitCacheUpstreamEnabled.value = credentials.explicit_cache_upstream === true
+  explicitCacheUpstreamMaxTTL.value = normalizeExplicitCacheUpstreamMaxTTL(credentials.explicit_cache_upstream_max_ttl_seconds) ?? ''
+
+  if (isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive') {
+    const protocols = editAdaptiveProtocolOptions.value.map(option => option.value)
+    for (const protocol of protocols) {
+      const url = customPlatformBaseUrl(sourcePlatform, previousUrls?.[protocol] ?? '')
+      if (url) editAdaptiveBaseUrls.value[protocol] = url
+    }
+    const matchingProtocol = protocols.includes(sourceProtocol) ? sourceProtocol : protocols[0]
+    if (customUrl && matchingProtocol) editAdaptiveBaseUrls.value[matchingProtocol] = customUrl
+    editBaseUrl.value = editAdaptiveBaseUrls.value.chat_completions
+  } else if (customUrl) {
+    editBaseUrl.value = customUrl
+  }
+  void nextTick(() => {
+    syncingForm.value = false
+  })
+}
+
+const syncFormFromAccount = (newAccount: Account | null) => {
+  if (!newAccount) {
+    return
+  }
+  // 进入回填窗口：抑制 CN 模式/协议 watcher 联动重置 base_url（见 syncingForm 注释）。
+  syncingForm.value = true
+  editPlatform.value = newAccount.platform
+  antigravityMixedChannelConfirmed.value = false
+  showMixedChannelWarning.value = false
+  mixedChannelWarningDetails.value = null
+  mixedChannelWarningRawMessage.value = ''
+  mixedChannelWarningAction.value = null
+  form.name = newAccount.name
+  form.notes = newAccount.notes || ''
+  form.proxy_id = newAccount.proxy_id
+  form.concurrency = newAccount.concurrency
+  form.load_factor = newAccount.load_factor ?? null
+  form.priority = newAccount.priority
+  form.rate_multiplier = newAccount.rate_multiplier ?? 1
+  form.status = (newAccount.status === 'active' || newAccount.status === 'inactive' || newAccount.status === 'error')
+    ? newAccount.status
+    : 'active'
+  form.group_ids = newAccount.group_ids || []
+  form.expires_at = newAccount.expires_at ?? null
+
+  // Load intercept warmup requests setting (applies to all account types)
+  const credentials = newAccount.credentials as Record<string, unknown> | undefined
+  interceptWarmupRequests.value = credentials?.intercept_warmup_requests === true
+  autoPauseOnExpired.value = newAccount.auto_pause_on_expired === true
+  editVertexProjectId.value = ''
+  editVertexClientEmail.value = ''
+  editVertexLocation.value = 'us-central1'
+  editVertexApiKey.value = ''
+  antigravityProjectId.value =
+    newAccount.platform === 'antigravity' &&
+    newAccount.type === 'oauth' &&
+    typeof credentials?.antigravity_project_id === 'string'
+      ? credentials.antigravity_project_id.trim()
+      : ''
+
+  // Load mixed scheduling setting (only for antigravity accounts)
+  mixedScheduling.value = false
+  allowOverages.value = false
+	const extra = newAccount.extra as Record<string, unknown> | undefined
+	mixedScheduling.value = extra?.mixed_scheduling === true
+	allowOverages.value = extra?.allow_overages === true
+	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
+	upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
+  upstreamGroupSyncEnabled.value =
+    upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_group_sync_enabled === true
+  upstreamBillingRateSyncEnabled.value =
+    upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_rate_sync_enabled === true
+
+  loadPlatformOptions(newAccount)
 
   // Load quota limit for apikey/bedrock/service_account accounts (bedrock quota is also loaded in its own branch above)
   if (supportsAccountQuota(newAccount.type)) {
@@ -4929,7 +5067,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   loadQuotaControlSettings(newAccount)
 
   loadTempUnschedRules(credentials)
-  loadAccountSchedulingThresholdOverride(newAccount.platform, credentials)
+  loadAccountSchedulingThresholdOverride(credentials)
 
   // Load header override state for eligible account platforms/types
   headerOverrideEnabled.value = false
@@ -4971,86 +5109,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   }
 
   // Initialize API Key fields for apikey type
-  if (newAccount.type === 'apikey' && newAccount.credentials) {
-    const credentials = newAccount.credentials as Record<string, unknown>
-    // 国产供应商：读取 account_mode 与 api_protocol 作为可编辑初始值
-    // （编辑弹窗允许修正两者，用于修复早期存错默认值的账号）。
-    if (isMultiProtocolApiKeyPlatform(newAccount.platform)) {
-      if (newAccount.platform === 'opencode_go') {
-        editOpenCodeAccountMode.value = resolveOpenCodeAccountMode(credentials.account_mode)
-      } else if (isCNProviderPlatform(newAccount.platform)) {
-        editAccountMode.value = credentials.account_mode === 'coding' ? 'coding' : 'payg'
-      } else {
-        editAccountMode.value = resolveProviderAccountMode(newAccount.platform, credentials.account_mode)
-      }
-      const storedProtocol = credentials.api_protocol
-      editApiProtocol.value =
-        storedProtocol === 'adaptive' ||
-        storedProtocol === 'chat_completions' ||
-        storedProtocol === 'anthropic' ||
-        storedProtocol === 'responses'
-          ? storedProtocol
-          : 'chat_completions'
-      if (!cnSupportsNativeResponses(newAccount.platform, currentOpenCodeOrCNMode()) && editApiProtocol.value === 'responses') {
-        editApiProtocol.value = 'chat_completions'
-      }
-      const adaptiveDefaults = defaultCNAdaptiveBaseUrls(newAccount.platform, currentOpenCodeOrCNMode())
-      const storedBaseUrls = (credentials.api_base_urls as Record<string, unknown> | undefined) || {}
-      const legacyBaseUrl = typeof credentials.base_url === 'string' ? credentials.base_url.trim() : ''
-      const storedChatBaseUrl = typeof storedBaseUrls.chat_completions === 'string'
-        ? storedBaseUrls.chat_completions.trim()
-        : ''
-      const storedAnthropicBaseUrl = typeof storedBaseUrls.anthropic === 'string'
-        ? storedBaseUrls.anthropic.trim()
-        : ''
-      const storedResponsesBaseUrl = typeof storedBaseUrls.responses === 'string'
-        ? storedBaseUrls.responses.trim()
-        : ''
-      const nextAdaptiveBaseUrls: Record<CnNativeApiProtocol, string> = {
-        chat_completions: storedChatBaseUrl || adaptiveDefaults.chat_completions,
-        anthropic: storedAnthropicBaseUrl || adaptiveDefaults.anthropic,
-        responses: storedResponsesBaseUrl || adaptiveDefaults.responses
-      }
-      const legacyProtocol: CnNativeApiProtocol = editApiProtocol.value === 'anthropic'
-        ? 'anthropic'
-        : editApiProtocol.value === 'responses'
-          ? 'responses'
-          : 'chat_completions'
-      const storedLegacyBaseUrl = legacyProtocol === 'anthropic'
-        ? storedAnthropicBaseUrl
-        : legacyProtocol === 'responses'
-          ? storedResponsesBaseUrl
-          : storedChatBaseUrl
-      if (legacyBaseUrl && !storedLegacyBaseUrl) {
-        nextAdaptiveBaseUrls[legacyProtocol] = legacyBaseUrl
-      }
-      editAdaptiveBaseUrls.value = nextAdaptiveBaseUrls
-      // 智谱团队版 Coding Plan：回填组织/项目 ID
-      if (newAccount.platform === 'zhipu') {
-        editZhipuOrganization.value = typeof credentials.zhipu_organization === 'string' ? credentials.zhipu_organization : ''
-        editZhipuProject.value = typeof credentials.zhipu_project === 'string' ? credentials.zhipu_project : ''
-      }
-      if (providerRoutesByModel(newAccount.platform)) {
-        editOpenCodeGoProtocolRules.value =
-          parseOpenCodeGoProtocolRules(credentials.protocol_rules) ??
-          cloneOpenCodeGoProtocolRules(defaultProviderProtocolRules(newAccount.platform, currentOpenCodeOrCNMode()))
-      }
-    }
-    const platformDefaultUrl =
-      newAccount.platform === 'openai'
-        ? 'https://api.openai.com'
-        : newAccount.platform === 'gemini'
-          ? 'https://generativelanguage.googleapis.com'
-          : newAccount.platform === 'grok'
-            ? 'https://api.x.ai/v1'
-            : newAccount.platform === 'typesafe'
-              ? 'https://api.typesafe.ai'
-            : isMultiProtocolApiKeyPlatform(newAccount.platform)
-              ? defaultCNBaseUrl(newAccount.platform, currentOpenCodeOrCNMode(), editApiProtocol.value)
-              : 'https://api.anthropic.com'
-    editBaseUrl.value = isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
-      ? editAdaptiveBaseUrls.value.chat_completions
-      : (credentials.base_url as string) || platformDefaultUrl
+  if (newAccount.type === 'apikey') {
+    const credentials = newAccount.credentials ?? {}
+    loadAPIKeyEndpoints(newAccount.platform, credentials)
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
@@ -5147,6 +5208,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   }
   editApiKey.value = ''
   savedBillingBaseUrl.value = billingBaseUrl.value
+  void nextTick(() => {
+    syncingForm.value = false
+  })
 }
 
 async function loadTLSProfiles() {
@@ -5420,14 +5484,8 @@ function clampAccountSchedulingThresholdOverride(value: unknown): number {
 }
 
 function loadAccountSchedulingThresholdOverride(
-  platform: Account['platform'] | undefined,
   credentials: Record<string, unknown> | undefined
 ) {
-  if (!supportsAccountSchedulingThresholdOverridePlatform(platform)) {
-    accountSchedulingThresholdOverrideEnabled.value = false
-    accountSchedulingThresholdOverrideValue.value = 100
-    return
-  }
   const value = normalizeAccountSchedulingThresholdOverride(
     credentials?.[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY]
   )
@@ -5438,9 +5496,9 @@ function loadAccountSchedulingThresholdOverride(
 const applyAccountSchedulingThresholdOverridePatch = (
   credentials: Record<string, unknown>,
   currentCredentials: Record<string, unknown>,
-  platform: Account['platform'] | undefined = props.account?.platform
+  targetPlatform: Account['platform'] = platform.value
 ) => {
-  if (!supportsAccountSchedulingThresholdOverridePlatform(platform)) {
+  if (!supportsAccountSchedulingThresholdOverridePlatform(targetPlatform)) {
     return
   }
   const current = normalizeAccountSchedulingThresholdOverride(
@@ -5598,7 +5656,7 @@ function toPositiveNumber(value: unknown) {
   return Math.trunc(num)
 }
 
-const needsMixedChannelCheck = () => props.account?.platform === 'antigravity' || props.account?.platform === 'anthropic'
+const needsMixedChannelCheck = () => platform.value === 'antigravity' || platform.value === 'anthropic'
 
 const buildMixedChannelDetails = (resp?: CheckMixedChannelResponse) => {
   const details = resp?.details
@@ -5656,7 +5714,7 @@ const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<v
 
   try {
     const result = await adminAPI.accounts.checkMixedChannelRisk({
-      platform: props.account.platform,
+      platform: platform.value,
       group_ids: form.group_ids,
       account_id: props.account.id
     })
@@ -5752,6 +5810,9 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 const handleSubmit = async () => {
   if (!props.account) return
   const accountID = props.account.id
+  const targetPlatform = platform.value
+  const storedExtra = (props.account.extra as Record<string, unknown>) || {}
+  const baseExtra = platformChanged.value ? portablePlatformExtra(storedExtra) : storedExtra
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
@@ -5766,6 +5827,7 @@ const handleSubmit = async () => {
 	}
 
   const updatePayload: Record<string, unknown> = { ...form }
+  if (platformChanged.value) updatePayload.platform = targetPlatform
   try {
     // 后端期望 proxy_id: 0 表示清除代理，而不是 null
     if (updatePayload.proxy_id === null) {
@@ -5799,7 +5861,7 @@ const handleSubmit = async () => {
 
       // Always update credentials for apikey type to handle model mapping changes
       const newCredentials: Record<string, unknown> = {
-        ...currentCredentials,
+        ...(platformChanged.value ? portablePlatformCredentials(currentCredentials) : currentCredentials),
         base_url: newBaseUrl
       }
 
@@ -5818,11 +5880,11 @@ const handleSubmit = async () => {
         } else {
           delete newCredentials.api_base_urls
         }
-        if (providerRoutesByModel(props.account.platform)) {
+        if (providerRoutesByModel(targetPlatform)) {
           applyOpenCodeGoProtocolRules(newCredentials, editOpenCodeGoProtocolRules.value, 'edit')
         }
         // 智谱团队版 Coding Plan：组织/项目 ID 写入凭据（非空才写，清空即移除回落个人版路径）
-        if (props.account.platform === 'zhipu') {
+        if (targetPlatform === 'zhipu') {
           const org = editZhipuOrganization.value.trim()
           const project = editZhipuProject.value.trim()
           if (org) {
@@ -5861,7 +5923,7 @@ const handleSubmit = async () => {
       } else if (currentCredentials.model_mapping) {
         newCredentials.model_mapping = currentCredentials.model_mapping
       }
-      if (props.account.platform === 'openai') {
+      if (targetPlatform === 'openai') {
         applyOpenAIEndpointCapabilities(newCredentials)
         const compactModelMapping = buildModelMappingObject('mapping', [], openAICompactModelMappings.value)
         if (compactModelMapping) {
@@ -5889,7 +5951,7 @@ const handleSubmit = async () => {
 
       applyExplicitCacheUpstreamCredentials(
         newCredentials,
-        props.account.platform === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl.value) && explicitCacheUpstreamEnabled.value,
+        targetPlatform === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl.value) && explicitCacheUpstreamEnabled.value,
         explicitCacheUpstreamMaxTTL.value
       )
 
@@ -5903,7 +5965,7 @@ const handleSubmit = async () => {
       }
 
       // Add header override if enabled for this API-key platform
-      if (isHeaderOverrideCapable(props.account.platform, 'apikey')) {
+      if (isHeaderOverrideCapable(targetPlatform, 'apikey')) {
         if (headerOverrideEnabled.value) {
           const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
             allowVariables: headerOverrideAllowVariables.value
@@ -5914,6 +5976,9 @@ const handleSubmit = async () => {
           }
         }
         applyHeaderOverride(newCredentials, headerOverrideEnabled.value, headerOverrideRows.value, 'edit')
+      } else if (platformChanged.value) {
+        delete newCredentials[HEADER_OVERRIDE_ENABLED_CREDENTIAL_KEY]
+        delete newCredentials[HEADER_OVERRIDES_CREDENTIAL_KEY]
       }
 
       // Add intercept warmup requests setting
@@ -5943,7 +6008,7 @@ const handleSubmit = async () => {
       }
 
       updatePayload.credentials = newCredentials
-    } else if ((props.account.platform === 'gemini' || props.account.platform === 'anthropic') && props.account.type === 'service_account') {
+    } else if ((targetPlatform === 'gemini' || targetPlatform === 'anthropic') && props.account.type === 'service_account') {
       const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
       const credentialsStatus = props.account.credentials_status
@@ -6091,13 +6156,13 @@ const handleSubmit = async () => {
     }
 
     // OpenAI/Grok OAuth: persist model mapping to credentials
-    if ((props.account.platform === 'openai' || props.account.platform === 'grok') && props.account.type === 'oauth') {
+    if ((targetPlatform === 'openai' || targetPlatform === 'grok') && props.account.type === 'oauth') {
       const currentCredentials = isSparkShadow.value
         ? {}
         : (updatePayload.credentials as Record<string, unknown>) ||
           ((props.account.credentials as Record<string, unknown>) || {})
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
-      if (props.account.platform === 'openai') {
+      if (targetPlatform === 'openai') {
         applyOpenAIModelMappingCredentials(newCredentials)
       } else {
         const modelMapping = buildModelRestrictionMapping()
@@ -6113,7 +6178,7 @@ const handleSubmit = async () => {
 
     // Grok OAuth: 自定义上游地址 + 请求头覆写。base_url 仅改写转发端点，
     // OAuth 授权与令牌刷新链路不读取该值；关闭开关即恢复默认官方网关。
-    if (props.account.platform === 'grok' && props.account.type === 'oauth') {
+    if (targetPlatform === 'grok' && props.account.type === 'oauth') {
       const currentCredentials =
         (updatePayload.credentials as Record<string, unknown>) ||
         ((props.account.credentials as Record<string, unknown>) || {})
@@ -6159,7 +6224,7 @@ const handleSubmit = async () => {
     // OpenAI: 手动覆盖订阅档位 plan_type（Plus / Pro 20x / Pro 5x / Business Standard / Business Premium / Free）。
     // 仅 OAuth 非影子账号：
     // 影子账号凭据由母账号管理(且后端会 sanitize),setup-token 无订阅调度语义。
-    if (props.account.platform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value) {
+    if (targetPlatform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value) {
       const currentCredentials = (updatePayload.credentials as Record<string, unknown>) ||
         ((props.account.credentials as Record<string, unknown>) || {})
       updatePayload.credentials = applyPlanType({ ...currentCredentials }, editPlanType.value)
@@ -6167,7 +6232,7 @@ const handleSubmit = async () => {
 
     // Antigravity: persist model mapping to credentials (applies to all antigravity types)
     // Antigravity 只支持映射模式
-    if (props.account.platform === 'antigravity') {
+    if (targetPlatform === 'antigravity') {
       const currentCredentials = (updatePayload.credentials as Record<string, unknown>) ||
         ((props.account.credentials as Record<string, unknown>) || {})
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
@@ -6193,7 +6258,7 @@ const handleSubmit = async () => {
     }
 
     // For antigravity accounts, handle mixed_scheduling and allow_overages in extra
-    if (props.account.platform === 'antigravity') {
+    if (targetPlatform === 'antigravity') {
       const currentExtra = (props.account.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
       if (mixedScheduling.value) {
@@ -6210,7 +6275,7 @@ const handleSubmit = async () => {
     }
 
     // For Anthropic OAuth/SetupToken accounts, handle quota control settings in extra
-    if (props.account.platform === 'anthropic' && (props.account.type === 'oauth' || props.account.type === 'setup-token')) {
+    if (targetPlatform === 'anthropic' && (props.account.type === 'oauth' || props.account.type === 'setup-token')) {
       const currentExtra = (updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
 
@@ -6300,9 +6365,8 @@ const handleSubmit = async () => {
     }
 
     // For Anthropic API Key accounts, handle passthrough mode + web search emulation in extra
-    if (props.account.platform === 'anthropic' && props.account.type === 'apikey') {
-      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}
-      const newExtra: Record<string, unknown> = { ...currentExtra }
+    if (targetPlatform === 'anthropic' && props.account.type === 'apikey') {
+      const newExtra: Record<string, unknown> = { ...baseExtra }
       if (anthropicPassthroughEnabled.value) {
         newExtra.anthropic_passthrough = true
       } else {
@@ -6322,10 +6386,9 @@ const handleSubmit = async () => {
     }
 
     // For OpenAI OAuth/SetupToken/API Key accounts, handle passthrough mode in extra
-    if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token' || props.account.type === 'apikey')) {
-      const currentExtra = (props.account.extra as Record<string, unknown>) || {}
-      const newExtra: Record<string, unknown> = { ...currentExtra }
-      const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
+    if (targetPlatform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token' || props.account.type === 'apikey')) {
+      const newExtra: Record<string, unknown> = { ...baseExtra }
+      const hadCodexCLIOnlyEnabled = baseExtra.codex_cli_only === true
       if (props.account.type === 'oauth' || props.account.type === 'setup-token') {
         newExtra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
         newExtra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
@@ -6457,8 +6520,7 @@ const handleSubmit = async () => {
 
     // For apikey/bedrock/service_account accounts, handle quota_limit in extra
     if (supportsAccountQuota(props.account.type)) {
-      const currentExtra = (updatePayload.extra as Record<string, unknown>) ||
-        (props.account.extra as Record<string, unknown>) || {}
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) || baseExtra
       const newExtra: Record<string, unknown> = { ...currentExtra }
       // 上游倍率自动探测对全部 API-key 平台开放（sub2api 上游即可应答），
       // Bedrock 凭证无静态 Key 不参与。
@@ -6532,7 +6594,7 @@ const handleSubmit = async () => {
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
       await submitUpdateAccount(accountID, updatePayload)
     })
-    if (!canContinue) {
+    if (!canContinue || platform.value !== targetPlatform || props.account?.id !== accountID) {
       return
     }
 
