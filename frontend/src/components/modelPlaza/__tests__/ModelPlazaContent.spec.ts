@@ -120,11 +120,13 @@ describe('ModelPlazaContent composite 平台与分组联动筛选', () => {
     ]
   }
 
-  it('平台筛选栏展示 composite 分组引用到的所有具体平台，选中 Token Plan 时其引用的平台均不置灰', async () => {
+  it('隐藏 composite 平台选项，选中 Token Plan 时其引用的平台均不置灰', async () => {
     const wrapper = mountContent(response)
 
+    const labels = wrapper.findAll('button').map((button) => button.text().trim().toLowerCase())
+    expect(labels).not.toContain('composite')
+
     // deepseek / kimi 仅存在于 composite 分组内，也应出现在平台筛选栏中
-    expect(findButton(wrapper, 'composite').exists()).toBe(true)
     expect(findButton(wrapper, 'openai').exists()).toBe(true)
     expect(findButton(wrapper, 'gemini').exists()).toBe(true)
     expect(findButton(wrapper, 'deepseek').exists()).toBe(true)
@@ -132,8 +134,6 @@ describe('ModelPlazaContent composite 平台与分组联动筛选', () => {
 
     await findButton(wrapper, 'Token Plan').trigger('click')
 
-    // Token Plan 覆盖 composite / openai / gemini / deepseek，均应启用不置灰；kimi 不在其中，置灰
-    expect(findButton(wrapper, 'composite').attributes('disabled')).toBeUndefined()
     expect(findButton(wrapper, 'openai').attributes('disabled')).toBeUndefined()
     expect(findButton(wrapper, 'gemini').attributes('disabled')).toBeUndefined()
     expect(findButton(wrapper, 'deepseek').attributes('disabled')).toBeUndefined()
@@ -159,11 +159,10 @@ describe('ModelPlazaContent composite 平台与分组联动筛选', () => {
       'gpt-5.4'
     ])
 
-    // 切换为 composite 展示该 composite 分组下全部模型
-    await findButton(wrapper, 'composite').trigger('click')
-    const compositeSections = wrapper.findAllComponents(PlazaGroupSection)
-    expect(compositeSections).toHaveLength(1)
-    expect((compositeSections[0].props('group') as ModelPlazaGroup).models.map((m) => m.name)).toEqual([
+    await findButton(wrapper, 'modelPlaza.filters.all').trigger('click')
+    const allPlatformSections = wrapper.findAllComponents(PlazaGroupSection)
+    expect(allPlatformSections).toHaveLength(1)
+    expect((allPlatformSections[0].props('group') as ModelPlazaGroup).models.map((m) => m.name)).toEqual([
       'gpt-5.4',
       'gemini-3.8-flash',
       'deepseek-v4-pro'
@@ -212,7 +211,6 @@ describe('ModelPlazaContent composite 平台与分组联动筛选', () => {
     const wrapper = mountContent(onlyComposite)
 
     await findButton(wrapper, 'Token Plan').trigger('click')
-    expect(findButton(wrapper, 'composite').attributes('disabled')).toBeUndefined()
     expect(findButton(wrapper, 'openai').attributes('disabled')).toBeUndefined()
     expect(findButton(wrapper, 'gemini').attributes('disabled')).toBeUndefined()
 

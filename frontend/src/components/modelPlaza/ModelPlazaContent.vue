@@ -120,7 +120,9 @@ function groupPlatforms(g: ModelPlazaGroup): string[] {
 }
 
 const platforms = computed(() =>
-  [...new Set((props.response?.groups ?? []).flatMap(groupPlatforms))].sort()
+  [...new Set((props.response?.groups ?? []).flatMap(groupPlatforms))]
+    .filter((platform) => platform !== 'composite')
+    .sort()
 )
 
 const groupOptions = computed(() =>
