@@ -39,17 +39,25 @@ type TimePricingPeriod struct {
 	Multiplier float64
 }
 
-// TimePricingSchedule 分组+模型生效的分时倍率（仅列出倍率 ≠ 1 的时段，按开始时间升序）。
-// WeekdaysOnly 为 true 时时段仅周一至周五生效，周末整天按标准价计费。
+// TimePricingDatePeriod 模型广场展示的左闭右开日期阶段。
+type TimePricingDatePeriod struct {
+	StartAt    string
+	EndAt      string
+	Multiplier float64
+}
+
+// TimePricingSchedule 分组和模型的每日分时、当前日期阶段与未来日期阶段。
 type TimePricingSchedule struct {
-	Timezone     string
-	WeekdaysOnly bool
-	Periods      []TimePricingPeriod
+	Timezone            string
+	WeekdaysOnly        bool
+	Periods             []TimePricingPeriod
+	ActiveDatePeriod    *TimePricingDatePeriod
+	UpcomingDatePeriods []TimePricingDatePeriod
 }
 
 // ContextPricingSchedule 分组+模型按上下文长度分档的有效单价表。
 // 单价由真实计费函数探针得出，与扣费同源；单档表示无阶梯。
-// Tiers 为标准时段单价；TimePricing 非 nil 时，落在时段内的请求整单再乘对应倍率。
+// Tiers 为基础单价，TimePricing 给出可叠乘的日期与每日倍率。
 type ContextPricingSchedule struct {
 	Basis       ContextPricingBasis
 	Tiers       []ContextPricingTier
@@ -64,6 +72,7 @@ type ContextPricingScheduleInput struct {
 	// Platform 为请求的具体平台（composite 分组传模型所属平台），
 	// 决定渠道定价查找与平台旧规则的适用。
 	Platform string
+	At       time.Time
 }
 
 var errContextPricingResolverRequired = errors.New("context pricing schedule: resolver is required")
@@ -103,6 +112,9 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 	if resolved.Mode != "" && resolved.Mode != BillingModeToken {
 		return nil, nil
 	}
+	if in.At.IsZero() {
+		in.At = timezone.Now()
+	}
 
 	req := TokenCostRequest{
 		Ctx:            ctx,
@@ -132,59 +144,63 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 	tiers = mergeEqualContextTiers(tiers)
 	applyContextTierLabels(tiers, plan)
 
-	return &ContextPricingSchedule{Basis: ContextPricingBasisWholeRequest, Tiers: tiers, TimePricing: resolvedTimePricingSchedule(resolved)}, nil
+	return &ContextPricingSchedule{Basis: ContextPricingBasisWholeRequest, Tiers: tiers, TimePricing: resolvedTimePricingSchedule(resolved, in.At)}, nil
 }
 
-// resolvedTimePricingSchedule 列出计费会生效的分时倍率时段。
-// 时段来自解析到的渠道定价配置，每个时段的倍率用计费自己的 resolvedChannelTimeMultiplier
-// 在时段内取值：定价来源不是渠道（分组价卡覆盖）、配置非法等情况下计费按 1 计，
-// 这里也就自然得到"无分时"。倍率为 1 的时段不列出。
-func resolvedTimePricingSchedule(resolved *ResolvedPricing) *TimePricingSchedule {
-	if resolved == nil || resolved.channelPricing == nil || resolved.channelPricing.TimePricing == nil {
+func resolvedTimePricingSchedule(resolved *ResolvedPricing, at time.Time) *TimePricingSchedule {
+	if resolved == nil || resolved.Source != PricingSourceChannel || resolved.channelPricing == nil {
 		return nil
 	}
-	cfg := resolved.channelPricing.TimePricing
-	location, err := loadChannelTimePricingLocation(cfg.Timezone)
+	config := resolved.channelPricing.TimePricing
+	if config.IsEmpty() {
+		return nil
+	}
+	parsed, err := parseChannelTimePricing(config)
 	if err != nil {
 		return nil
 	}
-	type probedPeriod struct {
-		start  int
-		period TimePricingPeriod
+
+	schedule := &TimePricingSchedule{Timezone: config.Timezone, WeekdaysOnly: config.WeekdaysOnly}
+	for _, period := range parsed.periods {
+		if period.Multiplier != 1 {
+			schedule.Periods = append(schedule.Periods, TimePricingPeriod(period.ChannelTimePricingPeriod))
+		}
 	}
-	probed := make([]probedPeriod, 0, len(cfg.Periods))
-	for _, period := range cfg.Periods {
-		start, err := parseChannelTime(period.StartTime, false)
-		if err != nil {
+
+	var active *parsedChannelDatePeriod
+	var nextStart time.Time
+	for index := range parsed.datePeriods {
+		period := &parsed.datePeriods[index]
+		if period.contains(at) {
+			active = period
 			continue
 		}
-		// 时段按每日循环，取该时段开始后 1 秒作为探针时刻。
-		// 锚点日必须是工作日（2026-01-05 为周一）：weekdays_only 配置在周末恒为 1，
-		// 锚点落在周末会把时段整组剔除。
-		at := time.Date(2026, time.January, 5, 0, 0, start+1, 0, location)
-		multiplier := resolvedChannelTimeMultiplier(resolved, at)
-		if multiplier == 1 {
-			continue
+		if period.StartAt != "" && at.Before(period.start) {
+			if len(schedule.UpcomingDatePeriods) == 0 {
+				nextStart = period.start
+			}
+			schedule.UpcomingDatePeriods = append(schedule.UpcomingDatePeriods, TimePricingDatePeriod(period.ChannelTimePricingDatePeriod))
 		}
-		probed = append(probed, probedPeriod{start: start, period: TimePricingPeriod{
-			StartTime:  period.StartTime,
-			EndTime:    period.EndTime,
-			Multiplier: multiplier,
-		}})
 	}
-	if len(probed) == 0 {
+	if active != nil && (active.Multiplier != 1 || len(schedule.UpcomingDatePeriods) > 0) {
+		period := TimePricingDatePeriod(active.ChannelTimePricingDatePeriod)
+		schedule.ActiveDatePeriod = &period
+
+		if active.EndAt != "" && active.Multiplier != 1 {
+			recovery := TimePricingDatePeriod{StartAt: active.EndAt, Multiplier: 1}
+			switch {
+			case len(schedule.UpcomingDatePeriods) == 0:
+				schedule.UpcomingDatePeriods = []TimePricingDatePeriod{recovery}
+			case active.end.Before(nextStart):
+				recovery.EndAt = schedule.UpcomingDatePeriods[0].StartAt
+				schedule.UpcomingDatePeriods = append([]TimePricingDatePeriod{recovery}, schedule.UpcomingDatePeriods...)
+			}
+		}
+	}
+	if len(schedule.Periods) == 0 && schedule.ActiveDatePeriod == nil && len(schedule.UpcomingDatePeriods) == 0 {
 		return nil
 	}
-	sort.SliceStable(probed, func(i, j int) bool { return probed[i].start < probed[j].start })
-	out := &TimePricingSchedule{
-		Timezone:     cfg.Timezone,
-		WeekdaysOnly: cfg.WeekdaysOnly,
-		Periods:      make([]TimePricingPeriod, 0, len(probed)),
-	}
-	for _, p := range probed {
-		out.Periods = append(out.Periods, p.period)
-	}
-	return out
+	return schedule
 }
 
 // contextBreakpointPlan 描述断点来源。

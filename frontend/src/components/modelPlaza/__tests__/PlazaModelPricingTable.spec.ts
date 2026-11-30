@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
 import PlazaModelPricingTable from '../PlazaModelPricingTable.vue'
 import type { PlazaModel } from '@/api/modelPlaza'
+import zhDashboard from '@/i18n/locales/zh/dashboard'
 
 const { copyToClipboard } = vi.hoisted(() => ({
   copyToClipboard: vi.fn().mockResolvedValue(true)
@@ -16,10 +18,14 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key
+      t: (key: string, params: Record<string, unknown> = {}) => key.startsWith('modelPlaza.table.datePricing')
+        ? datePricingI18n.global.t(key, params)
+        : key
     })
   }
 })
+
+const datePricingI18n = createI18n({ legacy: false, locale: 'zh', messages: { zh: zhDashboard } })
 
 function tokenModel(overrides: Partial<PlazaModel> = {}): PlazaModel {
   return {
@@ -804,5 +810,133 @@ describe('PlazaModelPricingTable 分时计价', () => {
     const wrapper = mountTable([tokenModel()], 1)
     expect(wrapper.findAll('tbody tr')).toHaveLength(1)
     expect(wrapper.find('[title*="modelPlaza.table.timePricingRowHint"]').exists()).toBe(false)
+  })
+})
+
+describe('PlazaModelPricingTable 日期阶段', () => {
+  const cutoff = '2027-01-01 00:00:00'
+  const active = { end_at: cutoff, multiplier: 0.5 }
+  const recovery = { start_at: cutoff, multiplier: 1 }
+  const daily = { start_time: '09:00:00', end_time: '18:00:00', multiplier: 2 }
+
+  function datePricedModel(timePricing: NonNullable<PlazaModel['time_pricing']>) {
+    const model = tokenModel({ time_pricing: timePricing })
+    model.pricing!.input_price = 1.5e-6
+    model.pricing!.output_price = 7.5e-6
+    return model
+  }
+
+  it('shows the current promotion and the return to standard pricing', () => {
+    const model = datePricedModel({
+      timezone: 'Asia/Shanghai',
+      active_date_period: active,
+      upcoming_date_periods: [recovery]
+    })
+    const wrapper = mountTable([model], 0.8)
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    const [current, upcoming] = rows.map(row => row.findAll('td'))
+    expect(current[0].text()).toContain('至 2027-01-01 00:00')
+    expect(current[0].text()).not.toContain('00:00:00')
+    expect(current[1].text()).toBe('$0.60')
+    expect(current[2].text()).toBe('$3.00')
+    expect(current[4].text()).toBe('$3.00')
+    expect(current[7].text()).toBe('0.4x')
+    expect(upcoming[0].text()).toContain('2027-01-01 00:00 起')
+    expect(upcoming[1].text()).toBe('$1.20')
+    expect(upcoming[2].text()).toBe('$6.00')
+    expect(upcoming[7].text()).toBe('0.8x')
+  })
+
+  it('shows a permanent active stage as a single current row', () => {
+    const model = datePricedModel({
+      timezone: 'Asia/Shanghai',
+      active_date_period: { start_at: cutoff, multiplier: 2 }
+    })
+    const wrapper = mountTable([model], 0.8)
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(1)
+    const cells = rows[0].findAll('td')
+    expect(cells[0].text()).toContain('2027-01-01 00:00 起')
+    expect(cells[1].text()).toBe('$2.40')
+    expect(cells[7].text()).toBe('1.6x')
+  })
+
+  it('stacks the daily multiplier on the current date price and explains daily pricing on the upcoming row', () => {
+    const model = datePricedModel({
+      timezone: 'Asia/Shanghai',
+      weekdays_only: true,
+      active_date_period: active,
+      periods: [daily],
+      upcoming_date_periods: [recovery]
+    })
+    const wrapper = mountTable([model], 0.8, null, { peakWindow: '18:00–22:00', peakRateMultiplier: 1.5 })
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(3)
+    const [current, dailyRow, upcoming] = rows.map(row => row.findAll('td'))
+    expect(current[1].text()).toBe('$0.60')
+    expect(dailyRow[0].text()).toContain('09:00–18:00')
+    expect(dailyRow[1].text()).toBe('$1.20')
+    expect(dailyRow[3].text()).toContain('$3.00')
+    expect(dailyRow[7].text()).toBe('0.8x')
+    expect(upcoming[1].text()).toBe('$1.20')
+    const tooltip = upcoming[0].get('[title*="每日时段"]').attributes('title')
+    expect(tooltip).toContain('Asia/Shanghai')
+    expect(tooltip).toContain('timePricingRowHintPeak')
+  })
+
+  it('shows a future-only bounded stage with second precision', () => {
+    const model = datePricedModel({
+      timezone: 'Asia/Shanghai',
+      upcoming_date_periods: [{
+        start_at: '2027-01-01 00:00:30', end_at: '2027-02-01 00:00:00', multiplier: 2
+      }]
+    })
+    const wrapper = mountTable([model], 0.8)
+    const [current, upcoming] = wrapper.findAll('tbody tr').map(row => row.findAll('td'))
+    expect(current[0].text()).toBe(model.name)
+    expect(current[1].text()).toBe('$1.20')
+    expect(upcoming[0].text()).toContain('2027-01-01 00:00:30–2027-02-01 00:00')
+    expect(upcoming[1].text()).toBe('$2.40')
+  })
+
+  it('applies user rates to all stages and compares the current rate at the same date multiplier', () => {
+    const model = datePricedModel({
+      timezone: 'Asia/Shanghai',
+      active_date_period: active,
+      periods: [daily],
+      upcoming_date_periods: [recovery],
+    })
+    const wrapper = mountTable([model], 1, 0.8)
+    const [current, dailyRow, upcoming] = wrapper.findAll('tbody tr').map(row => row.findAll('td'))
+    expect(current[7].get('.line-through').text()).toBe('0.5x')
+    expect(current[7].text()).toContain('0.4x')
+    expect(current[1].text()).toBe('$0.60')
+    expect(dailyRow[1].text()).toBe('$1.20')
+    expect(upcoming[1].text()).toBe('$1.20')
+    expect(wrapper.findAll('.line-through')).toHaveLength(1)
+  })
+
+  it('preserves the full combined rate for small daily and date multipliers', () => {
+    const model = datePricedModel({
+      timezone: 'Asia/Shanghai',
+      active_date_period: { ...active, multiplier: 0.01 },
+      periods: [{ ...daily, multiplier: 0.01 }]
+    })
+    const wrapper = mountTable([model], 0.01)
+    const dailyRow = wrapper.findAll('tbody tr')[1].findAll('td')
+    expect(dailyRow[1].text()).toBe('$0.0000015')
+    expect(dailyRow[7].text()).toBe('0.000001x')
+  })
+
+  it('preserves small daily rates when the expired date stage has been omitted', () => {
+    const model = datePricedModel({
+      timezone: 'Asia/Shanghai',
+      periods: [{ ...daily, multiplier: 0.01 }]
+    })
+    const wrapper = mountTable([model], 0.01)
+    const dailyRow = wrapper.findAll('tbody tr')[1].findAll('td')
+    expect(dailyRow[1].text()).toBe('$0.00015')
+    expect(dailyRow[7].text()).toBe('0.0001x')
   })
 })

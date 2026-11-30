@@ -58,7 +58,7 @@
       </thead>
       <tbody>
         <tr
-          v-for="{ model: m, period, key } in rows"
+          v-for="{ model: m, period, datePeriod, upcoming, rate, key } in rows"
           :key="key"
           class="border-b border-gray-100 transition-colors last:border-b-0 hover:bg-gray-50/70 dark:border-dark-800 dark:hover:bg-dark-800/50"
         >
@@ -81,12 +81,23 @@
               <span
                 v-if="period"
                 class="inline-flex items-center whitespace-nowrap rounded-md bg-gray-100 px-1 py-0.5 font-mono text-[10px] font-medium text-gray-500 dark:bg-dark-700/70 dark:text-dark-300"
-                :title="timePricingRowHint(m)"
+                :title="timePricingRowHint(m, datePeriod)"
               >
                 <span v-if="m.time_pricing?.weekdays_only" class="mr-1 font-sans">{{
                   t('modelPlaza.table.timePricingWeekdays')
                 }}</span>
                 {{ formatTimeWindow(period) }}
+              </span>
+              <span
+                v-else-if="datePeriod"
+                class="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                :class="upcoming
+                  ? 'bg-gray-100 text-gray-600 dark:bg-dark-700/70 dark:text-dark-200'
+                  : 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'"
+                :title="datePricingRowHint(m, datePeriod, upcoming)"
+              >
+                <span v-if="upcoming" class="font-sans">{{ t('modelPlaza.table.datePricingUpcoming') }}</span>
+                {{ formatDateWindow(datePeriod) }}
               </span>
               <span
                 v-if="platform && m.platform !== platform"
@@ -132,10 +143,10 @@
                   class="whitespace-nowrap text-xs leading-5"
                 >
                   <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500" :title="tierHint(m)">{{ tierLabel(iv) }}</span>
-                  {{ paidPerMillion(iv.input_price, period) }}
+                  {{ paidPerMillion(iv.input_price, rate) }}
                 </div>
               </template>
-              <template v-else>{{ paidPerMillion(m.pricing?.input_price, period) }}</template>
+              <template v-else>{{ paidPerMillion(m.pricing?.input_price, rate) }}</template>
             </td>
             <td class="pz-cell px-3 py-2.5 align-middle font-mono font-semibold text-gray-900 dark:text-gray-50">
               <template v-if="tokenIntervals(m).length">
@@ -145,10 +156,10 @@
                   class="whitespace-nowrap text-xs leading-5"
                   :title="tierHint(m)"
                 >
-                  {{ paidPerMillion(iv.output_price, period) }}
+                  {{ paidPerMillion(iv.output_price, rate) }}
                 </div>
               </template>
-              <template v-else>{{ paidPerMillion(m.pricing?.output_price, period) }}</template>
+              <template v-else>{{ paidPerMillion(m.pricing?.output_price, rate) }}</template>
             </td>
             <td class="pz-cell px-3 py-2.5 align-middle">
               <template v-if="hasTierCachePricing(tokenIntervals(m))">
@@ -160,16 +171,16 @@
                 >
                   <template v-if="iv.cache_write_price != null || iv.cache_write_1h_price != null || iv.cache_write_12h_price != null || iv.cache_read_price != null">
                     <span class="font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheWriteShort') }}</span>
-                    {{ paidPerMillion(iv.cache_write_price, period) }}
+                    {{ paidPerMillion(iv.cache_write_price, rate) }}
                     <template v-if="iv.cache_write_1h_price != null"
-                      ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (1h </span>{{ paidPerMillion(iv.cache_write_1h_price, period)
+                      ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (1h </span>{{ paidPerMillion(iv.cache_write_1h_price, rate)
                       }}<span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
                     ><template v-if="iv.cache_write_12h_price != null"
-                      ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (12h </span>{{ paidPerMillion(iv.cache_write_12h_price, period)
+                      ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (12h </span>{{ paidPerMillion(iv.cache_write_12h_price, rate)
                       }}<span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
                     >
                     <span class="ml-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheReadShort') }}</span>
-                    {{ paidPerMillion(iv.cache_read_price, period) }}
+                    {{ paidPerMillion(iv.cache_read_price, rate) }}
                   </template>
                   <span v-else class="text-gray-400 dark:text-dark-500">-</span>
                 </div>
@@ -180,18 +191,18 @@
               >
                 <div>
                   <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheWrite') }}</span>
-                  {{ paidPerMillion(m.pricing?.cache_write_price, period)
+                  {{ paidPerMillion(m.pricing?.cache_write_price, rate)
                   }}<template v-if="m.pricing?.cache_write_1h_price != null"
-                    ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (1h </span>{{ paidPerMillion(m.pricing.cache_write_1h_price, period)
+                    ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (1h </span>{{ paidPerMillion(m.pricing.cache_write_1h_price, rate)
                     }}<span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
                   ><template v-if="m.pricing?.cache_write_12h_price != null"
-                    ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (12h </span>{{ paidPerMillion(m.pricing.cache_write_12h_price, period)
+                    ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (12h </span>{{ paidPerMillion(m.pricing.cache_write_12h_price, rate)
                     }}<span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
                   >
                 </div>
                 <div>
                   <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheRead') }}</span>
-                  {{ paidPerMillion(m.pricing?.cache_read_price, period) }}
+                  {{ paidPerMillion(m.pricing?.cache_read_price, rate) }}
                 </div>
               </div>
               <span v-else class="text-gray-400 dark:text-dark-500">-</span>
@@ -306,21 +317,26 @@
             class="border-l border-gray-100 py-2.5 pl-3 pr-5 text-right align-middle font-mono text-xs dark:border-dark-700/60"
           >
             <span
-              v-if="period"
+              v-if="period || upcoming"
               class="font-bold text-primary-600 dark:text-primary-400"
-              :title="t('modelPlaza.table.timePricingRateHint', { rate: effectiveRate, multiplier: period.multiplier })"
-              >{{ periodRate(period) }}x</span
+              :title="timePricingRateHint(period, datePeriod)"
+              >{{ formatStageRate(rate) }}x</span
             >
             <span
               v-else-if="usesIndependentMediaRate(m)"
               class="font-bold text-gray-700 dark:text-gray-300"
               >{{ requestRate(m) }}x</span
             >
-            <template v-else-if="hasCustomRate">
-              <span class="mr-1 text-gray-400 line-through dark:text-dark-500">{{ rateMultiplier }}x</span>
-              <span class="font-bold text-primary-600 dark:text-primary-400">{{ effectiveRate }}x</span>
+            <template v-else>
+              <span v-if="hasCustomRate" class="mr-1 text-gray-400 line-through dark:text-dark-500">
+                {{ datePeriod ? formatStageRate(rateMultiplier * datePeriod.multiplier) : rateMultiplier }}x
+              </span>
+              <span
+                class="font-bold"
+                :class="hasCustomRate ? 'text-primary-600 dark:text-primary-400' : 'text-gray-700 dark:text-gray-300'"
+                :title="datePeriod ? timePricingRateHint(null, datePeriod) : undefined"
+              >{{ datePeriod ? formatStageRate(rate) : rate }}x</span>
             </template>
-            <span v-else class="font-bold text-gray-700 dark:text-gray-300">{{ effectiveRate }}x</span>
           </td>
         </tr>
       </tbody>
@@ -342,7 +358,7 @@ import {
   REASONING_EFFORT_LEVELS,
   type BillingMode
 } from '@/constants/channel'
-import type { PlazaModel, PlazaTimePricingPeriod } from '@/api/modelPlaza'
+import type { PlazaModel, PlazaTimePricingDatePeriod, PlazaTimePricingPeriod } from '@/api/modelPlaza'
 import type { UserPricingInterval } from '@/api/channels'
 
 function reasoningEffortMultipliers(model: PlazaModel): [string, number][] {
@@ -424,34 +440,43 @@ function billingModeLabel(m: PlazaModel): string {
 /** 价格统一保底 2 位小数,更长的有效小数原样保留。 */
 const MIN_DECIMALS = 2
 
-/** 表格行:每个模型一行标准价;配置了分时倍率的模型再按时段各加一行。 */
 interface PlazaRow {
   model: PlazaModel
   period: PlazaTimePricingPeriod | null
+  datePeriod: PlazaTimePricingDatePeriod | null
+  upcoming: boolean
+  rate: number
   key: string
 }
 
 const rows = computed<PlazaRow[]>(() =>
-  sortedModels.value.flatMap((m) => {
-    const base: PlazaRow = { model: m, period: null, key: `${m.platform}:${m.name}` }
-    const periodRows = timePeriods(m).map<PlazaRow>((p, idx) => ({
-      model: m,
-      period: p,
-      key: `${m.platform}:${m.name}:${idx}`
+  sortedModels.value.flatMap((model) => {
+    const schedule = billingMode(model) === BILLING_MODE_TOKEN ? model.time_pricing : undefined
+    const key = `${model.platform}:${model.name}`
+    const active = schedule?.active_date_period ?? null
+    const dateMultiplier = active?.multiplier ?? 1
+    const current: PlazaRow = {
+      model, period: null, datePeriod: active, upcoming: false, key,
+      rate: effectiveRate.value * dateMultiplier
+    }
+    const dailyRows = (schedule?.periods ?? []).map<PlazaRow>((period, index) => ({
+      model, period, datePeriod: active, upcoming: false, key: `${key}:daily:${index}`,
+      rate: effectiveRate.value * (dateMultiplier * period.multiplier)
     }))
-    return [base, ...periodRows]
+    const upcomingRows = (schedule?.upcoming_date_periods ?? []).map<PlazaRow>((datePeriod) => ({
+      model, period: null, datePeriod, upcoming: true, key: `${key}:date:${datePeriod.start_at}`,
+      rate: effectiveRate.value * datePeriod.multiplier
+    }))
+    return [current, ...dailyRows, ...upcomingRows]
   })
 )
 
-/** 时段行的生效倍率 = 生效倍率 × 时段倍率(去掉浮点噪声)。 */
-function periodRate(period: PlazaTimePricingPeriod): number {
-  return Math.round(effectiveRate.value * period.multiplier * 1000) / 1000
+function formatStageRate(rate: number): number {
+  return Number(rate.toPrecision(12))
 }
 
-/** 实付价 = 渠道单价 × 生效倍率(时段行再乘时段倍率),按 $/1M token 展示。 */
-function paidPerMillion(value: number | null | undefined, period: PlazaTimePricingPeriod | null = null): string {
+function paidPerMillion(value: number | null | undefined, rate: number): string {
   if (value == null) return '-'
-  const rate = period ? periodRate(period) : effectiveRate.value
   return formatScaled(value * rate, PER_MILLION, MIN_DECIMALS)
 }
 
@@ -498,33 +523,54 @@ function hasOfficialCache(o: NonNullable<PlazaModel['official_pricing']>): boole
   return o.cache_write_price != null || o.cache_read_price != null || o.cache_write_1h_price != null || o.cache_write_12h_price != null
 }
 
-/** 分时倍率时段(后端只给出倍率 ≠ 1 的时段,已升序)。 */
-function timePeriods(m: PlazaModel): PlazaTimePricingPeriod[] {
-  return m.time_pricing?.periods ?? []
-}
-
-/**
- * 时段行 tooltip:仅工作日生效的配置换用带周末回落说明的文案;
- * 分组启用高峰倍率时追加披露——本行价格不含高峰因子,与高峰窗口重叠的部分实付再乘高峰倍率。
- */
-function timePricingRowHint(m: PlazaModel): string {
-  const key = m.time_pricing?.weekdays_only
-    ? 'modelPlaza.table.timePricingRowHintWeekdays'
-    : 'modelPlaza.table.timePricingRowHint'
-  let hint = t(key, { timezone: m.time_pricing?.timezone })
-  if (props.peakWindow) {
-    hint += t('modelPlaza.table.timePricingRowHintPeak', {
-      window: props.peakWindow,
-      multiplier: props.peakRateMultiplier ?? 1
+function timePricingRateHint(period: PlazaTimePricingPeriod | null, datePeriod: PlazaTimePricingDatePeriod | null): string {
+  const rate = effectiveRate.value
+  if (period && datePeriod) {
+    return t('modelPlaza.table.datePricingDailyRateHint', {
+      rate, dateMultiplier: datePeriod.multiplier, dailyMultiplier: period.multiplier
     })
   }
-  return hint
+  if (period) return t('modelPlaza.table.timePricingRateHint', { rate, multiplier: period.multiplier })
+  return t('modelPlaza.table.datePricingRateHint', { rate, multiplier: datePeriod?.multiplier ?? 1 })
+}
+
+function timePricingRowHint(m: PlazaModel, datePeriod: PlazaTimePricingDatePeriod | null): string {
+  const { weekdays_only: weekdaysOnly, timezone } = m.time_pricing ?? {}
+  if (datePeriod) {
+    const key = weekdaysOnly ? 'modelPlaza.table.datePricingWeekdaysHint' : 'modelPlaza.table.datePricingDailyRowHint'
+    return withPeakHint(t(key, { timezone }))
+  }
+  const key = weekdaysOnly ? 'modelPlaza.table.timePricingRowHintWeekdays' : 'modelPlaza.table.timePricingRowHint'
+  return withPeakHint(t(key, { timezone }))
+}
+
+function datePricingRowHint(m: PlazaModel, period: PlazaTimePricingDatePeriod, upcoming: boolean): string {
+  const key = upcoming ? 'modelPlaza.table.datePricingUpcomingHint' : 'modelPlaza.table.datePricingActiveHint'
+  const hint = t(key, { timezone: m.time_pricing?.timezone, multiplier: period.multiplier })
+  const dailyHint = m.time_pricing?.periods?.length ? t('modelPlaza.table.datePricingDailyHint') : ''
+  return withPeakHint(hint + dailyHint)
+}
+
+function withPeakHint(hint: string): string {
+  if (!props.peakWindow) return hint
+  return hint + t('modelPlaza.table.timePricingRowHintPeak', {
+    window: props.peakWindow,
+    multiplier: props.peakRateMultiplier ?? 1
+  })
 }
 
 /** “00:30–08:30”;整分钟的 HH:mm:ss 省略秒。 */
 function formatTimeWindow(p: PlazaTimePricingPeriod): string {
   const clock = (v: string) => v.replace(/^(\d{2}:\d{2}):00$/, '$1')
   return `${clock(p.start_time)}–${clock(p.end_time)}`
+}
+
+function formatDateWindow(period: PlazaTimePricingDatePeriod): string {
+  const start = period.start_at?.replace(/(\d{2}:\d{2}):00$/, '$1')
+  const end = period.end_at?.replace(/(\d{2}:\d{2}):00$/, '$1')
+  if (start && end) return `${start}–${end}`
+  if (start) return t('modelPlaza.table.datePricingFrom', { time: start })
+  return t('modelPlaza.table.datePricingUntil', { time: end })
 }
 
 /** 上下文档位按下限升序展示(后端已升序,此处兜底)。 */

@@ -390,6 +390,17 @@ func TestNormalizeGroupModelPricing_NormalizesEmptyTimePricing(t *testing.T) {
 	require.Nil(t, pricing[0].TimePricing)
 }
 
+func TestNormalizeGroupModelPricing_RejectsDatePricing(t *testing.T) {
+	_, err := normalizeGroupModelPricing(PlatformOpenAI, []ChannelModelPricing{{
+		Models:      []string{"gpt-5"},
+		BillingMode: BillingModeToken,
+		TimePricing: validDatePricingForTest(),
+	}})
+
+	require.Error(t, err)
+	require.Equal(t, "GROUP_MODEL_TIME_PRICING_UNSUPPORTED", infraerrors.FromError(err).Reason)
+}
+
 type compositeRouteRepoStubForAdmin struct {
 	routes    []CompositeModelRoute
 	created   *CompositeModelRoute

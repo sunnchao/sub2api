@@ -284,6 +284,61 @@ func TestToModelPlazaGroupDTO_TimePricing(t *testing.T) {
 	require.Equal(t, true, weekdaysTP["weekdays_only"])
 }
 
+func TestToModelPlazaGroupDTO_TimePricingDateStages(t *testing.T) {
+	active := &service.TimePricingDatePeriod{EndAt: "2027-01-01 00:00:00", Multiplier: 0.5}
+	upcoming := []service.TimePricingDatePeriod{{StartAt: "2027-01-01 00:00:00", Multiplier: 1}}
+	tests := []struct {
+		name     string
+		schedule *service.TimePricingSchedule
+		wantJSON string
+	}{
+		{
+			name: "date only",
+			schedule: &service.TimePricingSchedule{
+				Timezone: "Asia/Shanghai", WeekdaysOnly: true, ActiveDatePeriod: active, UpcomingDatePeriods: upcoming,
+			},
+			wantJSON: `{
+				"timezone":"Asia/Shanghai",
+				"active_date_period":{"start_at":"","end_at":"2027-01-01 00:00:00","multiplier":0.5},
+				"upcoming_date_periods":[{"start_at":"2027-01-01 00:00:00","end_at":"","multiplier":1}]
+			}`,
+		},
+		{
+			name: "daily and date periods",
+			schedule: &service.TimePricingSchedule{
+				Timezone: "Asia/Shanghai", WeekdaysOnly: true, ActiveDatePeriod: active, UpcomingDatePeriods: upcoming,
+				Periods: []service.TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 2}},
+			},
+			wantJSON: `{
+				"timezone":"Asia/Shanghai","weekdays_only":true,
+				"periods":[{"start_time":"09:00","end_time":"12:00","multiplier":2}],
+				"active_date_period":{"start_at":"","end_at":"2027-01-01 00:00:00","multiplier":0.5},
+				"upcoming_date_periods":[{"start_at":"2027-01-01 00:00:00","end_at":"","multiplier":1}]
+			}`,
+		},
+		{name: "empty schedule", schedule: &service.TimePricingSchedule{Timezone: "Asia/Shanghai"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			group := service.PlazaGroup{Models: []service.PlazaModel{{
+				Name: "gpt-5", Platform: "openai", TimePricing: tt.schedule,
+			}}}
+			raw, err := json.Marshal(toModelPlazaGroupDTO(&group, nil))
+			require.NoError(t, err)
+			var decoded struct {
+				Models []map[string]json.RawMessage `json:"models"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &decoded))
+			require.Len(t, decoded.Models, 1)
+			if tt.wantJSON == "" {
+				require.NotContains(t, decoded.Models[0], "time_pricing")
+			} else {
+				require.JSONEq(t, tt.wantJSON, string(decoded.Models[0]["time_pricing"]))
+			}
+		})
+	}
+}
+
 func TestFilterPlazaVisibleGroups_SubscribedExclusiveGroup(t *testing.T) {
 	groups := []service.PlazaGroup{
 		{ID: 42, IsExclusive: true, SubscriptionType: "subscription"},

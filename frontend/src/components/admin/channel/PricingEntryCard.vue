@@ -91,7 +91,7 @@
                 ...entry,
                 billing_mode: $event as BillingMode,
                 intervals: [],
-                time_pricing: { ...entry.time_pricing, periods: [] },
+                time_pricing: { ...entry.time_pricing, periods: [], date_periods: [] },
               })"
               :options="billingModeOptions"
               class="mt-1"

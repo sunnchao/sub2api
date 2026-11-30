@@ -79,14 +79,21 @@ type channelModelPricingRequest struct {
 }
 
 type channelTimePricingRequest struct {
-	Timezone     string                            `json:"timezone"`
-	WeekdaysOnly bool                              `json:"weekdays_only"`
-	Periods      []channelTimePricingPeriodRequest `json:"periods"`
+	Timezone     string                                `json:"timezone"`
+	WeekdaysOnly bool                                  `json:"weekdays_only"`
+	Periods      []channelTimePricingPeriodRequest     `json:"periods"`
+	DatePeriods  []channelTimePricingDatePeriodRequest `json:"date_periods"`
 }
 
 type channelTimePricingPeriodRequest struct {
 	StartTime  string  `json:"start_time"`
 	EndTime    string  `json:"end_time"`
+	Multiplier float64 `json:"multiplier"`
+}
+
+type channelTimePricingDatePeriodRequest struct {
+	StartAt    string  `json:"start_at"`
+	EndAt      string  `json:"end_at"`
 	Multiplier float64 `json:"multiplier"`
 }
 
@@ -156,14 +163,21 @@ type channelModelPricingResponse struct {
 }
 
 type channelTimePricingResponse struct {
-	Timezone     string                             `json:"timezone"`
-	WeekdaysOnly bool                               `json:"weekdays_only"`
-	Periods      []channelTimePricingPeriodResponse `json:"periods"`
+	Timezone     string                                 `json:"timezone"`
+	WeekdaysOnly bool                                   `json:"weekdays_only"`
+	Periods      []channelTimePricingPeriodResponse     `json:"periods"`
+	DatePeriods  []channelTimePricingDatePeriodResponse `json:"date_periods"`
 }
 
 type channelTimePricingPeriodResponse struct {
 	StartTime  string  `json:"start_time"`
 	EndTime    string  `json:"end_time"`
+	Multiplier float64 `json:"multiplier"`
+}
+
+type channelTimePricingDatePeriodResponse struct {
+	StartAt    string  `json:"start_at"`
+	EndAt      string  `json:"end_at"`
 	Multiplier float64 `json:"multiplier"`
 }
 
@@ -301,10 +315,15 @@ func timePricingToResponse(value *service.ChannelTimePricing) *channelTimePricin
 			Multiplier: period.Multiplier,
 		})
 	}
+	datePeriods := make([]channelTimePricingDatePeriodResponse, 0, len(value.DatePeriods))
+	for _, period := range value.DatePeriods {
+		datePeriods = append(datePeriods, channelTimePricingDatePeriodResponse(period))
+	}
 	return &channelTimePricingResponse{
 		Timezone:     value.Timezone,
 		WeekdaysOnly: value.WeekdaysOnly,
 		Periods:      periods,
+		DatePeriods:  datePeriods,
 	}
 }
 
@@ -406,10 +425,15 @@ func timePricingRequestToService(value *channelTimePricingRequest) *service.Chan
 			Multiplier: period.Multiplier,
 		})
 	}
+	datePeriods := make([]service.ChannelTimePricingDatePeriod, 0, len(value.DatePeriods))
+	for _, period := range value.DatePeriods {
+		datePeriods = append(datePeriods, service.ChannelTimePricingDatePeriod(period))
+	}
 	return &service.ChannelTimePricing{
 		Timezone:     value.Timezone,
 		WeekdaysOnly: value.WeekdaysOnly,
 		Periods:      periods,
+		DatePeriods:  datePeriods,
 	}
 }
 

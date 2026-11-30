@@ -2529,6 +2529,30 @@ func validTimePricingForTest() *ChannelTimePricing {
 	}}
 }
 
+func validDatePricingForTest() *ChannelTimePricing {
+	return &ChannelTimePricing{Timezone: "Asia/Shanghai", DatePeriods: []ChannelTimePricingDatePeriod{
+		{EndAt: testDatePricingCutoff, Multiplier: 0.5},
+	}}
+}
+
+func TestValidatePricingTimePricingAcceptsDatePricingOnlyForToken(t *testing.T) {
+	config := validDatePricingForTest()
+	for _, mode := range []BillingMode{"", BillingModeToken} {
+		pricing := []ChannelModelPricing{{BillingMode: mode, TimePricing: config}}
+		require.NoError(t, validatePricingTimePricing(pricing))
+		require.Equal(t, config, pricing[0].TimePricing)
+	}
+
+	for _, mode := range []BillingMode{BillingModeImage, BillingModePerRequest, BillingModeVideo} {
+		t.Run(string(mode), func(t *testing.T) {
+			pricing := []ChannelModelPricing{{BillingMode: mode, TimePricing: config}}
+			err := validatePricingTimePricing(pricing)
+			require.Error(t, err)
+			require.Equal(t, "TIME_PRICING_UNSUPPORTED_MODE", infraerrors.FromError(err).Reason)
+		})
+	}
+}
+
 func TestValidatePricingTimePricing(t *testing.T) {
 	token := []ChannelModelPricing{{BillingMode: BillingModeToken, TimePricing: validTimePricingForTest()}}
 	require.NoError(t, validatePricingTimePricing(token))
@@ -2581,6 +2605,17 @@ func TestValidateAccountStatsPricingRulesRejectsTimePricing(t *testing.T) {
 	appErr := infraerrors.FromError(validateAccountStatsPricingRules(rules))
 	require.Equal(t, int32(http.StatusBadRequest), appErr.Code)
 	require.Equal(t, "ACCOUNT_STATS_TIME_PRICING_UNSUPPORTED", appErr.Reason)
+}
+
+func TestValidateAccountStatsPricingRulesRejectsDatePricing(t *testing.T) {
+	rules := []AccountStatsPricingRule{{Pricing: []ChannelModelPricing{{
+		BillingMode: BillingModeToken,
+		TimePricing: validDatePricingForTest(),
+	}}}}
+
+	err := validateAccountStatsPricingRules(rules)
+	require.Error(t, err)
+	require.Equal(t, "ACCOUNT_STATS_TIME_PRICING_UNSUPPORTED", infraerrors.FromError(err).Reason)
 }
 
 // ---------------------------------------------------------------------------

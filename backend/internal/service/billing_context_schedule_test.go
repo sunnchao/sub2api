@@ -641,3 +641,159 @@ func TestResolveContextPricingSchedule_TimePricing(t *testing.T) {
 		require.Nil(t, sched.TimePricing)
 	})
 }
+
+func TestResolveContextPricingSchedule_TimePricingDateStages(t *testing.T) {
+	const (
+		asOf      = "2026-11-29T12:00:00+08:00"
+		promoEnd  = "2026-12-15 00:00:00"
+		nextStart = "2026-12-25 00:00:00"
+	)
+	promotion := ChannelTimePricingDatePeriod{EndAt: testDatePricingCutoff, Multiplier: 0.5}
+	beforeIncrease := ChannelTimePricingDatePeriod{EndAt: testDatePricingCutoff, Multiplier: 1}
+	afterIncrease := ChannelTimePricingDatePeriod{StartAt: testDatePricingCutoff, Multiplier: 2}
+	type charge struct {
+		at   string
+		cost float64
+	}
+	scenarios := []struct {
+		name          string
+		at            string
+		dates         []ChannelTimePricingDatePeriod
+		daily         []ChannelTimePricingPeriod
+		groupOverride bool
+		want          *TimePricingSchedule
+		charges       []charge
+	}{
+		{
+			name: "promotion reverts to standard price", at: asOf,
+			dates: []ChannelTimePricingDatePeriod{promotion},
+			want: &TimePricingSchedule{
+				Timezone:            "Asia/Shanghai",
+				ActiveDatePeriod:    &TimePricingDatePeriod{EndAt: testDatePricingCutoff, Multiplier: 0.5},
+				UpcomingDatePeriods: []TimePricingDatePeriod{{StartAt: testDatePricingCutoff, Multiplier: 1}},
+			},
+			charges: []charge{{"2026-12-31T23:59:59+08:00", 0.001}, {"2027-01-01T00:00:00+08:00", 0.002}},
+		},
+		{
+			name: "before adjacent increase", at: asOf,
+			dates: []ChannelTimePricingDatePeriod{afterIncrease, beforeIncrease},
+			want: &TimePricingSchedule{
+				Timezone:            "Asia/Shanghai",
+				ActiveDatePeriod:    &TimePricingDatePeriod{EndAt: testDatePricingCutoff, Multiplier: 1},
+				UpcomingDatePeriods: []TimePricingDatePeriod{{StartAt: testDatePricingCutoff, Multiplier: 2}},
+			},
+			charges: []charge{{asOf, 0.002}, {"2027-01-01T00:00:00+08:00", 0.004}},
+		},
+		{
+			name: "at adjacent increase", at: "2027-01-01T00:00:00+08:00",
+			dates: []ChannelTimePricingDatePeriod{beforeIncrease, afterIncrease},
+			want: &TimePricingSchedule{
+				Timezone:         "Asia/Shanghai",
+				ActiveDatePeriod: &TimePricingDatePeriod{StartAt: testDatePricingCutoff, Multiplier: 2},
+			},
+			charges: []charge{{"2027-01-02T00:00:00+08:00", 0.004}},
+		},
+		{
+			name: "only a future increase", at: asOf,
+			dates: []ChannelTimePricingDatePeriod{afterIncrease},
+			want: &TimePricingSchedule{
+				Timezone:            "Asia/Shanghai",
+				UpcomingDatePeriods: []TimePricingDatePeriod{{StartAt: testDatePricingCutoff, Multiplier: 2}},
+			},
+			charges: []charge{{asOf, 0.002}, {"2027-01-01T00:00:00+08:00", 0.004}},
+		},
+		{
+			name: "gap before next promotion", at: asOf,
+			dates: []ChannelTimePricingDatePeriod{
+				{StartAt: nextStart, EndAt: testDatePricingCutoff, Multiplier: 0.8},
+				{EndAt: promoEnd, Multiplier: 0.5},
+			},
+			want: &TimePricingSchedule{
+				Timezone:         "Asia/Shanghai",
+				ActiveDatePeriod: &TimePricingDatePeriod{EndAt: promoEnd, Multiplier: 0.5},
+				UpcomingDatePeriods: []TimePricingDatePeriod{
+					{StartAt: promoEnd, EndAt: nextStart, Multiplier: 1},
+					{StartAt: nextStart, EndAt: testDatePricingCutoff, Multiplier: 0.8},
+				},
+			},
+			charges: []charge{{asOf, 0.001}, {"2026-12-15T00:00:00+08:00", 0.002}, {"2026-12-25T00:00:00+08:00", 0.0016}},
+		},
+		{
+			name: "all stages expired", at: asOf,
+			dates:   []ChannelTimePricingDatePeriod{{EndAt: "2026-10-01 00:00:00", Multiplier: 0.5}},
+			charges: []charge{{asOf, 0.002}},
+		},
+		{
+			name: "date and daily multipliers remain independent", at: asOf,
+			dates: []ChannelTimePricingDatePeriod{{EndAt: testDatePricingCutoff, Multiplier: 2}},
+			daily: []ChannelTimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 0.5}},
+			want: &TimePricingSchedule{
+				Timezone:            "Asia/Shanghai",
+				Periods:             []TimePricingPeriod{{StartTime: "09:00", EndTime: "12:00", Multiplier: 0.5}},
+				ActiveDatePeriod:    &TimePricingDatePeriod{EndAt: testDatePricingCutoff, Multiplier: 2},
+				UpcomingDatePeriods: []TimePricingDatePeriod{{StartAt: testDatePricingCutoff, Multiplier: 1}},
+			},
+			charges: []charge{{"2026-11-30T10:00:00+08:00", 0.002}, {"2026-11-30T14:00:00+08:00", 0.004}, {"2027-01-02T10:00:00+08:00", 0.001}},
+		},
+		{
+			name: "nonstandard stage followed immediately by an explicit stage", at: asOf,
+			dates: []ChannelTimePricingDatePeriod{promotion, afterIncrease},
+			want: &TimePricingSchedule{
+				Timezone:            "Asia/Shanghai",
+				ActiveDatePeriod:    &TimePricingDatePeriod{EndAt: testDatePricingCutoff, Multiplier: 0.5},
+				UpcomingDatePeriods: []TimePricingDatePeriod{{StartAt: testDatePricingCutoff, Multiplier: 2}},
+			},
+		},
+		{
+			name: "standard price alone is omitted", at: asOf,
+			dates:   []ChannelTimePricingDatePeriod{beforeIncrease},
+			charges: []charge{{asOf, 0.002}},
+		},
+		{
+			name: "group price overrides the channel stages", at: asOf,
+			dates: []ChannelTimePricingDatePeriod{promotion}, groupOverride: true,
+			charges: []charge{{asOf, 0.002}},
+		},
+		{
+			name: "invalid date stage also disables daily pricing", at: "2026-11-30T10:00:00+08:00",
+			dates: []ChannelTimePricingDatePeriod{{Multiplier: 0.5}}, daily: onePeriod(),
+			charges: []charge{{"2026-11-30T10:00:00+08:00", 0.002}},
+		},
+	}
+
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			config := &ChannelTimePricing{
+				Timezone: "Asia/Shanghai", DatePeriods: scenario.dates, Periods: scenario.daily,
+			}
+			billing, resolver := newTokenCostTestEnv(t, PlatformAnthropic, sonnetChannelWithTimePricing(config), nil)
+			group := enabledGroup(PlatformAnthropic)
+			const model = "claude-sonnet-4"
+			if scenario.groupOverride {
+				group.ModelPricing = sonnetChannel()
+			}
+			ctx := context.Background()
+			at, err := time.Parse(time.RFC3339, scenario.at)
+			require.NoError(t, err)
+
+			schedule, err := billing.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+				Model: model, Group: group, Platform: PlatformAnthropic, At: at,
+			})
+			require.NoError(t, err)
+			require.NotNil(t, schedule)
+			requirePrice(t, testPtrFloat64(2e-6), schedule.Tiers[0].Input, "input")
+			require.Equal(t, scenario.want, schedule.TimePricing)
+
+			for _, expected := range scenario.charges {
+				pricingAt, err := time.Parse(time.RFC3339, expected.at)
+				require.NoError(t, err)
+				cost, err := billing.CalculateTokenCostForRequest(TokenCostRequest{
+					Ctx: ctx, Model: model, Group: group, Tokens: UsageTokens{InputTokens: 1000},
+					RateMultiplier: 1, PricingAt: pricingAt, Resolver: resolver,
+				})
+				require.NoError(t, err)
+				assertCostClose(t, expected.cost, cost.ActualCost, "at %s", expected.at)
+			}
+		})
+	}
+}

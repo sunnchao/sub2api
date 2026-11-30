@@ -58,6 +58,7 @@ func TestChannelModelPricingTimePricingListRoundTrip(t *testing.T) {
 	require.Equal(t, "Asia/Shanghai", pricing[0].TimePricing.Timezone)
 	require.Len(t, pricing[0].TimePricing.Periods, 1)
 	require.Equal(t, 2.0, pricing[0].TimePricing.Periods[0].Multiplier)
+	require.Empty(t, pricing[0].TimePricing.DatePeriods)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -85,6 +86,27 @@ func TestChannelModelPricingTimePricingListNullAndMalformed(t *testing.T) {
 		_, err := repo.ListModelPricing(context.Background(), 7)
 		require.Error(t, err)
 		require.True(t, strings.Contains(err.Error(), "unmarshal time pricing"), "unexpected error: %v", err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("invalid date stage JSONB shape disables time pricing and preserves the model", func(t *testing.T) {
+		repo, mock := newChannelModelPricingTimePricingRepo(t)
+		const invalidSchedule = `{
+			"timezone":"Asia/Shanghai",
+			"periods":[{"start_time":"09:00","end_time":"12:00","multiplier":2}],
+			"date_periods":[{"end_at":"2027-01-01 00:00:00","multiplier":"0.5"}]
+		}`
+		mock.ExpectQuery(`(?s)SELECT .*per_request_price, time_pricing, created_at, updated_at.*FROM channel_model_pricing.*channel_id = \$1`).
+			WithArgs(int64(7)).
+			WillReturnRows(modelPricingTimePricingRow(invalidSchedule))
+		expectEmptyModelPricingIntervals(mock)
+
+		pricing, err := repo.ListModelPricing(context.Background(), 7)
+		require.NoError(t, err)
+		require.Len(t, pricing, 1)
+		require.Equal(t, []string{"gpt-5"}, pricing[0].Models)
+		require.Equal(t, service.BillingModeToken, pricing[0].BillingMode)
+		require.Nil(t, pricing[0].TimePricing)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
@@ -128,6 +150,62 @@ func TestChannelModelPricingTimePricingCreateAndUpdateRoundTrip(t *testing.T) {
 		require.NoError(t, repo.UpdateModelPricing(context.Background(), pricing))
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
+}
+
+func TestChannelModelPricingTimePricingDateStagesRoundTrip(t *testing.T) {
+	dateStages := []service.ChannelTimePricingDatePeriod{
+		{EndAt: "2027-01-01 00:00:00", Multiplier: 0.5},
+		{StartAt: "2027-01-01 00:00:00", Multiplier: 2},
+	}
+	const dateJSON = `"date_periods":[{"end_at":"2027-01-01 00:00:00","multiplier":0.5},{"start_at":"2027-01-01 00:00:00","multiplier":2}]`
+	tests := []struct {
+		name    string
+		periods []service.ChannelTimePricingPeriod
+		json    string
+	}{
+		{name: "date only", json: `{"timezone":"Asia/Shanghai",` + dateJSON + `}`},
+		{
+			name: "date and daily",
+			periods: []service.ChannelTimePricingPeriod{{
+				StartTime: "09:00", EndTime: "12:00", Multiplier: 2,
+			}},
+			json: strings.TrimSuffix(channelModelPricingTimePricingJSON, "}") + `,` + dateJSON + `}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock := newChannelModelPricingTimePricingRepo(t)
+			pricing := &service.ChannelModelPricing{
+				ChannelID: 7,
+				Platform:  "openai",
+				Models:    []string{"gpt-5"},
+				TimePricing: &service.ChannelTimePricing{
+					Timezone: "Asia/Shanghai", Periods: tt.periods, DatePeriods: dateStages,
+				},
+			}
+			mock.ExpectQuery(`(?s)INSERT INTO channel_model_pricing.*per_request_price, time_pricing`).
+				WithArgs(int64(7), "openai", []byte(`["gpt-5"]`), service.BillingModeToken,
+					nil, nil, nil, nil, nil, nil, nil, nil, nil, "{}", nil, nil, nil, tt.json).
+				WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(11), time.Time{}, time.Time{}))
+			mock.ExpectExec(`(?s)UPDATE channel_model_pricing.*per_request_price = \$15, time_pricing = \$16, platform = \$17.*WHERE id = \$18`).
+				WithArgs([]byte(`["gpt-5"]`), service.BillingModeToken,
+					nil, nil, nil, nil, nil, nil, nil, nil, nil, "{}", nil, nil, nil, tt.json, "openai", int64(11)).
+				WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectQuery(`(?s)SELECT .*per_request_price, time_pricing, created_at, updated_at.*FROM channel_model_pricing.*channel_id = \$1`).
+				WithArgs(int64(7)).
+				WillReturnRows(modelPricingTimePricingRow(tt.json))
+			expectEmptyModelPricingIntervals(mock)
+
+			ctx := context.Background()
+			require.NoError(t, repo.CreateModelPricing(ctx, pricing))
+			require.NoError(t, repo.UpdateModelPricing(ctx, pricing))
+			saved, err := repo.ListModelPricing(ctx, 7)
+			require.NoError(t, err)
+			require.Len(t, saved, 1)
+			require.Equal(t, pricing.TimePricing, saved[0].TimePricing)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }
 
 func TestChannelModelPricingTimePricingCreateAndUpdateWriteNullWhenDisabled(t *testing.T) {

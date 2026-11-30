@@ -35,24 +35,32 @@ export interface PlazaTimePricingPeriod {
   multiplier: number
 }
 
-/** 计费会生效的分时倍率（仅倍率 ≠ 1 的时段，已按开始时间升序）。 */
+export interface PlazaTimePricingDatePeriod {
+  start_at?: string
+  end_at?: string
+  multiplier: number
+}
+
+/** 计费会生效的每日分时和日期阶段倍率。 */
 export interface PlazaTimePricing {
   /** IANA 时区名，如 Asia/Shanghai。 */
   timezone: string
-  /** true 时时段仅周一至周五生效，周末整天按标准价计费。 */
+  /** true 时每日时段仅周一至周五生效。 */
   weekdays_only?: boolean
-  periods: PlazaTimePricingPeriod[]
+  periods?: PlazaTimePricingPeriod[]
+  active_date_period?: PlazaTimePricingDatePeriod
+  upcoming_date_periods?: PlazaTimePricingDatePeriod[]
 }
 
 export interface PlazaModel {
   name: string
   platform: string
-  /** 实收口径的展示定价：档位可提供绝对单价或相对基础价倍率；均为标准时段价。 */
+  /** 实收口径的基础定价，日期阶段与每日分时倍率由 time_pricing 提供。 */
   pricing: UserSupportedModelPricing | null
   official_pricing: PlazaOfficialPricing | null
   /** 仅多档模型返回。 */
   long_context_basis?: PlazaLongContextBasis
-  /** 仅配置了分时倍率的模型返回。 */
+  /** 当前与未来生效的时间段定价。 */
   time_pricing?: PlazaTimePricing
 }
 

@@ -55,12 +55,19 @@ type modelPlazaTimePricingPeriod struct {
 	Multiplier float64 `json:"multiplier"`
 }
 
-// modelPlazaTimePricing 计费会生效的分时倍率（仅倍率 ≠ 1 的时段）。
-// WeekdaysOnly 为 true 时时段仅周一至周五生效，周末整天按标准价计费。
+type modelPlazaTimePricingDatePeriod struct {
+	StartAt    string  `json:"start_at"`
+	EndAt      string  `json:"end_at"`
+	Multiplier float64 `json:"multiplier"`
+}
+
+// modelPlazaTimePricing 模型广场展示的每日分时与日期阶段倍率。
 type modelPlazaTimePricing struct {
-	Timezone     string                        `json:"timezone"`
-	WeekdaysOnly bool                          `json:"weekdays_only,omitempty"`
-	Periods      []modelPlazaTimePricingPeriod `json:"periods"`
+	Timezone            string                            `json:"timezone"`
+	WeekdaysOnly        bool                              `json:"weekdays_only,omitempty"`
+	Periods             []modelPlazaTimePricingPeriod     `json:"periods,omitempty"`
+	ActiveDatePeriod    *modelPlazaTimePricingDatePeriod  `json:"active_date_period,omitempty"`
+	UpcomingDatePeriods []modelPlazaTimePricingDatePeriod `json:"upcoming_date_periods,omitempty"`
 }
 
 // modelPlazaModel 广场模型条目：实收口径展示定价（白名单形态）+ 官方参考价。
@@ -71,7 +78,7 @@ type modelPlazaModel struct {
 	OfficialPricing *modelPlazaOfficialPricing `json:"official_pricing"`
 	// LongContextBasis 多档时的计价基准："whole_request"（整单按档）| "marginal"（仅超出部分）。
 	LongContextBasis string `json:"long_context_basis,omitempty"`
-	// TimePricing 分时倍率时段，落在时段内的请求整单乘倍率；无分时省略。
+	// TimePricing 落在每日时段与日期阶段的请求整单乘相应倍率。
 	TimePricing *modelPlazaTimePricing `json:"time_pricing,omitempty"`
 }
 
@@ -238,20 +245,22 @@ func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) mo
 	return dto
 }
 
-// toModelPlazaTimePricing 转换分时倍率；nil 透传（JSON 省略）。
 func toModelPlazaTimePricing(p *service.TimePricingSchedule) *modelPlazaTimePricing {
-	if p == nil || len(p.Periods) == 0 {
+	if p == nil || (len(p.Periods) == 0 && p.ActiveDatePeriod == nil && len(p.UpcomingDatePeriods) == 0) {
 		return nil
 	}
-	periods := make([]modelPlazaTimePricingPeriod, 0, len(p.Periods))
+	out := &modelPlazaTimePricing{Timezone: p.Timezone, WeekdaysOnly: p.WeekdaysOnly && len(p.Periods) > 0}
 	for _, period := range p.Periods {
-		periods = append(periods, modelPlazaTimePricingPeriod{
-			StartTime:  period.StartTime,
-			EndTime:    period.EndTime,
-			Multiplier: period.Multiplier,
-		})
+		out.Periods = append(out.Periods, modelPlazaTimePricingPeriod(period))
 	}
-	return &modelPlazaTimePricing{Timezone: p.Timezone, WeekdaysOnly: p.WeekdaysOnly, Periods: periods}
+	if p.ActiveDatePeriod != nil {
+		active := modelPlazaTimePricingDatePeriod(*p.ActiveDatePeriod)
+		out.ActiveDatePeriod = &active
+	}
+	for _, period := range p.UpcomingDatePeriods {
+		out.UpcomingDatePeriods = append(out.UpcomingDatePeriods, modelPlazaTimePricingDatePeriod(period))
+	}
+	return out
 }
 
 // toModelPlazaOfficialPricing 转换官方参考价；nil 透传（前端显示 "-"）。

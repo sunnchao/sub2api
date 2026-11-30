@@ -454,6 +454,30 @@ func TestPricingRequestToService_TimePricingNil(t *testing.T) {
 	require.Nil(t, got[0].TimePricing)
 }
 
+func TestChannelToResponse_TimePricingDatePeriodsRoundTrip(t *testing.T) {
+	const timePricingJSON = `{
+		"timezone": "Asia/Shanghai",
+		"weekdays_only": false,
+		"periods": [],
+		"date_periods": [
+			{"start_at": "", "end_at": "2027-01-01 00:00:00", "multiplier": 0.5},
+			{"start_at": "2027-01-01 00:00:00", "end_at": "", "multiplier": 2}
+		]
+	}`
+	var request channelModelPricingRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"models":["gpt-5"],"time_pricing":`+timePricingJSON+`}`), &request))
+	pricing := pricingRequestToService([]channelModelPricingRequest{request}, true)
+	require.Equal(t, []service.ChannelTimePricingDatePeriod{
+		{EndAt: "2027-01-01 00:00:00", Multiplier: 0.5},
+		{StartAt: "2027-01-01 00:00:00", Multiplier: 2},
+	}, pricing[0].TimePricing.DatePeriods)
+
+	response := channelToResponse(&service.Channel{ModelPricing: pricing})
+	payload, err := json.Marshal(response.ModelPricing[0].TimePricing)
+	require.NoError(t, err)
+	require.JSONEq(t, timePricingJSON, string(payload))
+}
+
 // Fast/Flex 和区间倍率只用于渠道售价；思考等级倍率可在账号统计规则中独立配置。
 func TestPricingRequestToService_MultipliersGatedByFlag(t *testing.T) {
 	req := channelModelPricingRequest{

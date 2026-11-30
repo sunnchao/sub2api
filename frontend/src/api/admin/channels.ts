@@ -33,10 +33,17 @@ export interface ChannelTimePricingPeriod {
   multiplier: number
 }
 
+export interface ChannelTimePricingDatePeriod {
+  start_at?: string
+  end_at?: string
+  multiplier: number
+}
+
 export interface ChannelTimePricing {
   timezone: string
   weekdays_only?: boolean
   periods: ChannelTimePricingPeriod[]
+  date_periods?: ChannelTimePricingDatePeriod[]
 }
 
 export interface ChannelModelPricing {

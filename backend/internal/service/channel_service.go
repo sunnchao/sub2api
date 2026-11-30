@@ -738,10 +738,7 @@ func validateReasoningEffortMultipliers(pricing []ChannelModelPricing) error {
 func validatePricingTimePricing(pricing []ChannelModelPricing) error {
 	for i := range pricing {
 		config := pricing[i].TimePricing
-		if config == nil {
-			continue
-		}
-		if len(config.Periods) == 0 {
+		if config.IsEmpty() {
 			pricing[i].TimePricing = nil
 			continue
 		}
@@ -760,7 +757,7 @@ func validatePricingTimePricing(pricing []ChannelModelPricing) error {
 func validateAccountStatsPricingRules(rules []AccountStatsPricingRule) error {
 	for i := range rules {
 		for _, pricing := range rules[i].Pricing {
-			if pricing.TimePricing != nil && len(pricing.TimePricing.Periods) > 0 {
+			if !pricing.TimePricing.IsEmpty() {
 				return fmt.Errorf("account stats pricing rule #%d: %w", i+1,
 					infraerrors.BadRequest("ACCOUNT_STATS_TIME_PRICING_UNSUPPORTED", "account stats pricing does not support time pricing"))
 			}

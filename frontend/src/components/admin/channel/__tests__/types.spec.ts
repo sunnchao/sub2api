@@ -6,11 +6,15 @@ import {
   formIntervalsToAPI,
   formReasoningEffortMultipliersToAPI,
   formTimePricingToAPI,
+  fromDatetimeLocalValue,
+  isDatePeriodExpired,
   isValidPositiveMultiplier,
+  toDatetimeLocalValue,
   validateIntervals,
   validateReasoningEffortMultipliers,
   validateTimePricing,
   type IntervalFormEntry,
+  type TimePricingDatePeriodFormEntry,
   type TimePricingFormEntry,
   type TimePricingPeriodFormEntry,
 } from '../types'
@@ -182,15 +186,17 @@ describe('validateIntervals', () => {
 describe('time pricing', () => {
   it('uses a disabled Shanghai default', () => {
     const form = createDefaultTimePricingForm()
-    expect(form).toEqual({ timezone: 'Asia/Shanghai', periods: [], weekdays_only: false })
+    expect(form).toEqual({ timezone: 'Asia/Shanghai', periods: [], date_periods: [], weekdays_only: false })
     expect(formTimePricingToAPI(form)).toBeNull()
   })
 
   it('defaults missing API day scope to every day', () => {
-    expect(apiTimePricingToForm({
+    const form = apiTimePricingToForm({
       timezone: 'Asia/Shanghai',
       periods: [{ start_time: '09:00', end_time: '12:00', multiplier: 2 }],
-    }).weekdays_only).toBe(false)
+    })
+    expect(form.weekdays_only).toBe(false)
+    expect(form.date_periods).toEqual([])
   })
 
   it('round-trips day scope and formats multiplier', () => {
@@ -209,6 +215,7 @@ describe('time pricing', () => {
       timezone: 'Asia/Shanghai',
       weekdays_only: true,
       periods: [{ start_time: '09:00:00', end_time: '12:00:00', multiplier: 2 }],
+      date_periods: [],
     })
   })
 
@@ -224,6 +231,7 @@ describe('time pricing', () => {
     ['three decimals', [{ start_time: '09:00:00', end_time: '12:00:00', multiplier: '1.001' }], 'multiplier'],
   ])('%s', (_name, periods, errorKey) => {
     const result = validateTimePricing({
+      ...createDefaultTimePricingForm(),
       timezone: 'Asia/Shanghai',
       periods: periods as TimePricingPeriodFormEntry[],
     }, t)
@@ -233,6 +241,7 @@ describe('time pricing', () => {
 
   it('rejects non-IANA timezone', () => {
     expect(validateTimePricing({
+      ...createDefaultTimePricingForm(),
       timezone: 'UTC+8',
       periods: [{ start_time: '09:00:00', end_time: '12:00:00', multiplier: '2.00' }],
     }, t)).toContain('timezone')
@@ -250,5 +259,120 @@ describe('time pricing', () => {
     expect(validateTimePricing(form, t)).toContain('timezone')
     expect(() => formTimePricingToAPI(form)).not.toThrow()
     expect(formTimePricingToAPI(form)?.timezone).toBe('')
+  })
+})
+
+describe('date stage pricing', () => {
+  const cutoff = '2027-01-01 00:00:00'
+  const before: TimePricingDatePeriodFormEntry = { start_at: '', end_at: cutoff, multiplier: '0.50' }
+  const after: TimePricingDatePeriodFormEntry = { start_at: cutoff, end_at: '', multiplier: '2.00' }
+
+  it('round-trips date-only pricing with open bounds and numeric multipliers', () => {
+    const form = apiTimePricingToForm({
+      timezone: 'America/Los_Angeles',
+      periods: [],
+      date_periods: [{ end_at: cutoff, multiplier: 0.5 }, { start_at: cutoff, multiplier: 2 }],
+    })
+    expect(form.date_periods).toEqual([before, after])
+    expect(formTimePricingToAPI(form)).toEqual({
+      timezone: 'America/Los_Angeles',
+      weekdays_only: false,
+      periods: [],
+      date_periods: [{ start_at: '', end_at: cutoff, multiplier: 0.5 }, { start_at: cutoff, end_at: '', multiplier: 2 }],
+    })
+  })
+
+  it('round-trips a large finite API multiplier in plain decimal notation', () => {
+    const config = {
+      timezone: 'Asia/Shanghai',
+      weekdays_only: false,
+      periods: [],
+      date_periods: [{ start_at: '', end_at: cutoff, multiplier: 1e21 }],
+    }
+    const form = apiTimePricingToForm(config)
+    expect(form.date_periods[0].multiplier).toBe('1000000000000000000000.00')
+    expect(validateTimePricing(form, t)).toBeNull()
+    expect(formTimePricingToAPI(form)).toEqual(config)
+  })
+
+  it.each([
+    ['', ''],
+    [cutoff, '2027-01-01T00:00:00'],
+    ['2027-01-01 00:00:30', '2027-01-01T00:00:30'],
+  ])('converts between native values and wall time %s', (wallTime, nativeValue) => {
+    expect(toDatetimeLocalValue(wallTime)).toBe(nativeValue)
+    expect(fromDatetimeLocalValue(nativeValue)).toBe(wallTime)
+  })
+
+  it('normalizes minute-only native values', () => {
+    expect(fromDatetimeLocalValue('2027-01-01T00:00')).toBe(cutoff)
+  })
+
+  const validationCases: { name: string; dates: TimePricingDatePeriodFormEntry[]; error?: string }[] = [
+    { name: 'open start', dates: [before] },
+    { name: 'open end', dates: [after] },
+    { name: 'adjacent stages out of order', dates: [after, before] },
+    { name: 'three stages', dates: [
+      { ...before, end_at: '2026-12-01 00:00:00' },
+      { ...before, start_at: '2026-12-01 00:00:00', multiplier: 0.75 },
+      after,
+    ] },
+    { name: 'history', dates: [{ ...before, start_at: '2025-01-01 00:00:00', end_at: '2025-02-01 00:00:00' }] },
+    { name: 'both bounds empty', dates: [{ ...before, start_at: ' ', end_at: '' }], error: 'dateEmptyBounds' },
+    { name: 'missing seconds', dates: [{ ...before, end_at: '2027-01-01 00:00' }], error: 'dateFormat' },
+    { name: 'invalid calendar date', dates: [{ ...before, end_at: '2026-02-30 00:00:00' }], error: 'dateFormat' },
+    { name: 'nonexistent DST time', dates: [{ ...before, end_at: '2026-03-08 02:30:00' }], error: 'dateFormat' },
+    { name: 'equal bounds', dates: [{ ...before, start_at: cutoff }], error: 'dateRange' },
+    { name: 'reversed bounds', dates: [{ ...before, start_at: '2027-01-01 00:00:01' }], error: 'dateRange' },
+    { name: 'two open starts', dates: [before, before], error: 'dateOverlap' },
+    { name: 'two open ends', dates: [after, after], error: 'dateOverlap' },
+    { name: 'overlap by one second', dates: [{ ...before, end_at: '2027-01-01 00:00:01' }, after], error: 'dateOverlap' },
+    { name: 'zero multiplier', dates: [{ ...before, multiplier: 0 }], error: 'multiplier' },
+    { name: 'three decimal places', dates: [{ ...before, multiplier: '1.005' }], error: 'multiplier' },
+  ]
+
+  it.each(validationCases)('validates $name alongside daily pricing', ({ dates, error }) => {
+    const form = {
+      ...createDefaultTimePricingForm(),
+      timezone: 'America/Los_Angeles',
+      periods: [{ start_time: '09:00:00', end_time: '12:00:00', multiplier: 2 }],
+      date_periods: dates,
+    }
+    expect(validateTimePricing(form, t)).toBe(error ? `admin.channels.timePricingValidation.${error}` : null)
+  })
+
+  it.each(['', 'Local', '+08:00', 'UTC+8'])('rejects a non-IANA zone %j for date-only pricing', timezone => {
+    expect(validateTimePricing({
+      ...createDefaultTimePricingForm(), timezone, date_periods: [before],
+    }, t)).toContain('timezone')
+  })
+
+  it('rejects date and daily multipliers whose product would overflow', () => {
+    const multiplier = `1${'0'.repeat(160)}`
+    const form = {
+      ...createDefaultTimePricingForm(),
+      periods: [{ start_time: '09:00:00', end_time: '12:00:00', multiplier }],
+      date_periods: [{ ...before, multiplier }],
+    }
+    expect(validateTimePricing({ ...form, date_periods: [] }, t)).toBeNull()
+    expect(validateTimePricing({ ...form, periods: [] }, t)).toBeNull()
+    expect(validateTimePricing(form, t)).toBe('admin.channels.timePricingValidation.combinedMultiplier')
+  })
+
+  it('recognizes expiry at the configured zone boundary and keeps open ends active', () => {
+    const justBefore = new Date('2027-01-01T07:59:59Z')
+    const cutoffAt = new Date('2027-01-01T08:00:00Z')
+    expect(isDatePeriodExpired(before, 'America/Los_Angeles', justBefore)).toBe(false)
+    expect(isDatePeriodExpired(before, 'America/Los_Angeles', cutoffAt)).toBe(true)
+    expect(isDatePeriodExpired(after, 'America/Los_Angeles', cutoffAt)).toBe(false)
+  })
+
+  it('uses the same repeated DST hour as billing for the date cutoff', () => {
+    const pacific = { ...before, end_at: '2026-11-01 01:30:00' }
+    const berlin = { ...before, end_at: '2026-10-25 02:30:00' }
+    expect(isDatePeriodExpired(pacific, 'America/Los_Angeles', new Date('2026-11-01T08:29:59Z'))).toBe(false)
+    expect(isDatePeriodExpired(pacific, 'America/Los_Angeles', new Date('2026-11-01T08:30:00Z'))).toBe(true)
+    expect(isDatePeriodExpired(berlin, 'Europe/Berlin', new Date('2026-10-25T01:29:59Z'))).toBe(false)
+    expect(isDatePeriodExpired(berlin, 'Europe/Berlin', new Date('2026-10-25T01:30:00Z'))).toBe(true)
   })
 })

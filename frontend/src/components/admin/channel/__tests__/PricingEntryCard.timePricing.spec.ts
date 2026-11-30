@@ -33,6 +33,7 @@ function createEntry(billingMode: PricingFormEntry['billing_mode'] = 'token'): P
       timezone: 'Asia/Shanghai',
       weekdays_only: false,
       periods: [{ start_time: '09:00', end_time: '12:00', multiplier: '2.00' }],
+      date_periods: [{ start_at: '', end_at: '2027-01-01 00:00:00', multiplier: '0.50' }],
     },
   }
 }
@@ -62,7 +63,7 @@ describe('PricingEntryCard time pricing visibility', () => {
     expect(wrapper.findComponent({ name: 'TimePricingSection' }).exists()).toBe(false)
   })
 
-  it('clears time periods when changing billing mode', () => {
+  it('clears daily periods and date stages when changing billing mode', () => {
     const entry = createEntry()
     const wrapper = shallowMount(PricingEntryCard, {
       props: { entry, enableTimePricing: true },
@@ -74,9 +75,10 @@ describe('PricingEntryCard time pricing visibility', () => {
       ...entry,
       billing_mode: 'image',
       intervals: [],
-      time_pricing: { timezone: 'Asia/Shanghai', weekdays_only: false, periods: [] },
+      time_pricing: { timezone: 'Asia/Shanghai', weekdays_only: false, periods: [], date_periods: [] },
     })
     expect(entry.time_pricing.periods).toHaveLength(1)
+    expect(entry.time_pricing.date_periods).toHaveLength(1)
   })
 })
 

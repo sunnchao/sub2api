@@ -308,7 +308,7 @@ func unmarshalReasoningEffortMultipliers(data []byte) (map[string]float64, error
 }
 
 func marshalChannelTimePricing(config *service.ChannelTimePricing) (any, error) {
-	if config == nil || len(config.Periods) == 0 {
+	if config.IsEmpty() {
 		return nil, nil
 	}
 	data, err := json.Marshal(config)
@@ -324,6 +324,10 @@ func unmarshalChannelTimePricing(data []byte) (*service.ChannelTimePricing, erro
 	}
 	var config service.ChannelTimePricing
 	if err := json.Unmarshal(data, &config); err != nil {
+		var typeError *json.UnmarshalTypeError
+		if errors.As(err, &typeError) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("unmarshal time pricing: %w", err)
 	}
 	return &config, nil

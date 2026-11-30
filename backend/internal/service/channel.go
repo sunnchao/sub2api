@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -112,17 +113,29 @@ type ChannelModelPricing struct {
 	UpdatedAt                  time.Time           `json:"updated_at,omitempty"`
 }
 
-// ChannelTimePricing 渠道模型定价的分时倍率配置。
+// ChannelTimePricing 渠道模型定价的每日分时与日期阶段倍率配置。
 type ChannelTimePricing struct {
-	Timezone     string                     `json:"timezone"`
-	WeekdaysOnly bool                       `json:"weekdays_only,omitempty"`
-	Periods      []ChannelTimePricingPeriod `json:"periods"`
+	Timezone     string                         `json:"timezone"`
+	WeekdaysOnly bool                           `json:"weekdays_only,omitempty"`
+	Periods      []ChannelTimePricingPeriod     `json:"periods,omitempty"`
+	DatePeriods  []ChannelTimePricingDatePeriod `json:"date_periods,omitempty"`
+}
+
+func (c *ChannelTimePricing) IsEmpty() bool {
+	return c == nil || (len(c.Periods) == 0 && len(c.DatePeriods) == 0)
 }
 
 // ChannelTimePricingPeriod 是秒级的左闭右开分时倍率区间，并兼容历史 HH:mm 数据。
 type ChannelTimePricingPeriod struct {
 	StartTime  string  `json:"start_time"`
 	EndTime    string  `json:"end_time"`
+	Multiplier float64 `json:"multiplier"`
+}
+
+// ChannelTimePricingDatePeriod 是秒级左闭右开的日期阶段，空端点表示无界。
+type ChannelTimePricingDatePeriod struct {
+	StartAt    string  `json:"start_at,omitempty"`
+	EndAt      string  `json:"end_at,omitempty"`
 	Multiplier float64 `json:"multiplier"`
 }
 
@@ -228,9 +241,8 @@ func (p ChannelModelPricing) Clone() ChannelModelPricing {
 		cp.TimePricing = &ChannelTimePricing{
 			Timezone:     p.TimePricing.Timezone,
 			WeekdaysOnly: p.TimePricing.WeekdaysOnly,
-		}
-		if p.TimePricing.Periods != nil {
-			cp.TimePricing.Periods = append([]ChannelTimePricingPeriod(nil), p.TimePricing.Periods...)
+			Periods:      slices.Clone(p.TimePricing.Periods),
+			DatePeriods:  slices.Clone(p.TimePricing.DatePeriods),
 		}
 	}
 	return cp

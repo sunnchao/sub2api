@@ -11,49 +11,96 @@ import (
 
 var channelTimePricingLocations sync.Map
 
+const channelDateTimeLayout = "2006-01-02 15:04:05"
+
 type parsedChannelTimePeriod struct {
-	start      int
-	end        int
-	multiplier float64
+	ChannelTimePricingPeriod
+	start int
+	end   int
 }
 
-// validateChannelTimePricing 校验分时倍率配置。nil 或空 periods 表示未启用。
+type parsedChannelDatePeriod struct {
+	ChannelTimePricingDatePeriod
+	start time.Time
+	end   time.Time
+}
+
+type parsedChannelTimePricing struct {
+	location    *time.Location
+	periods     []parsedChannelTimePeriod
+	datePeriods []parsedChannelDatePeriod
+}
+
 func validateChannelTimePricing(config *ChannelTimePricing) error {
-	if config == nil || len(config.Periods) == 0 {
+	if config.IsEmpty() {
 		return nil
 	}
-	if _, err := loadChannelTimePricingLocation(config.Timezone); err != nil {
-		return fmt.Errorf("timezone: %w", err)
-	}
-	_, err := parseChannelTimePeriods(config.Periods)
+	_, err := parseChannelTimePricing(config)
 	return err
 }
 
-// MultiplierAt 返回 at 对应的分时倍率。无配置或脏配置均安全降级为 1。
-func (config *ChannelTimePricing) MultiplierAt(at time.Time) float64 {
-	if config == nil || len(config.Periods) == 0 || at.IsZero() {
-		return 1.0
-	}
-	if err := validateChannelTimePricing(config); err != nil {
-		return 1.0
-	}
+func parseChannelTimePricing(config *ChannelTimePricing) (parsedChannelTimePricing, error) {
 	location, err := loadChannelTimePricingLocation(config.Timezone)
 	if err != nil {
-		return 1.0
+		return parsedChannelTimePricing{}, fmt.Errorf("timezone: %w", err)
 	}
 	periods, err := parseChannelTimePeriods(config.Periods)
 	if err != nil {
+		return parsedChannelTimePricing{}, err
+	}
+	datePeriods, err := parseChannelDatePeriods(config.DatePeriods, location)
+	if err != nil {
+		return parsedChannelTimePricing{}, err
+	}
+	if len(periods) > 0 && len(datePeriods) > 0 {
+		maxDailyMultiplier, maxDateMultiplier := 1.0, 1.0
+		for _, period := range periods {
+			maxDailyMultiplier = math.Max(maxDailyMultiplier, period.Multiplier)
+		}
+		for _, period := range datePeriods {
+			maxDateMultiplier = math.Max(maxDateMultiplier, period.Multiplier)
+		}
+		if math.IsInf(maxDailyMultiplier*maxDateMultiplier, 0) {
+			return parsedChannelTimePricing{}, fmt.Errorf("combined multiplier must be finite")
+		}
+	}
+	return parsedChannelTimePricing{location: location, periods: periods, datePeriods: datePeriods}, nil
+}
+
+// MultiplierAt 返回 at 对应的日期阶段与每日分时倍率的乘积。
+func (config *ChannelTimePricing) MultiplierAt(at time.Time) float64 {
+	if config.IsEmpty() || at.IsZero() {
 		return 1.0
 	}
+	parsed, err := parseChannelTimePricing(config)
+	if err != nil {
+		return 1.0
+	}
+	return dateMultiplierAt(parsed.datePeriods, at) * dailyMultiplierAt(parsed.periods, at.In(parsed.location), config.WeekdaysOnly)
+}
 
-	local := at.In(location)
-	if config.WeekdaysOnly && (local.Weekday() == time.Saturday || local.Weekday() == time.Sunday) {
+func (period parsedChannelDatePeriod) contains(at time.Time) bool {
+	return (period.StartAt == "" || !at.Before(period.start)) &&
+		(period.EndAt == "" || at.Before(period.end))
+}
+
+func dateMultiplierAt(periods []parsedChannelDatePeriod, at time.Time) float64 {
+	for _, period := range periods {
+		if period.contains(at) {
+			return period.Multiplier
+		}
+	}
+	return 1.0
+}
+
+func dailyMultiplierAt(periods []parsedChannelTimePeriod, local time.Time, weekdaysOnly bool) float64 {
+	if weekdaysOnly && (local.Weekday() == time.Saturday || local.Weekday() == time.Sunday) {
 		return 1.0
 	}
 	second := local.Hour()*60*60 + local.Minute()*60 + local.Second()
 	for _, period := range periods {
 		if second >= period.start && second < period.end {
-			return period.multiplier
+			return period.Multiplier
 		}
 	}
 	return 1.0
@@ -103,18 +150,8 @@ func parseChannelTime(value string, end bool) (int, error) {
 func parseChannelTimePeriods(periods []ChannelTimePricingPeriod) ([]parsedChannelTimePeriod, error) {
 	parsed := make([]parsedChannelTimePeriod, 0, len(periods))
 	for _, period := range periods {
-		if math.IsNaN(period.Multiplier) || math.IsInf(period.Multiplier, 0) || period.Multiplier <= 0 {
-			return nil, fmt.Errorf("multiplier must be finite and greater than 0")
-		}
-		if period.Multiplier < 0.01 {
-			return nil, fmt.Errorf("multiplier must be at least 0.01")
-		}
-		scaled := period.Multiplier * 100
-		if math.IsNaN(scaled) || math.IsInf(scaled, 0) {
-			return nil, fmt.Errorf("multiplier must remain finite when scaled")
-		}
-		if math.Abs(scaled-math.Round(scaled)) > 1e-9 {
-			return nil, fmt.Errorf("multiplier must have at most two decimal places")
+		if err := validateChannelTimeMultiplier(period.Multiplier); err != nil {
+			return nil, err
 		}
 
 		start, err := parseChannelTime(period.StartTime, false)
@@ -128,7 +165,7 @@ func parseChannelTimePeriods(periods []ChannelTimePricingPeriod) ([]parsedChanne
 		if period.StartTime == period.EndTime || start >= end {
 			return nil, fmt.Errorf("start time must be before end time")
 		}
-		parsed = append(parsed, parsedChannelTimePeriod{start: start, end: end, multiplier: period.Multiplier})
+		parsed = append(parsed, parsedChannelTimePeriod{ChannelTimePricingPeriod: period, start: start, end: end})
 	}
 
 	sort.Slice(parsed, func(i, j int) bool {
@@ -137,6 +174,78 @@ func parseChannelTimePeriods(periods []ChannelTimePricingPeriod) ([]parsedChanne
 	for i := 1; i < len(parsed); i++ {
 		if parsed[i].start < parsed[i-1].end {
 			return nil, fmt.Errorf("time pricing periods overlap")
+		}
+	}
+	return parsed, nil
+}
+
+func validateChannelTimeMultiplier(multiplier float64) error {
+	if math.IsNaN(multiplier) || math.IsInf(multiplier, 0) || multiplier <= 0 {
+		return fmt.Errorf("multiplier must be finite and greater than 0")
+	}
+	if multiplier < 0.01 {
+		return fmt.Errorf("multiplier must be at least 0.01")
+	}
+	scaled := float64(multiplier * 100)
+	if math.IsInf(scaled, 0) {
+		return fmt.Errorf("multiplier must remain finite when scaled")
+	}
+	if math.Abs(scaled-math.Round(scaled)) > 1e-9 {
+		return fmt.Errorf("multiplier must have at most two decimal places")
+	}
+	return nil
+}
+
+func parseChannelDateTime(value string, location *time.Location) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+	parsed, err := time.ParseInLocation(channelDateTimeLayout, value, location)
+	if err != nil || parsed.Format(channelDateTimeLayout) != value {
+		return time.Time{}, fmt.Errorf("date time %q must be a valid local time in YYYY-MM-DD HH:mm:ss format", value)
+	}
+	return parsed, nil
+}
+
+func parseChannelDatePeriods(periods []ChannelTimePricingDatePeriod, location *time.Location) ([]parsedChannelDatePeriod, error) {
+	parsed := make([]parsedChannelDatePeriod, 0, len(periods))
+	for _, period := range periods {
+		period.StartAt = strings.TrimSpace(period.StartAt)
+		period.EndAt = strings.TrimSpace(period.EndAt)
+		if period.StartAt == "" && period.EndAt == "" {
+			return nil, fmt.Errorf("date period requires start_at or end_at")
+		}
+		start, err := parseChannelDateTime(period.StartAt, location)
+		if err != nil {
+			return nil, fmt.Errorf("start_at: %w", err)
+		}
+		end, err := parseChannelDateTime(period.EndAt, location)
+		if err != nil {
+			return nil, fmt.Errorf("end_at: %w", err)
+		}
+		if period.StartAt != "" && period.EndAt != "" && !start.Before(end) {
+			return nil, fmt.Errorf("start_at must be before end_at")
+		}
+		if err := validateChannelTimeMultiplier(period.Multiplier); err != nil {
+			return nil, err
+		}
+		parsed = append(parsed, parsedChannelDatePeriod{ChannelTimePricingDatePeriod: period, start: start, end: end})
+	}
+
+	sort.SliceStable(parsed, func(first, second int) bool {
+		left, right := parsed[first], parsed[second]
+		if (left.StartAt == "") != (right.StartAt == "") {
+			return left.StartAt == ""
+		}
+		if !left.start.Equal(right.start) {
+			return left.start.Before(right.start)
+		}
+		return left.EndAt != "" && (right.EndAt == "" || left.end.Before(right.end))
+	})
+	for index := 1; index < len(parsed); index++ {
+		prev, curr := parsed[index-1], parsed[index]
+		if prev.EndAt == "" || curr.StartAt == "" || curr.start.Before(prev.end) {
+			return nil, fmt.Errorf("date pricing periods overlap")
 		}
 	}
 	return parsed, nil
