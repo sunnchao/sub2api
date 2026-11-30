@@ -92,7 +92,7 @@ describe('ModelPlazaContent composite 平台与分组联动筛选', () => {
         rate_multiplier: 1,
         models: [
           makeModel('gpt-5.4', 'openai'),
-          makeModel('gemini-3.8-flash', 'gemini'),
+          { ...makeModel('gemini-3.8-flash', 'gemini'), pricing: null },
           makeModel('deepseek-v4-pro', 'deepseek')
         ]
       }),
@@ -150,6 +150,7 @@ describe('ModelPlazaContent composite 平台与分组联动筛选', () => {
     const renderedGroup = sections[0].props('group') as ModelPlazaGroup
     expect(renderedGroup.id).toBe(106)
     expect(renderedGroup.models.map((m) => m.name)).toEqual(['gemini-3.8-flash'])
+    expect(renderedGroup.models[0].pricing).toBeNull()
 
     // 切换为 openai 仅看其 OpenAI 模型
     await findButton(wrapper, 'openai').trigger('click')

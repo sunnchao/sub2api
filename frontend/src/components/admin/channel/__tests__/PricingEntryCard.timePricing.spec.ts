@@ -155,6 +155,7 @@ describe('PricingEntryCard request multipliers', () => {
       props: { entry: { ...createEntry(), reasoning_effort_multipliers: { high: 0.5 } } },
     })
     wrapper.findComponent({ name: 'ModelTagInput' }).vm.$emit('update:models', ['example-model'])
+    await wrapper.setProps({ entry: { ...wrapper.props('entry'), models: ['example-model'] } })
     await flushPromises()
     expect(wrapper.emitted('update')!.at(-1)![0]).toMatchObject({
       models: ['example-model'], input_price: 3, output_price: 15,

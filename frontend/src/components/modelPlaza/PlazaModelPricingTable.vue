@@ -134,7 +134,10 @@
           </td>
 
           <!-- token 计费:输入 / 输出 / 缓存(写/读),有阶梯时每档一行;档位标签只放输入列,其余列按行对齐 -->
-          <template v-if="billingMode(m) === BILLING_MODE_TOKEN">
+          <td v-if="!hasPaidPrice(m)" colspan="3" class="pz-cell px-3 py-2.5 text-xs text-gray-500 dark:text-dark-400">
+            {{ t('modelPlaza.detail.noPricing') }}
+          </td>
+          <template v-else-if="billingMode(m) === BILLING_MODE_TOKEN">
             <td class="pz-cell px-3 py-2.5 align-middle font-mono font-semibold text-gray-900 dark:text-gray-50">
               <template v-if="tokenIntervals(m).length">
                 <div
@@ -226,13 +229,12 @@
                   }}<span class="font-sans text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m) }}</span>
                 </span>
               </div>
-              <template v-else-if="m.pricing?.per_request_price != null">
+              <template v-else>
                 <span class="font-mono font-semibold text-gray-900 dark:text-gray-50">
-                  {{ paidRequestPrice(m, m.pricing.per_request_price) }}
+                  {{ paidRequestPrice(m, m.pricing?.per_request_price) }}
                 </span>
                 <span class="ml-1 text-xs text-gray-400 dark:text-dark-500">{{ perUnitSuffix(m) }}</span>
               </template>
-              <span v-else class="text-gray-400 dark:text-dark-500">-</span>
             </td>
           </template>
 
@@ -517,6 +519,19 @@ function perUnitSuffix(m: PlazaModel): string {
 
 function hasCachePricing(m: PlazaModel): boolean {
   return m.pricing?.cache_write_price != null || m.pricing?.cache_write_1h_price != null || m.pricing?.cache_write_12h_price != null || m.pricing?.cache_read_price != null
+}
+
+function hasPaidPrice(model: PlazaModel): boolean {
+  const pricing = model.pricing
+  if (!pricing) return false
+  if (billingMode(model) !== BILLING_MODE_TOKEN) {
+    return pricing.per_request_price != null || requestIntervals(model).length > 0
+  }
+  const intervals = pricing.intervals ?? []
+  return pricing.input_price != null || pricing.output_price != null ||
+    pricing.image_input_price != null || pricing.image_output_price != null ||
+    hasCachePricing(model) || hasTierCachePricing(intervals) ||
+    intervals.some(interval => interval.input_price != null || interval.output_price != null)
 }
 
 function hasOfficialCache(o: NonNullable<PlazaModel['official_pricing']>): boolean {

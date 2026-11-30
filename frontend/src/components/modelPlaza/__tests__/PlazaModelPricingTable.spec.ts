@@ -72,6 +72,29 @@ function mountTable(
 }
 
 describe('PlazaModelPricingTable', () => {
+  it('shows models with missing prices and distinguishes an explicit zero', () => {
+    const missing = tokenModel({ name: 'hunyuan-custom', pricing: null, official_pricing: null })
+    const blank = tokenModel({ name: 'qwen-custom', official_pricing: null })
+    blank.pricing = {
+      ...blank.pricing!,
+      input_price: null,
+      output_price: null,
+      cache_write_price: null,
+      cache_read_price: null
+    }
+    const free = tokenModel({ name: 'explicit-zero', official_pricing: null })
+    free.pricing = { ...blank.pricing, input_price: 0, output_price: 0 }
+    const wrapper = mountTable([missing, blank, free], 1)
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(3)
+    for (const model of [missing, blank]) {
+      expect(rows.find(row => row.text().includes(model.name))?.text()).toContain('modelPlaza.detail.noPricing')
+    }
+    const freeRow = rows.find(row => row.text().includes(free.name))
+    expect(freeRow?.text()).toContain('0.00')
+    expect(freeRow?.text()).not.toContain('modelPlaza.detail.noPricing')
+  })
+
   it('copies the exact model ID from the clicked pricing row', async () => {
     const model = tokenModel({
       name: 'provider/Model-v2',

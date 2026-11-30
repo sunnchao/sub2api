@@ -51,6 +51,17 @@
         {{ t('admin.channels.form.pricingEntry') }}
       </div>
 
+      <span
+        v-if="entry.models.length > 0"
+        role="status"
+        class="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium"
+        :class="hasConfiguredPrice
+          ? 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+          : 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300'"
+      >
+        {{ t(`admin.channels.form.${priceStatus}`) }}
+      </span>
+
       <!-- Remove button (always visible, stop propagation) -->
       <button
         type="button"
@@ -310,7 +321,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -360,6 +371,38 @@ const billingModeLabel = computed(() => {
 const reasoningEffortMultiplierError = computed(() =>
   validateReasoningEffortMultipliers(props.entry.reasoning_effort_multipliers, t)
 )
+
+function isSetPrice(price: string | number | null | undefined): boolean {
+  return price != null && price !== ''
+}
+
+const hasConfiguredPrice = computed(() => {
+  const entry = props.entry
+  const prices = [entry, ...(entry.intervals ?? [])]
+  if (entry.billing_mode !== 'token') {
+    return prices.some(price => isSetPrice(price.per_request_price))
+  }
+  return isSetPrice(entry.image_input_price) || isSetPrice(entry.image_output_price) ||
+    prices.some(price => [
+      price.input_price, price.output_price, price.cache_write_price,
+      price.cache_write_1h_price, price.cache_write_12h_price, price.cache_read_price
+    ].some(isSetPrice))
+})
+
+const priceLookup = shallowRef<{
+  model: string
+  status: 'defaultPriceLoading' | 'defaultPriceNotFound' | 'defaultPriceLookupFailed'
+} | null>(null)
+
+const priceStatus = computed(() => {
+  if (hasConfiguredPrice.value) return 'priceConfigured'
+  const lookup = priceLookup.value
+  const { models, billing_mode } = props.entry
+  if (lookup && billing_mode === 'token' && models.length === 1 && models[0] === lookup.model) {
+    return lookup.status
+  }
+  return 'priceNotConfigured'
+})
 
 function updateReasoningEffortMultiplier(effort: ReasoningEffortLevel, value: string) {
   const multipliers = { ...props.entry.reasoning_effort_multipliers }
@@ -421,41 +464,45 @@ function removeInterval(idx: number) {
 }
 
 async function onModelsUpdate(newModels: string[]) {
-  const oldModels = props.entry.models
-  emit('update', { ...props.entry, models: newModels })
+  const entry = props.entry
+  priceLookup.value = null
+  emit('update', { ...entry, models: newModels })
 
   // 仅在「空条目首次加入单个模型」时自动填充默认价：
   // 条目已有模型时（即使价格留空、按各模型的官方默认价回退）追加模型不应改写整条价格，
   // 一次加入多个模型也不应把第一个模型的价格套用到整条，否则条目内所有模型都会被静默改价。
-  const addedModels = newModels.filter(m => !oldModels.includes(m))
-  if (oldModels.length !== 0 || addedModels.length !== 1) return
+  if (entry.models.length !== 0 || newModels.length !== 1 || entry.billing_mode !== 'token' || hasConfiguredPrice.value) return
 
-  // 检查是否所有价格字段都为空
-  const e = props.entry
-  const hasPrice = e.input_price != null || e.output_price != null ||
-                   e.cache_write_price != null || e.cache_write_1h_price != null || e.cache_write_12h_price != null || e.cache_read_price != null
-  if (hasPrice) return
+  const model = newModels[0]
+  const lookup = { model, status: 'defaultPriceLoading' } as const
+  priceLookup.value = lookup
+  const isCurrentLookup = () => priceLookup.value === lookup &&
+    props.entry.billing_mode === 'token' && props.entry.models.length === 1 &&
+    props.entry.models[0] === model && !hasConfiguredPrice.value
 
-  // 查询第一个新增模型的默认价格
   try {
-    const result = await channelsAPI.getModelDefaultPricing(addedModels[0])
-    if (result.found) {
-      emit('update', {
-        ...props.entry,
-        models: newModels,
-        input_price: perTokenToMTok(result.input_price ?? null),
-        output_price: perTokenToMTok(result.output_price ?? null),
-        cache_write_price: perTokenToMTok(result.cache_write_price ?? null),
-        cache_write_1h_price: perTokenToMTok(result.cache_write_1h_price ?? null),
-        cache_write_12h_price: perTokenToMTok(result.cache_write_12h_price ?? null),
-        cache_read_price: perTokenToMTok(result.cache_read_price ?? null),
-        image_input_price: perTokenToMTok(result.image_input_price ?? null),
-        image_output_price: perTokenToMTok(result.image_output_price ?? null),
-        reasoning_effort_multipliers: props.entry.reasoning_effort_multipliers ?? result.reasoning_effort_multipliers ?? null,
-      })
+    const result = await channelsAPI.getModelDefaultPricing(model)
+    if (!isCurrentLookup()) return
+    if (!result.found) {
+      priceLookup.value = { model, status: 'defaultPriceNotFound' }
+      return
     }
+    emit('update', {
+      ...props.entry,
+      input_price: perTokenToMTok(result.input_price ?? null),
+      output_price: perTokenToMTok(result.output_price ?? null),
+      cache_write_price: perTokenToMTok(result.cache_write_price ?? null),
+      cache_write_1h_price: perTokenToMTok(result.cache_write_1h_price ?? null),
+      cache_write_12h_price: perTokenToMTok(result.cache_write_12h_price ?? null),
+      cache_read_price: perTokenToMTok(result.cache_read_price ?? null),
+      image_input_price: perTokenToMTok(result.image_input_price ?? null),
+      image_output_price: perTokenToMTok(result.image_output_price ?? null),
+      reasoning_effort_multipliers: props.entry.reasoning_effort_multipliers ?? result.reasoning_effort_multipliers ?? null,
+    })
   } catch {
-    // 查询失败不影响用户操作
+    if (isCurrentLookup()) priceLookup.value = { model, status: 'defaultPriceLookupFailed' }
+  } finally {
+    if (priceLookup.value === lookup) priceLookup.value = null
   }
 }
 </script>

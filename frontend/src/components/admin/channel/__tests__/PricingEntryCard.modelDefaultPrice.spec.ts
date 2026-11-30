@@ -57,6 +57,7 @@ describe('PricingEntryCard default price auto-fill', () => {
 
   it('auto-fills the default price when a model is added to an empty entry', async () => {
     const wrapper = addModels(createEntry(), ['claude-opus-4-8'])
+    await wrapper.setProps({ entry: createEntry(['claude-opus-4-8']) })
     await flushPromises()
 
     expect(getModelDefaultPricing).toHaveBeenCalledTimes(1)
@@ -66,6 +67,53 @@ describe('PricingEntryCard default price auto-fill', () => {
       input_price: 3,
       output_price: 15,
     })
+  })
+
+  it('keeps the model and reports a missing default price', async () => {
+    const models = ['hunyuan-custom']
+    getModelDefaultPricing.mockResolvedValueOnce({ found: false })
+    const wrapper = addModels(createEntry(), models)
+    await wrapper.setProps({ entry: createEntry(models) })
+    await flushPromises()
+
+    expect(emittedEntries(wrapper)).toEqual([createEntry(models)])
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.defaultPriceNotFound')
+
+    await wrapper.setProps({ entry: { ...createEntry(models), input_price: 0 } })
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.priceConfigured')
+  })
+
+  it('distinguishes an unsuccessful lookup from a catalog miss', async () => {
+    const models = ['qwen-custom']
+    getModelDefaultPricing.mockRejectedValueOnce(new Error('lookup failed'))
+    const wrapper = addModels(createEntry(), models)
+    await wrapper.setProps({ entry: createEntry(models) })
+    await flushPromises()
+
+    expect(emittedEntries(wrapper)).toEqual([createEntry(models)])
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.defaultPriceLookupFailed')
+  })
+
+  it('shows whether a saved pricing entry has rates when collapsed', async () => {
+    const entry = createEntry(['qwen-custom'])
+    const wrapper = shallowMount(PricingEntryCard, { props: { entry } })
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.priceNotConfigured')
+    await wrapper.setProps({ entry: { ...entry, output_price: '0' } })
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.priceConfigured')
+  })
+
+  it('keeps a price entered while the default lookup was still running', async () => {
+    let resolvePrice!: (value: Awaited<ReturnType<typeof getModelDefaultPricing>>) => void
+    getModelDefaultPricing.mockReturnValueOnce(new Promise(resolve => { resolvePrice = resolve }))
+    const models = ['qwen-custom']
+    const wrapper = addModels(createEntry(), models)
+    await wrapper.setProps({ entry: { ...createEntry(models), output_price: '0' } })
+
+    resolvePrice({ found: true, input_price: 3e-6, output_price: 15e-6 })
+    await flushPromises()
+
+    expect(emittedEntries(wrapper)).toEqual([createEntry(models)])
+    expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.priceConfigured')
   })
 
   it('does not overwrite prices when appending a model to an entry that already has one', async () => {

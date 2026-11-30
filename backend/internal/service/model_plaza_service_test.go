@@ -604,6 +604,28 @@ func TestListGroups_CatalogMissingStillShowsChannelFlatPricing(t *testing.T) {
 	require.Nil(t, m.OfficialPricing)
 }
 
+func TestListGroups_UnpricedConfiguredModelIsListed(t *testing.T) {
+	const model = "provider-custom-chat"
+	channels := []Channel{{
+		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{10},
+		ModelPricing: []ChannelModelPricing{{
+			Platform: PlatformGemini, Models: []string{model}, BillingMode: BillingModeToken,
+		}},
+	}}
+	groups := []Group{{ID: 10, Name: "g", Platform: PlatformComposite, RateMultiplier: 1}}
+	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformComposite}, nil)
+
+	result, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, result, 1)
+	require.Len(t, result[0].Models, 1)
+	listed := result[0].Models[0]
+	require.Equal(t, model, listed.Name)
+	require.Equal(t, PlatformGemini, listed.Platform)
+	require.True(t, pricingNeedsFallback(listed.Pricing))
+	require.Nil(t, listed.OfficialPricing)
+}
+
 func TestListGroups_TimePricingPassthrough(t *testing.T) {
 	channels := []Channel{{
 		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{10},
