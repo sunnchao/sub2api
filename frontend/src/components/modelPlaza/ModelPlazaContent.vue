@@ -103,8 +103,24 @@ function effectiveRate(g: ModelPlazaGroup): number {
   return g.user_rate_multiplier ?? g.rate_multiplier
 }
 
+/**
+ * 分组覆盖的平台集合:
+ * - 普通分组仅归属自身平台;
+ * - composite 分组既归属 composite,也覆盖其包含模型的所有具体平台。
+ */
+function groupPlatforms(g: ModelPlazaGroup): string[] {
+  if (g.platform !== 'composite') {
+    return g.platform ? [g.platform] : []
+  }
+  const set = new Set<string>(['composite'])
+  for (const m of g.models) {
+    if (m.platform) set.add(m.platform)
+  }
+  return [...set]
+}
+
 const platforms = computed(() =>
-  [...new Set((props.response?.groups ?? []).map((g) => g.platform).filter(Boolean))].sort()
+  [...new Set((props.response?.groups ?? []).flatMap(groupPlatforms))].sort()
 )
 
 const groupOptions = computed(() =>
@@ -112,6 +128,7 @@ const groupOptions = computed(() =>
     id: g.id,
     name: g.name,
     platform: g.platform,
+    platforms: groupPlatforms(g),
     rate: effectiveRate(g)
   }))
 )
@@ -120,6 +137,13 @@ const groupOptions = computed(() =>
 const rates = computed(() =>
   [...new Set((props.response?.groups ?? []).map(effectiveRate))].sort((a, b) => a - b)
 )
+
+/** 数据刷新后选中的平台可能不复存在,重置为全部。 */
+watch(platforms, (list) => {
+  if (selectedPlatform.value !== 'all' && !list.includes(selectedPlatform.value)) {
+    selectedPlatform.value = 'all'
+  }
+})
 
 /** 数据刷新后选中的倍率可能不复存在,重置为全部。 */
 watch(rates, (list) => {
@@ -131,7 +155,16 @@ watch(rates, (list) => {
 const filteredGroups = computed(() => {
   let groups = props.response?.groups ?? []
   if (selectedPlatform.value !== 'all') {
-    groups = groups.filter((g) => g.platform === selectedPlatform.value)
+    const targetPlatform = selectedPlatform.value
+    groups = groups
+      .map((g) => {
+        if (g.platform === targetPlatform) return g
+        if (g.platform !== 'composite') return null
+        // composite 分组按具体平台筛选时,只保留该平台下的模型。
+        const matchedModels = g.models.filter((m) => m.platform === targetPlatform)
+        return matchedModels.length > 0 ? { ...g, models: matchedModels } : null
+      })
+      .filter((g): g is ModelPlazaGroup => g !== null)
   }
   if (selectedGroupId.value !== 'all') {
     groups = groups.filter((g) => g.id === selectedGroupId.value)

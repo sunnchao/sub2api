@@ -122,7 +122,7 @@ const props = defineProps<{
   /** 数据中出现的平台(去重排序后)。 */
   platforms: string[]
   /** 全量分组(含平台与生效倍率),三个维度的置灰联动由此推导。 */
-  groups: Array<{ id: number; name: string; platform: string; rate: number }>
+  groups: Array<{ id: number; name: string; platform: string; platforms?: string[]; rate: number }>
   /** 全量生效倍率去重升序。 */
   rates: number[]
   platform: string
@@ -141,6 +141,15 @@ defineEmits<{
 
 const { t } = useI18n()
 
+/** 分组是否覆盖目标平台(composite 分组同时覆盖其包含模型的具体平台)。 */
+function groupMatchesPlatform(
+  g: { platform: string; platforms?: string[] },
+  target: string
+): boolean {
+  if (target === 'all') return true
+  return g.platforms ? g.platforms.includes(target) : g.platform === target
+}
+
 /**
  * 三个维度互为约束(faceted):某选项可点 ⟺ 在「其他两维」当前选择下仍有分组命中。
  * 「全部」永远可点,作为解除本维约束的出口;可点项组合恒有结果,无需选择修正。
@@ -148,15 +157,15 @@ const { t } = useI18n()
 function platformEnabled(p: string): boolean {
   return props.groups.some(
     (g) =>
-      g.platform === p &&
+      groupMatchesPlatform(g, p) &&
       (props.groupId === 'all' || g.id === props.groupId) &&
       (props.rate === 'all' || g.rate === props.rate)
   )
 }
 
-function groupEnabled(g: { platform: string; rate: number }): boolean {
+function groupEnabled(g: { platform: string; platforms?: string[]; rate: number }): boolean {
   return (
-    (props.platform === 'all' || g.platform === props.platform) &&
+    groupMatchesPlatform(g, props.platform) &&
     (props.rate === 'all' || g.rate === props.rate)
   )
 }
@@ -165,7 +174,7 @@ function rateEnabled(r: number): boolean {
   return props.groups.some(
     (g) =>
       g.rate === r &&
-      (props.platform === 'all' || g.platform === props.platform) &&
+      groupMatchesPlatform(g, props.platform) &&
       (props.groupId === 'all' || g.id === props.groupId)
   )
 }
