@@ -139,6 +139,7 @@ export default {
         defaultPriceLoading: '正在查询默认价',
         defaultPriceNotFound: '未查到默认价',
         defaultPriceLookupFailed: '默认价查询失败',
+        noDefaultPricePlaceholder: '未查到默认价',
         defaultPrices: '默认价格（未命中区间时使用）',
         inputPrice: '输入',
         outputPrice: '输出',

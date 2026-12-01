@@ -10,11 +10,17 @@
           <span
             v-for="model in modelValue"
             :key="model"
-            class="inline-flex items-center justify-between gap-1 rounded bg-gray-100 px-2 py-1 text-xs text-gray-700 dark:bg-dark-600 dark:text-gray-300"
+            :class="[
+              'inline-flex items-center justify-between gap-1 rounded px-2 py-1 text-xs',
+              isModelUnpriced(model)
+                ? 'border border-amber-300 bg-amber-50/70 text-gray-800 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-gray-200'
+                : 'bg-gray-100 text-gray-700 dark:bg-dark-600 dark:text-gray-300'
+            ]"
           >
-            <span class="flex items-center gap-1 truncate">
+            <span class="flex min-w-0 items-center gap-1">
               <ModelIcon :model="model" size="14px" />
               <span class="truncate">{{ model }}</span>
+              <ModelPricingBadge :status="getModelPricingStatus(model)" />
             </span>
             <button
               type="button"
@@ -151,9 +157,12 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { accountsAPI } from '@/api/admin/accounts'
 import type { SyncUpstreamPreviewParams } from '@/api/admin/accounts'
+import type { ModelPricingStatusItem } from '@/api/admin/channels'
 import { useClipboard } from '@/composables/useClipboard'
+import ModelPricingBadge from '@/components/account/ModelPricingBadge.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { findModelPricingStatus } from '@/composables/useModelPricingStatus'
 import { allModels, getModelsByPlatform } from '@/composables/useModelWhitelist'
 import { supportsUpstreamModelSync } from '@/constants/platformCatalog'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -163,6 +172,7 @@ const { t } = useI18n()
 const props = withDefaults(defineProps<{
   modelValue: string[]
   modelMappings?: { from: string; to: string }[]
+  pricingStatusByModel?: Record<string, ModelPricingStatusItem>
   platform?: string
   platforms?: string[]
   accountId?: number
@@ -174,6 +184,15 @@ const props = withDefaults(defineProps<{
   }
   showSyncButton?: boolean
 }>(), { showSyncButton: true })
+
+function getModelPricingStatus(model: string): ModelPricingStatusItem | undefined {
+  return findModelPricingStatus(props.pricingStatusByModel, model)
+}
+
+function isModelUnpriced(model: string): boolean {
+  const status = getModelPricingStatus(model)
+  return status != null && !status.configured
+}
 
 const emit = defineEmits<{
   'update:modelValue': [value: string[]]

@@ -7,10 +7,11 @@ import {
   setPlatformCatalog
 } from '@/constants/platformCatalog'
 
-const { updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, authIsSimpleMode } = vi.hoisted(() => ({
+const { updateAccountMock, checkMixedChannelRiskMock, checkModelsPricingStatusMock, previewUpstreamGroup, authIsSimpleMode } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
+  checkModelsPricingStatusMock: vi.fn().mockResolvedValue([]),
   authIsSimpleMode: { value: true }
 }))
 
@@ -49,6 +50,10 @@ vi.mock('@/api/admin', () => ({
 
 vi.mock('@/api/admin/accounts', () => ({
   getAntigravityDefaultModelMapping: vi.fn()
+}))
+
+vi.mock('@/api/admin/channels', () => ({
+  default: { checkModelsPricingStatus: checkModelsPricingStatusMock }
 }))
 
 vi.mock('vue-i18n', async () => {
@@ -484,6 +489,28 @@ describe('EditAccountModal', () => {
     expect(wrapper.getComponent(ModelWhitelistSelectorStub).props('modelMappings')).toEqual([
       { from: 'gpt-latest', to: 'deepseek-chat' }
     ])
+  })
+
+  it('reports unpriced mappings in the summary while editing the whitelist', async () => {
+    vi.useFakeTimers()
+    const account = buildAccount()
+    account.credentials.model_mapping = { 'gpt-5.2': 'gpt-5.2', 'customer-alias': 'unpriced-model' }
+    checkModelsPricingStatusMock.mockResolvedValueOnce([
+      { model: 'gpt-5.2', configured: true, source: 'default' },
+      { model: 'customer-alias', configured: false, source: 'missing' }
+    ])
+    const wrapper = mountModal(account)
+
+    await vi.advanceTimersByTimeAsync(150)
+    await flushPromises()
+
+    expect(wrapper.findComponent(ModelWhitelistSelectorStub).exists()).toBe(true)
+    expect(checkModelsPricingStatusMock).toHaveBeenCalledWith(expect.objectContaining({
+      models: expect.arrayContaining([{ model: 'customer-alias', target_model: 'unpriced-model' }, { model: 'gpt-5.2' }])
+    }))
+    expect(wrapper.find('[data-testid="model-pricing-all-configured"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="model-pricing-missing-banner"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('sets expiry presets from now instead of extending the saved expiry', async () => {
@@ -2026,6 +2053,32 @@ describe('EditAccountModal', () => {
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).not.toHaveBeenCalled()
+  })
+
+  it('reports pricing for saved Antigravity model mappings', async () => {
+    vi.useFakeTimers()
+    const account = buildAntigravityAccount()
+    account.group_ids = [7]
+    account.credentials.model_mapping = { 'private-alias': 'private-upstream', 'private-*': 'private-upstream' }
+    checkModelsPricingStatusMock.mockResolvedValue([
+      { model: 'private-alias', configured: false, source: 'missing' }
+    ])
+    const wrapper = mountModal(account)
+    try {
+      await vi.advanceTimersByTimeAsync(150)
+      await flushPromises()
+
+      expect(checkModelsPricingStatusMock).toHaveBeenCalledWith({
+        platform: 'antigravity',
+        group_ids: [7],
+        models: [{ model: 'private-alias', target_model: 'private-upstream' }]
+      })
+      expect(wrapper.find('[data-pricing-source="missing"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="model-pricing-missing-banner"]').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+      checkModelsPricingStatusMock.mockReset().mockResolvedValue([])
+    }
   })
 
   it('loads and submits Antigravity configured project fallback', async () => {

@@ -1,4 +1,4 @@
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -15,6 +15,7 @@ const {
   showWarningMock,
   importCodexSessionMock,
   createOpenAICodexPATMock,
+  checkModelsPricingStatusMock,
   authIsSimpleMode,
   authIsAdmin,
 } = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ const {
   showWarningMock: vi.fn(),
   importCodexSessionMock: vi.fn(),
   createOpenAICodexPATMock: vi.fn(),
+  checkModelsPricingStatusMock: vi.fn().mockResolvedValue([]),
   authIsSimpleMode: { value: true },
   authIsAdmin: { value: false },
 }))
@@ -71,6 +73,10 @@ vi.mock('@/api/admin', () => ({
 
 vi.mock('@/api/admin/accounts', () => ({
   getAntigravityDefaultModelMapping: vi.fn().mockResolvedValue([]),
+}))
+
+vi.mock('@/api/admin/channels', () => ({
+  default: { checkModelsPricingStatus: checkModelsPricingStatusMock },
 }))
 
 vi.mock('vue-i18n', async () => {
@@ -1028,6 +1034,34 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(probeUpstreamBillingMock).toHaveBeenCalledWith(42)
   })
 
+  it('reports pricing for Antigravity model mappings during creation', async () => {
+    vi.useFakeTimers()
+    checkModelsPricingStatusMock.mockResolvedValue([
+      { model: 'private-alias', configured: false, source: 'missing' }
+    ])
+    const wrapper = mountModal()
+    try {
+      await selectButtonByText(wrapper, 'Antigravity')
+      await flushPromises()
+      await selectButtonByText(wrapper, 'admin.accounts.addMapping')
+      await wrapper.get('input[placeholder="admin.accounts.requestModel"]').setValue('private-alias')
+      await wrapper.get('input[placeholder="admin.accounts.actualModel"]').setValue('private-upstream')
+      await vi.advanceTimersByTimeAsync(150)
+      await flushPromises()
+
+      expect(checkModelsPricingStatusMock).toHaveBeenCalledWith({
+        platform: 'antigravity',
+        group_ids: [],
+        models: [{ model: 'private-alias', target_model: 'private-upstream' }]
+      })
+      expect(wrapper.find('[data-pricing-source="missing"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="model-pricing-missing-banner"]').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+      checkModelsPricingStatusMock.mockReset().mockResolvedValue([])
+    }
+  })
+
   it('leaves Codex session import billing ownership to the backend', async () => {
     const wrapper = await openCodexImportStep()
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
@@ -1217,10 +1251,40 @@ describe('CreateAccountModal Vertex API key auth', () => {
     })
   })
 
+  it('checks and saves the model whitelist on a Gemini Vertex account', async () => {
+    vi.useFakeTimers()
+    checkModelsPricingStatusMock.mockImplementation(async ({ models }) =>
+      models.filter(({ model }: { model: string }) => model === 'gemini-private')
+        .map(({ model }: { model: string }) => ({ model, configured: false, source: 'missing' }))
+    )
+    const wrapper = await openGeminiVertexApiKeyForm()
+    try {
+      wrapper.getComponent(ModelWhitelistSelectorStub).vm.$emit('update:modelValue', ['gemini-private'])
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(150)
+      await flushPromises()
+      expect(wrapper.get('[data-testid="model-pricing-missing-banner"]').exists()).toBe(true)
+
+      await wrapper.get('form#create-account-form').trigger('submit.prevent')
+      await flushPromises()
+      expect(createAccountMock.mock.calls[0]?.[0]?.credentials).toMatchObject({
+        model_mapping: { 'gemini-private': 'gemini-private' }
+      })
+    } finally {
+      wrapper.unmount()
+      checkModelsPricingStatusMock.mockReset().mockResolvedValue([])
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps Anthropic Vertex accounts on Service Account JSON only', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'admin.accounts.vertexLabel')
     expect(wrapper.find('[data-testid="vertex-auth-mode-apikey"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="vertex-api-key-input"]').exists()).toBe(false)
+    expect(wrapper.findComponent(ModelWhitelistSelectorStub).exists()).toBe(true)
+    await selectButtonByText(wrapper, 'admin.accounts.modelMapping')
+    await selectButtonByText(wrapper, 'admin.accounts.addMapping')
+    expect(wrapper.get('input[placeholder="admin.accounts.fromModel"]').exists()).toBe(true)
   })
 })

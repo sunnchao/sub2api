@@ -3,12 +3,16 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -677,4 +681,91 @@ func TestGetModelDefaultPricing_OmitsUnsupportedCache1hPrice(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	require.True(t, body.Data.Found)
 	require.Nil(t, body.Data.CacheWrite1hPrice)
+}
+
+func TestCheckModelsPricingStatus_Handler(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	h := &ChannelHandler{
+		channelService: service.NewChannelService(nil, nil, nil, nil, nil),
+		billingService: service.NewBillingService(nil, nil),
+	}
+	router.POST("/channels/model-pricing/status", h.CheckModelsPricingStatus)
+
+	payload := `{"platform":"openai","group_ids":[],"models":[{"model":"claude-sonnet-4"},{"model":"custom-unknown-v1"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/channels/model-pricing/status", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var body struct {
+		Data struct {
+			Items []service.ModelPricingStatusItem `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Data.Items, 2)
+	require.Equal(t, "claude-sonnet-4", body.Data.Items[0].Model)
+	require.True(t, body.Data.Items[0].Configured)
+	require.Equal(t, service.ModelPricingStatusSourceDefault, body.Data.Items[0].Source)
+	require.NotNil(t, body.Data.Items[0].InputPrice)
+	require.NotNil(t, body.Data.Items[0].OutputPrice)
+
+	require.Equal(t, "custom-unknown-v1", body.Data.Items[1].Model)
+	require.False(t, body.Data.Items[1].Configured)
+	require.Equal(t, service.ModelPricingStatusSourceMissing, body.Data.Items[1].Source)
+	require.Nil(t, body.Data.Items[1].InputPrice)
+	require.Nil(t, body.Data.Items[1].OutputPrice)
+}
+
+func TestCheckModelsPricingStatus_ValidatesBatchSize(t *testing.T) {
+	router := gin.New()
+	handler := &ChannelHandler{}
+	router.POST("/status", handler.CheckModelsPricingStatus)
+	batch := func(count int) string {
+		return `{"models":[` + strings.TrimSuffix(strings.Repeat(`{"model":"custom-v1"},`, count), ",") + `]}`
+	}
+	for _, test := range []struct {
+		name    string
+		payload string
+		status  int
+	}{
+		{"missing models", `{}`, http.StatusBadRequest},
+		{"maximum batch", batch(500), http.StatusOK},
+		{"oversized batch", batch(501), http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/status", strings.NewReader(test.payload)))
+			require.Equal(t, test.status, recorder.Code)
+		})
+	}
+}
+
+func TestCheckModelsPricingStatus_UsesSharedBodyBudget(t *testing.T) {
+	budget := pkghttputil.NewBodyMemoryBudget(1024)
+	router := gin.New()
+	handler := &ChannelHandler{}
+	router.POST("/status", middleware.RequestBodyLimit(128, budget), handler.CheckModelsPricingStatus)
+	const payload = `{"models":[{"model":"custom-v1"}]}`
+	send := func(data string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/status", strings.NewReader(data))
+		req.ContentLength = -1
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		return recorder
+	}
+
+	ctx, release := pkghttputil.WithRequestBodyMemoryBudget(context.Background(), budget)
+	defer release()
+	require.NoError(t, pkghttputil.ReserveRequestBodyMemory(ctx, 900))
+	busy := send(payload)
+	require.Equal(t, http.StatusServiceUnavailable, busy.Code)
+	require.Equal(t, "1", busy.Header().Get("Retry-After"))
+	release()
+
+	require.Equal(t, http.StatusOK, send(payload).Code)
+	require.Equal(t, http.StatusRequestEntityTooLarge, send(payload+strings.Repeat(" ", 128)).Code)
+	require.Equal(t, http.StatusOK, send(payload).Code)
 }

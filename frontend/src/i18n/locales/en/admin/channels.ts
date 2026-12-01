@@ -139,6 +139,7 @@ export default {
         defaultPriceLoading: 'Checking default price',
         defaultPriceNotFound: 'No default price found',
         defaultPriceLookupFailed: 'Default price lookup failed',
+        noDefaultPricePlaceholder: 'No default',
         defaultPrices: 'Default prices (fallback when no interval matches)',
         inputPrice: 'Input',
         outputPrice: 'Output',

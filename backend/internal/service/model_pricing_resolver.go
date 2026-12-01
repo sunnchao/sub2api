@@ -192,14 +192,20 @@ func (r *ModelPricingResolver) lookupChannelPricingNormalized(ctx context.Contex
 	if r.channelService == nil {
 		return nil
 	}
-	if pricing := r.channelService.GetChannelModelPricing(ctx, groupID, model); pricing != nil {
+	return lookupNormalizedChannelPricing(model, func(name string) *ChannelModelPricing {
+		return r.channelService.GetChannelModelPricing(ctx, groupID, name)
+	})
+}
+
+func lookupNormalizedChannelPricing(model string, lookup func(string) *ChannelModelPricing) *ChannelModelPricing {
+	if pricing := lookup(model); pricing != nil {
 		return pricing
 	}
 	normalized := normalizeKnownOpenAICodexModel(model)
 	if normalized == "" || strings.EqualFold(normalized, strings.TrimSpace(model)) {
 		return nil
 	}
-	return r.channelService.GetChannelModelPricing(ctx, groupID, normalized)
+	return lookup(normalized)
 }
 
 // applyChannelOverrides 应用渠道定价覆盖

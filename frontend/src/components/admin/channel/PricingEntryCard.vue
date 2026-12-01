@@ -121,42 +121,42 @@
             <div>
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.inputPrice') }}</label>
               <input :value="entry.input_price" @input="emitField('input_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
             <div>
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.outputPrice') }}</label>
               <input :value="entry.output_price" @input="emitField('output_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
             <div>
               <label class="text-xs text-gray-400">{{ t(props.platform === 'openai' ? 'admin.channels.form.cacheWrite30mPrice' : 'admin.channels.form.cacheWrite5mPrice') }}</label>
               <input :value="entry.cache_write_price" @input="emitField('cache_write_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
             <div v-if="props.platform !== 'openai'">
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.cacheWrite1hPrice') }}</label>
               <input :value="entry.cache_write_1h_price" @input="emitField('cache_write_1h_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
             <div v-if="props.platform === 'openai'">
               <label class="text-xs text-gray-400" :title="t('admin.channels.form.cacheWrite12hHint')">{{ t('admin.channels.form.cacheWrite12hPrice') }}</label>
               <input :value="entry.cache_write_12h_price" @input="emitField('cache_write_12h_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
             <div>
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.cacheReadPrice') }}</label>
               <input :value="entry.cache_read_price" @input="emitField('cache_read_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
             <div>
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.imageInputPrice') }}</label>
               <input :value="entry.image_input_price" @input="emitField('image_input_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
             <div>
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.imageTokenPrice') }}</label>
               <input :value="entry.image_output_price" @input="emitField('image_output_price', ($event.target as HTMLInputElement).value)"
-                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
           </div>
 
@@ -394,15 +394,24 @@ const priceLookup = shallowRef<{
   status: 'defaultPriceLoading' | 'defaultPriceNotFound' | 'defaultPriceLookupFailed'
 } | null>(null)
 
-const priceStatus = computed(() => {
-  if (hasConfiguredPrice.value) return 'priceConfigured'
+const currentPriceLookup = computed(() => {
   const lookup = priceLookup.value
   const { models, billing_mode } = props.entry
   if (lookup && billing_mode === 'token' && models.length === 1 && models[0] === lookup.model) {
-    return lookup.status
+    return lookup
   }
-  return 'priceNotConfigured'
+  return null
 })
+
+const priceStatus = computed(() =>
+  hasConfiguredPrice.value ? 'priceConfigured' : currentPriceLookup.value?.status ?? 'priceNotConfigured'
+)
+
+const tokenPricePlaceholder = computed(() =>
+  currentPriceLookup.value?.status === 'defaultPriceNotFound'
+    ? t('admin.channels.form.noDefaultPricePlaceholder')
+    : t('admin.channels.form.pricePlaceholder')
+)
 
 function updateReasoningEffortMultiplier(effort: ReasoningEffortLevel, value: string) {
   const multipliers = { ...props.entry.reasoning_effort_multipliers }
@@ -476,9 +485,7 @@ async function onModelsUpdate(newModels: string[]) {
   const model = newModels[0]
   const lookup = { model, status: 'defaultPriceLoading' } as const
   priceLookup.value = lookup
-  const isCurrentLookup = () => priceLookup.value === lookup &&
-    props.entry.billing_mode === 'token' && props.entry.models.length === 1 &&
-    props.entry.models[0] === model && !hasConfiguredPrice.value
+  const isCurrentLookup = () => currentPriceLookup.value === lookup
 
   try {
     const result = await channelsAPI.getModelDefaultPricing(model)
@@ -487,6 +494,7 @@ async function onModelsUpdate(newModels: string[]) {
       priceLookup.value = { model, status: 'defaultPriceNotFound' }
       return
     }
+    if (hasConfiguredPrice.value) return
     emit('update', {
       ...props.entry,
       input_price: perTokenToMTok(result.input_price ?? null),

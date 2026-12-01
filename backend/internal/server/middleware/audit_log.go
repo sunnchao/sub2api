@@ -206,7 +206,7 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 		var bodyRedacted string
 		if _, omit := auditBodyOmittedRoutes[routeKey]; omit {
 			bodyRedacted = "<credential-bearing body omitted>"
-		} else if c.Request.Body != nil && c.Request.Method != "GET" {
+		} else if c.Request.Body != nil && c.Request.Method != "GET" && routeKey != "POST /api/v1/admin/channels/model-pricing/status" {
 			orig := c.Request.Body
 			raw, err := io.ReadAll(io.LimitReader(orig, service.AuditRequestBodyCaptureLimit+1))
 			if err == nil {

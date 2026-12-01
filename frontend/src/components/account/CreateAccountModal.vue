@@ -1055,7 +1055,7 @@
       </div>
 
       <!-- Vertex Service Account -->
-      <div v-if="(form.platform === 'gemini' || form.platform === 'anthropic') && accountCategory === 'service_account'" class="space-y-4">
+      <div v-if="isVertexServiceAccount" class="space-y-4">
         <div v-if="form.platform === 'gemini'">
           <label class="input-label">{{ t('admin.accounts.vertexAuthMode') }}</label>
           <div class="mt-2 flex gap-4">
@@ -1270,6 +1270,7 @@
                   ]"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
+                <ModelPricingBadge :status="getModelPricingStatus(mapping.from)" />
                 <button
                   type="button"
                   @click="removeAntigravityModelMapping(index)"
@@ -1317,6 +1318,12 @@
               + {{ preset.label }}
             </button>
           </div>
+          <ModelPricingStatusBanner
+            :models="activePricingModelNames"
+            :status-by-model="modelPricingStatusByModel"
+            :loading="modelPricingStatusLoading"
+            :lookup-failed="modelPricingStatusFailed"
+          />
         </div>
       </div>
 
@@ -1510,6 +1517,7 @@
               <ModelWhitelistSelector
                 v-model="allowedModels"
                 :model-mappings="modelMappings"
+                :pricing-status-by-model="modelPricingStatusByModel"
                 :platform="form.platform"
                 :sync-credentials="syncPreviewCredentials"
                 @upstream-synced="upstreamModelsPreviewed = true"
@@ -1520,6 +1528,12 @@
                   t('admin.accounts.supportsAllModels')
                 }}</span>
               </p>
+              <ModelPricingStatusBanner
+                :models="activePricingModelNames"
+                :status-by-model="modelPricingStatusByModel"
+                :loading="modelPricingStatusLoading"
+                :lookup-failed="modelPricingStatusFailed"
+              />
             </div>
 
             <!-- Mapping Mode -->
@@ -1583,6 +1597,7 @@
                   class="input flex-1"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
+                <ModelPricingBadge :status="getModelPricingStatus(mapping.from)" />
                 <button
                   type="button"
                   @click="removeModelMapping(index)"
@@ -1598,6 +1613,12 @@
                   </svg>
                 </button>
               </div>
+              <ModelPricingStatusBanner
+                :models="activePricingModelNames"
+                :status-by-model="modelPricingStatusByModel"
+                :loading="modelPricingStatusLoading"
+                :lookup-failed="modelPricingStatusFailed"
+              />
             </div>
 
             <button
@@ -1888,7 +1909,7 @@
       </div>
 
       <!-- Bedrock credentials (only for Anthropic Bedrock type) -->
-      <div v-if="form.platform === 'anthropic' && accountCategory === 'bedrock'" class="space-y-4">
+      <div v-if="isBedrockAccount" class="space-y-4">
         <!-- Auth Mode Radio -->
         <div>
           <label class="input-label">{{ t('admin.accounts.bedrockAuthMode') }}</label>
@@ -2011,7 +2032,9 @@
           <p class="input-hint mt-1">{{ t('admin.accounts.bedrockForceGlobalHint') }}</p>
         </div>
 
-        <!-- Model Restriction Section for Bedrock -->
+      </div>
+
+      <template v-if="isBedrockAccount || isVertexServiceAccount">
         <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
           <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
 
@@ -2048,13 +2071,15 @@
             <ModelWhitelistSelector
               v-model="allowedModels"
               :model-mappings="modelMappings"
-              platform="anthropic"
+              :pricing-status-by-model="modelPricingStatusByModel"
+              :platform="form.platform"
               :sync-credentials="syncPreviewCredentials"
+              :show-sync-button="!isVertexServiceAccount"
               @upstream-synced="upstreamModelsPreviewed = true"
             />
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
-              <span v-if="allowedModels.length === 0">{{ t('admin.accounts.supportsAllModels') }}</span>
+              <span v-if="allowedModels.length === 0 && (!isVertexServiceAccount || modelMappings.length === 0)">{{ t('admin.accounts.supportsAllModels') }}</span>
             </p>
           </div>
 
@@ -2063,14 +2088,16 @@
             <ModelMappingBatchPanel
               v-model:model-mappings="modelMappings"
               v-model:allowed-models="allowedModels"
-              platform="anthropic"
+              :platform="form.platform"
               :sync-credentials="syncPreviewCredentials"
+              :show-upstream-sync="!isVertexServiceAccount"
               @upstream-synced="upstreamModelsPreviewed = true"
             />
             <div v-for="(mapping, index) in modelMappings" :key="index" class="flex items-center gap-2">
               <input v-model="mapping.from" type="text" class="input flex-1" :placeholder="t('admin.accounts.fromModel')" />
               <span class="text-gray-400">→</span>
               <input v-model="mapping.to" type="text" class="input flex-1" :placeholder="t('admin.accounts.toModel')" />
+              <ModelPricingBadge :status="getModelPricingStatus(mapping.from)" />
               <button type="button" @click="modelMappings.splice(index, 1)" class="text-red-500 hover:text-red-700">
                 <Icon name="trash" size="sm" />
               </button>
@@ -2079,7 +2106,7 @@
               + {{ t('admin.accounts.addMapping') }}
             </button>
             <!-- Bedrock Preset Mappings -->
-            <div class="flex flex-wrap gap-2">
+            <div v-if="isBedrockAccount" class="flex flex-wrap gap-2">
               <button
                 v-for="preset in bedrockPresets"
                 :key="preset.from"
@@ -2091,8 +2118,16 @@
               </button>
             </div>
           </div>
+          <ModelPricingStatusBanner
+            :models="activePricingModelNames"
+            :status-by-model="modelPricingStatusByModel"
+            :loading="modelPricingStatusLoading"
+            :lookup-failed="modelPricingStatusFailed"
+          />
         </div>
+      </template>
 
+      <template v-if="isBedrockAccount">
         <!-- Pool Mode Section for Bedrock -->
         <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
           <div class="mb-3 flex items-center justify-between">
@@ -2156,7 +2191,7 @@
             </p>
           </div>
         </div>
-      </div>
+      </template>
 
       <!-- 配额控制 (Anthropic apikey/bedrock: 配额限制 + 亲和) -->
       <div
@@ -2398,6 +2433,7 @@
             <ModelWhitelistSelector
               v-model="allowedModels"
               :model-mappings="modelMappings"
+              :pricing-status-by-model="modelPricingStatusByModel"
               :platform="form.platform"
               :sync-credentials="syncPreviewCredentials"
               @upstream-synced="upstreamModelsPreviewed = true"
@@ -2408,6 +2444,12 @@
                 t('admin.accounts.supportsAllModels')
               }}</span>
             </p>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
           </div>
 
           <!-- Mapping Mode -->
@@ -2457,6 +2499,7 @@
                   class="input flex-1"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
+                <ModelPricingBadge :status="getModelPricingStatus(mapping.from)" />
                 <button
                   type="button"
                   @click="removeModelMapping(index)"
@@ -2472,6 +2515,12 @@
                   </svg>
                 </button>
               </div>
+              <ModelPricingStatusBanner
+                :models="activePricingModelNames"
+                :status-by-model="modelPricingStatusByModel"
+                :loading="modelPricingStatusLoading"
+                :lookup-failed="modelPricingStatusFailed"
+              />
             </div>
 
             <button
@@ -4019,6 +4068,7 @@ import {
   getModelsByPlatform,
   commonErrorCodes,
   buildModelMappingObject,
+  splitModelMappingObject,
   fetchAntigravityDefaultMappings,
   isValidWildcardPattern
 } from '@/composables/useModelWhitelist'
@@ -4067,6 +4117,9 @@ import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import ModelMappingBatchPanel from '@/components/account/ModelMappingBatchPanel.vue'
+import ModelPricingBadge from '@/components/account/ModelPricingBadge.vue'
+import ModelPricingStatusBanner from '@/components/account/ModelPricingStatusBanner.vue'
+import { useModelPricingStatus } from '@/composables/useModelPricingStatus'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
@@ -5002,6 +5055,34 @@ const form = reactive({
   expires_at: null as number | null
 })
 
+const isBedrockAccount = computed(() => form.platform === 'anthropic' && accountCategory.value === 'bedrock')
+const isVertexServiceAccount = computed(() =>
+  (form.platform === 'gemini' || form.platform === 'anthropic') && accountCategory.value === 'service_account'
+)
+
+const activePricingQueryItems = computed(() => {
+  const antigravity = form.platform === 'antigravity'
+  const mappings = antigravity ? antigravityModelMappings.value : modelMappings.value
+  const includeMappings = antigravity || isVertexServiceAccount.value || modelRestrictionMode.value === 'mapping'
+  const includeWhitelist = !antigravity && (isVertexServiceAccount.value || modelRestrictionMode.value === 'whitelist')
+  return [
+    ...(includeMappings ? mappings.slice().reverse().map(mapping => ({ model: mapping.from, target_model: mapping.to })) : []),
+    ...(includeWhitelist ? allowedModels.value.map(model => ({ model })) : [])
+  ]
+})
+const {
+  statusByModel: modelPricingStatusByModel,
+  checkedModels: activePricingModelNames,
+  loading: modelPricingStatusLoading,
+  lookupFailed: modelPricingStatusFailed,
+  getStatus: getModelPricingStatus
+} = useModelPricingStatus({
+  enabled: () => props.show,
+  platform: () => form.platform,
+  groupIds: () => form.group_ids,
+  items: activePricingQueryItems
+})
+
 // Helper to check if current type needs OAuth flow
 const isOAuthFlow = computed(() => {
   // Antigravity upstream 类型不需要 OAuth 流程
@@ -5258,9 +5339,21 @@ const handleSelectGeminiOAuthType = (oauthType: 'code_assist' | 'google_one' | '
 watch(
   [modelRestrictionMode, () => form.platform],
   ([newMode]) => {
-    if (newMode === 'whitelist') {
+    if (newMode === 'whitelist' && !isVertexServiceAccount.value) {
       allowedModels.value = [...getModelsByPlatform(form.platform)]
     }
+  }
+)
+
+watch(
+  [accountCategory, () => form.platform],
+  ([category, platform], [previousCategory, previousPlatform]) => {
+    if (category !== 'service_account' && !(previousCategory === 'service_account' && platform === previousPlatform)) {
+      return
+    }
+    allowedModels.value = category === 'service_account' ? [] : [...getModelsByPlatform(platform)]
+    modelMappings.value = []
+    modelRestrictionMode.value = 'whitelist'
   }
 )
 
@@ -5957,29 +6050,17 @@ const prefillFromAccount = async (account: Account) => {
     vertexClientEmail.value = (credentials.client_email as string) || ''
     vertexLocation.value = (credentials.location as string) || (credentials.vertex_location as string) || 'global'
 
-    // Model mappings for service_account
     const rawMapping = credentials.model_mapping as Record<string, unknown> | undefined
-    if (rawMapping && typeof rawMapping === 'object') {
-      const whitelist = rawMapping.whitelist as string[] | undefined
-      const mapping = rawMapping.mapping as Record<string, string> | undefined
-      if (Array.isArray(whitelist) && whitelist.length > 0) {
-        modelRestrictionMode.value = 'whitelist'
-        allowedModels.value = [...whitelist]
-        modelMappings.value = []
-      } else if (mapping && typeof mapping === 'object') {
-        modelRestrictionMode.value = 'mapping'
-        modelMappings.value = Object.entries(mapping).map(([from, to]) => ({ from, to }))
-        allowedModels.value = []
-      } else {
-        modelRestrictionMode.value = 'whitelist'
-        allowedModels.value = [...getModelsByPlatform(account.platform)]
-        modelMappings.value = []
-      }
-    } else {
-      modelRestrictionMode.value = 'whitelist'
-      allowedModels.value = [...getModelsByPlatform(account.platform)]
-      modelMappings.value = []
-    }
+    const legacyMapping = rawMapping?.mapping
+    const parsed = splitModelMappingObject(
+      legacyMapping && typeof legacyMapping === 'object' ? legacyMapping as Record<string, unknown> : rawMapping
+    )
+    const legacyWhitelist = Array.isArray(rawMapping?.whitelist)
+      ? rawMapping.whitelist.filter((model): model is string => typeof model === 'string')
+      : []
+    allowedModels.value = [...new Set([...legacyWhitelist, ...parsed.allowedModels])]
+    modelMappings.value = parsed.modelMappings
+    modelRestrictionMode.value = modelMappings.value.length > 0 && allowedModels.value.length === 0 ? 'mapping' : 'whitelist'
   } else {
     // Default fill for OAuth accounts (or unsupported types)
     apiKeyBaseUrl.value = platformDefaultUrl
@@ -6341,11 +6422,12 @@ const handleSubmit = async () => {
     return
   }
 
-  if ((form.platform === 'gemini' || form.platform === 'anthropic') && accountCategory.value === 'service_account') {
+  if (isVertexServiceAccount.value) {
     if (!form.name.trim()) {
       appStore.showError(t('admin.accounts.pleaseEnterAccountName'))
       return
     }
+    const modelMapping = buildModelMappingObject('combined', allowedModels.value, modelMappings.value)
     if (vertexUsesApiKey.value) {
       if (!vertexApiKey.value.trim()) {
         appStore.showError(t('admin.accounts.vertexApiKeyRequired'))
@@ -6360,7 +6442,8 @@ const handleSubmit = async () => {
         auth_mode: 'apikey',
         api_key: vertexApiKey.value.trim(),
         location: vertexLocation.value.trim() || 'global',
-        tier_id: 'vertex'
+        tier_id: 'vertex',
+        ...(modelMapping ? { model_mapping: modelMapping } : {})
       }
       if (projectId) {
         credentials.project_id = projectId
@@ -6380,7 +6463,8 @@ const handleSubmit = async () => {
       project_id: vertexProjectId.value.trim(),
       client_email: vertexClientEmail.value.trim(),
       location: vertexLocation.value.trim(),
-      tier_id: 'vertex'
+      tier_id: 'vertex',
+      ...(modelMapping ? { model_mapping: modelMapping } : {})
     }
     await createAccountAndFinish(form.platform, 'service_account' as AccountType, credentials)
     return

@@ -628,4 +628,29 @@ describe('ModelWhitelistSelector', () => {
     expect(showSuccess).not.toHaveBeenCalled()
     expect(showWarning).not.toHaveBeenCalled()
   })
+
+  it('renders per-model pricing status badges on selected whitelist tags', () => {
+    const wrapper = mountSelector({
+      modelValue: ['Acme-Pro', 'acme-unpriced'],
+      pricingStatusByModel: {
+        'acme-pro': {
+          model: 'Acme-Pro',
+          configured: true,
+          source: 'group',
+          billing_mode: 'token',
+          input_price: 2e-6,
+          output_price: 8e-6
+        },
+        'acme-unpriced': {
+          model: 'acme-unpriced',
+          configured: false,
+          source: 'missing'
+        }
+      }
+    })
+
+    const badges = wrapper.findAll('[data-testid="model-pricing-badge"]')
+    expect(badges).toHaveLength(2)
+    expect(badges.map(b => b.attributes('data-pricing-source'))).toEqual(['group', 'missing'])
+  })
 })

@@ -215,5 +215,47 @@ export async function syncPricingModels(platform: string): Promise<SyncPricingMo
   return data
 }
 
-const channelsAPI = { list, getById, create, update, remove, getModelDefaultPricing, syncPricingModels }
+export type ModelPricingStatusSource = 'group' | 'channel' | 'default' | 'partial' | 'missing'
+
+export interface ModelPricingStatusQueryItem {
+  model: string
+  target_model?: string
+}
+
+export interface CheckModelsPricingStatusRequest {
+  platform?: string
+  group_ids?: number[]
+  models: ModelPricingStatusQueryItem[]
+}
+
+export interface ModelPricingStatusItem {
+  model: string
+  configured: boolean
+  source: ModelPricingStatusSource
+  billing_mode?: BillingMode
+  input_price?: number | null
+  output_price?: number | null
+  per_request_price?: number | null
+}
+
+export async function checkModelsPricingStatus(
+  req: CheckModelsPricingStatusRequest
+): Promise<ModelPricingStatusItem[]> {
+  const { data } = await apiClient.post<{ items: ModelPricingStatusItem[] }>(
+    '/admin/channels/model-pricing/status',
+    req
+  )
+  return data.items || []
+}
+
+const channelsAPI = {
+  list,
+  getById,
+  create,
+  update,
+  remove,
+  getModelDefaultPricing,
+  syncPricingModels,
+  checkModelsPricingStatus
+}
 export default channelsAPI

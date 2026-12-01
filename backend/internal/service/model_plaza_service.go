@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -113,7 +114,7 @@ func NewModelPlazaService(
 //     （Composite 分组结合显式路由与实际账号平台；anthropic/gemini 兼容混合调度 Antigravity）；
 //   - 若分组暂无活跃可调度账号，回退为渠道配置 + 分组模型白名单展示（保留价格橱窗）；
 //   - 渠道按 lower(name) 排序后遍历，保证同名模型去重结果确定；
-//   - 同分组同名模型「先见者胜」，仅当已存条目无定价而新条目有定价时升级替换；
+//   - 同分组同名模型保留首个显示名称，定价取首个匹配的活跃渠道并应用分组覆盖；
 //   - token 模型的单价与阶梯按实收口径合成（见 ResolveContextPricingSchedule），
 //     图片计费模型的档位价按实收口径合成（见 plazaImageDisplayPricing）；
 //   - 每个模型附带官方参考价（查不到为 nil）；
@@ -165,26 +166,44 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		order = append(order, g.ID)
 	}
 
-	activeChannelGroups := make(map[int64]*Group, len(groups))
+	activeChannelsByGroup := make(map[int64][]*Channel, len(groups))
+	hasInactiveChannel := make(map[int64]bool, len(groups))
+	pricingByChannel := newEmptyChannelCache()
 	for i := range channels {
-		if channels[i].Status != StatusActive {
-			continue
+		ch := &channels[i]
+		if ch.IsActive() {
+			ch.normalizeBillingModelSource()
+			expandPricingToCache(pricingByChannel, ch, ch.ID, PlatformComposite)
 		}
-		for _, gid := range channels[i].GroupIDs {
-			if g, ok := groupEnt[gid]; ok {
-				activeChannelGroups[gid] = g
+		for _, gid := range ch.GroupIDs {
+			if _, ok := groupEnt[gid]; !ok {
+				continue
+			}
+			if ch.Status == StatusActive {
+				activeChannelsByGroup[gid] = append(activeChannelsByGroup[gid], ch)
+			} else {
+				hasInactiveChannel[gid] = true
 			}
 		}
 	}
-	if len(activeChannelGroups) == 0 {
+
+	eligibleGroups := make(map[int64]*Group, len(groups))
+	for _, gid := range order {
+		// 仅绑定到已停用渠道、且无活跃渠道的分组整体隐藏；未绑定任何渠道的分组仍允许展示账号/分组已声明模型。
+		if len(activeChannelsByGroup[gid]) == 0 && hasInactiveChannel[gid] {
+			continue
+		}
+		eligibleGroups[gid] = groupEnt[gid]
+	}
+	if len(eligibleGroups) == 0 {
 		return []PlazaGroup{}, nil
 	}
 
-	accountsByGroup, err := s.loadGroupAvailabilityAccounts(ctx, activeChannelGroups)
+	accountsByGroup, err := s.loadGroupAvailabilityAccounts(ctx, eligibleGroups)
 	if err != nil {
 		return nil, err
 	}
-	compositeRoutesByGroup, err := s.loadCompositeRoutesByGroup(ctx, order, activeChannelGroups, accountsByGroup)
+	compositeRoutesByGroup, err := s.loadCompositeRoutesByGroup(ctx, order, eligibleGroups, accountsByGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -193,55 +212,73 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		platform string
 		name     string
 	}
-	// modelIdx[groupID][platform+modelName] = index into byGroup[groupID].Models
-	modelIdx := make(map[int64]map[modelKey]int, len(groups))
+	// Each group keeps the first spelling of a model name within its platform.
+	modelIdx := make(map[int64]map[modelKey]struct{}, len(groups))
+	addGroupModel := func(gid int64, m SupportedModel) {
+		pg, ok := byGroup[gid]
+		if !ok {
+			return
+		}
+		if pg.Platform == PlatformComposite {
+			if !isConcreteRequestPlatform(m.Platform) {
+				return
+			}
+		} else if m.Platform != pg.Platform {
+			return
+		}
+		idx := modelIdx[gid]
+		if idx == nil {
+			idx = make(map[modelKey]struct{})
+			modelIdx[gid] = idx
+		}
+		key := modelKey{platform: m.Platform, name: strings.ToLower(m.Name)}
+		if _, seen := idx[key]; seen {
+			return
+		}
+		idx[key] = struct{}{}
+		pg.Models = append(pg.Models, PlazaModel{
+			Name:     m.Name,
+			Platform: m.Platform,
+		})
+	}
+
 	for i := range channels {
 		ch := &channels[i]
 		if ch.Status != StatusActive {
 			continue
 		}
-		ch.normalizeBillingModelSource()
 		supported := ch.SupportedModels()
-		fillGlobalPricingFallback(s.pricingService, supported)
 
 		for _, gid := range ch.GroupIDs {
-			pg, ok := byGroup[gid]
+			g, ok := eligibleGroups[gid]
 			if !ok {
 				continue
 			}
-			g := groupEnt[gid]
-			idx := modelIdx[gid]
-			if idx == nil {
-				idx = make(map[modelKey]int, len(supported))
-				modelIdx[gid] = idx
-			}
 			for j := range supported {
 				m := supported[j]
-				if pg.Platform == PlatformComposite {
-					if !isConcreteRequestPlatform(m.Platform) {
-						continue
-					}
-				} else if m.Platform != pg.Platform {
-					continue
-				}
 				if !isModelAccessibleForGroup(g, ch, m, accountsByGroup[gid], compositeRoutesByGroup[gid]) {
 					continue
 				}
-				key := modelKey{platform: m.Platform, name: m.Name}
-				if at, seen := idx[key]; seen {
-					// 先见者胜；仅当已存条目无定价而新条目有定价时升级。
-					if pg.Models[at].Pricing == nil && m.Pricing != nil {
-						pg.Models[at].Pricing = m.Pricing
-					}
-					continue
-				}
-				idx[key] = len(pg.Models)
-				pg.Models = append(pg.Models, PlazaModel{
-					Name:     m.Name,
-					Platform: m.Platform,
-					Pricing:  m.Pricing,
-				})
+				addGroupModel(gid, m)
 			}
+		}
+	}
+
+	// 补充未在渠道定价中逐条录入、但已在分组或账号上显式声明的可用模型（例如自定义平台在账号管理中同步/添加的模型）。
+	// 若关联渠道开启了 RestrictModels（仅允许渠道定价列表中的模型），则不额外放行渠道外模型。
+	for _, gid := range order {
+		g, ok := eligibleGroups[gid]
+		if !ok || plazaGroupRestrictedByChannel(activeChannelsByGroup[gid]) {
+			continue
+		}
+		supplemented := collectGroupAndAccountDeclaredModels(
+			g,
+			activeChannelsByGroup[gid],
+			accountsByGroup[gid],
+			compositeRoutesByGroup[gid],
+		)
+		for j := range supplemented {
+			addGroupModel(gid, supplemented[j])
 		}
 	}
 
@@ -249,6 +286,21 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 	out := make([]PlazaGroup, 0, len(order))
 	for _, gid := range order {
 		pg := byGroup[gid]
+		g := groupEnt[gid]
+		visible := pg.Models[:0]
+		for _, model := range pg.Models {
+			pricingModel, price, allowed := s.resolvePlazaPricing(
+				g, model, activeChannelsByGroup[gid], accountsByGroup[gid], compositeRoutesByGroup[gid], pricingByChannel,
+			)
+			if !allowed {
+				continue
+			}
+			model.Pricing = price
+			s.fillDisplayPricing(ctx, &model, g, pricingModel, at)
+			model.OfficialPricing = s.lookupOfficialPricing(ctx, model.Name, officialMemo)
+			visible = append(visible, model)
+		}
+		pg.Models = visible
 		if len(pg.Models) == 0 {
 			continue
 		}
@@ -258,11 +310,6 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 			}
 			return pg.Models[i].Platform < pg.Models[j].Platform
 		})
-		g := groupEnt[gid]
-		for j := range pg.Models {
-			s.fillDisplayPricing(ctx, &pg.Models[j], g, at)
-			pg.Models[j].OfficialPricing = s.lookupOfficialPricing(ctx, pg.Models[j].Name, officialMemo)
-		}
 		out = append(out, *pg)
 	}
 
@@ -278,18 +325,26 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 // fillDisplayPricing 把模型的展示定价换成实收口径：
 // token 模型取计费阶梯表（单价与档位均由真实计费函数得出），
 // 图片/按次模型（或阶梯表不可用时）沿用渠道定价与分组图片档位价。
-func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaModel, g *Group, at time.Time) {
-	if groupPricing := matchGroupModelPricing(g, m.Name); groupPricing != nil {
+func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaModel, g *Group, pricingModel string, at time.Time) {
+	groupPricing := matchGroupModelPricing(g, m.Name)
+	if !pricingNeedsFallback(groupPricing) {
 		m.Pricing = groupPricing
+		pricingModel = m.Name
 		// 分组模型级固定价就是实收价，不能再被分组图片兜底档位覆盖。
 		// 否则模型广场会显示 image_price_1k/2k/4k，而实际按 model_pricing 扣费。
 		if groupPricing.BillingMode == BillingModeImage || groupPricing.BillingMode == BillingModePerRequest {
 			return
 		}
+	} else if m.Pricing == nil {
+		m.Pricing = groupPricing
+	} else if groupPricing != nil && len(groupPricing.ReasoningEffortMultipliers) > 0 {
+		pricing := m.Pricing.Clone()
+		pricing.ReasoningEffortMultipliers = groupPricing.ReasoningEffortMultipliers
+		m.Pricing = &pricing
 	}
 	if s.billingService != nil && s.resolver != nil {
 		sched, err := s.billingService.ResolveContextPricingSchedule(ctx, s.resolver, ContextPricingScheduleInput{
-			Model:    m.Name,
+			Model:    pricingModel,
 			Group:    g,
 			Platform: m.Platform,
 			At:       at,
@@ -304,6 +359,9 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 		}
 	}
 	m.Pricing = plazaImageDisplayPricing(m.Pricing, g)
+	if m.Pricing != nil && pricingNeedsFallback(m.Pricing) && len(m.Pricing.ReasoningEffortMultipliers) == 0 {
+		m.Pricing = nil
+	}
 }
 
 // plazaPricingFromSchedule 把阶梯表压成展示用的 ChannelModelPricing：
@@ -648,31 +706,26 @@ func compositePlazaCandidateModels(routes []CompositeModelRoute, model, targetPl
 //   - Gemini 原生端点按渠道映射后的模型名选号，Messages 兼容端点按原始模型名选号，两者任一命中即可；
 //   - Anthropic / Antigravity / TypeSafe 在选号阶段按原始模型名校验。
 func plazaAccountsSupportModel(accounts []Account, ch *Channel, targetPlatform, model string) bool {
-	mappedModel, mapped := resolveChannelMappedModelForPlatform(ch, targetPlatform, model)
-	usesOpenAIGateway := domain.UsesOpenAIGateway(targetPlatform)
-
+	mappedModel, _ := resolveChannelMappedModelForPlatform(ch, targetPlatform, model)
 	for i := range accounts {
-		acc := &accounts[i]
-		if !plazaAccountEligibleForPlatform(acc, targetPlatform) {
-			continue
-		}
-		if usesOpenAIGateway {
-			if acc.IsModelSupported(mappedModel) {
-				return true
-			}
-			continue
-		}
-		if targetPlatform == PlatformGemini {
-			if isAccountModelSupported(acc, mappedModel) || (mapped && mappedModel != model && isAccountModelSupported(acc, model)) {
-				return true
-			}
-			continue
-		}
-		if isAccountModelSupported(acc, model) {
+		if _, ok := plazaAccountRequestModel(&accounts[i], targetPlatform, model, mappedModel); ok {
 			return true
 		}
 	}
 	return false
+}
+
+func plazaAccountRequestModel(account *Account, platform, model, mappedModel string) (string, bool) {
+	if !plazaAccountEligibleForPlatform(account, platform) {
+		return "", false
+	}
+	if domain.UsesOpenAIGateway(platform) {
+		return mappedModel, account.IsModelSupported(mappedModel)
+	}
+	if platform == PlatformGemini && mappedModel != model && isAccountModelSupported(account, mappedModel) {
+		return mappedModel, true
+	}
+	return model, isAccountModelSupported(account, model)
 }
 
 // resolveChannelMappedModelForPlatform 按指定平台解析渠道级模型映射（精确优先、最长前缀次之）。
@@ -728,4 +781,220 @@ func resolveChannelMappedModelForPlatform(ch *Channel, platform, model string) (
 		return bestDst, true
 	}
 	return model, false
+}
+
+func plazaGroupRestrictedByChannel(channels []*Channel) bool {
+	for _, ch := range channels {
+		if ch != nil && ch.RestrictModels {
+			return true
+		}
+	}
+	return false
+}
+
+func collectGroupAndAccountDeclaredModels(
+	g *Group,
+	groupChannels []*Channel,
+	groupAccounts []Account,
+	compositeRoutes []CompositeModelRoute,
+) []SupportedModel {
+	if g == nil {
+		return nil
+	}
+	var primaryChannel *Channel
+	if len(groupChannels) > 0 {
+		primaryChannel = groupChannels[0]
+	}
+
+	type seenKey struct {
+		platform string
+		name     string
+	}
+	seen := make(map[seenKey]struct{})
+	var out []SupportedModel
+	tryAdd := func(platform, rawName string) {
+		name := strings.TrimSpace(rawName)
+		if name == "" || strings.Contains(name, "*") || !isConcreteRequestPlatform(platform) {
+			return
+		}
+		key := seenKey{platform: platform, name: strings.ToLower(name)}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		m := SupportedModel{Name: name, Platform: platform}
+		if !isModelAccessibleForGroup(g, primaryChannel, m, groupAccounts, compositeRoutes) {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, m)
+	}
+
+	for i := range g.ModelPricing {
+		entry := &g.ModelPricing[i]
+		platform := g.Platform
+		if g.Platform == PlatformComposite {
+			platform = entry.Platform
+		}
+		for _, modelName := range entry.Models {
+			tryAdd(platform, modelName)
+		}
+	}
+
+	if g.Platform == PlatformComposite {
+		for i := range compositeRoutes {
+			r := &compositeRoutes[i]
+			if !r.Enabled {
+				continue
+			}
+			tryAdd(r.TargetPlatform, r.PublicModel)
+		}
+	}
+
+	for i := range groupAccounts {
+		acc := &groupAccounts[i]
+		targetPlatform := g.Platform
+		if g.Platform == PlatformComposite {
+			targetPlatform = acc.Platform
+		} else if acc.Platform != g.Platform {
+			continue
+		}
+		for _, modelName := range explicitAccountRequestModels(acc) {
+			tryAdd(targetPlatform, modelName)
+		}
+	}
+
+	if g.Platform != PlatformComposite && g.ModelAllowlistEnabled() {
+		for _, modelName := range g.ModelAllowlist.Models {
+			tryAdd(g.Platform, modelName)
+		}
+	}
+
+	return out
+}
+
+func explicitAccountRequestModels(acc *Account) []string {
+	if acc == nil || acc.Credentials == nil {
+		return nil
+	}
+	// 透传模式未开启模型过滤时，credentials.model_mapping 为残留数据，不作为账号显式模型列表。
+	if acc.IsOpenAIPassthroughEnabled() && !acc.IsOpenAIPassthroughModelFilterEnabled() {
+		return nil
+	}
+	rawMapping, ok := acc.Credentials["model_mapping"].(map[string]any)
+	if !ok || len(rawMapping) == 0 {
+		return nil
+	}
+	models := make([]string, 0, len(rawMapping))
+	for k, v := range rawMapping {
+		target, isStr := v.(string)
+		if !isStr || strings.TrimSpace(target) == "" {
+			continue
+		}
+		name := strings.TrimSpace(k)
+		if name == "" || strings.Contains(name, "*") {
+			continue
+		}
+		models = append(models, name)
+	}
+	sort.Strings(models)
+	return models
+}
+
+func plazaUpstreamModels(g *Group, ch *Channel, model PlazaModel, accounts []Account, routes []CompositeModelRoute) []string {
+	requests := []string{model.Name}
+	if g.Platform == PlatformComposite && len(routes) > 0 {
+		requests = compositePlazaCandidateModels(routes, model.Name, model.Platform)
+	}
+	var upstreams []string
+	for _, requestModel := range requests {
+		mappedModel, _ := resolveChannelMappedModelForPlatform(ch, model.Platform, requestModel)
+		if len(accounts) == 0 {
+			upstreams = append(upstreams, mappedModel)
+		}
+		for i := range accounts {
+			account := &accounts[i]
+			accountModel, supported := plazaAccountRequestModel(account, model.Platform, requestModel, mappedModel)
+			if !supported {
+				continue
+			}
+			if domain.UsesOpenAIGateway(model.Platform) {
+				upstreams = append(upstreams, resolveOpenAIAccountUpstreamModelForRequest(account, accountModel, false))
+			} else {
+				upstreams = append(upstreams, resolveAccountUpstreamModel(account, accountModel))
+			}
+		}
+	}
+	return upstreams
+}
+
+func (s *ModelPlazaService) resolvePlazaPricing(
+	g *Group, model PlazaModel, channels []*Channel, accounts []Account, routes []CompositeModelRoute, pricingIndex *channelCache,
+) (string, *ChannelModelPricing, bool) {
+	type fallbackModel struct {
+		name  string
+		price *ChannelModelPricing
+	}
+	var pricingModel string
+	var price *ChannelModelPricing
+	var defaultModels []fallbackModel
+	for _, ch := range channels {
+		lookup := func(name string) *ChannelModelPricing {
+			return lookupPricingAcrossPlatforms(pricingIndex, ch.ID, model.Platform, name)
+		}
+		mappedModel, _ := resolveChannelMappedModelForPlatform(ch, model.Platform, model.Name)
+		var upstreams []string
+		if ch.BillingModelSource == BillingModelSourceUpstream || ch.BillingModelSource == BillingModelSourceResponse {
+			upstreams = plazaUpstreamModels(g, ch, model, accounts, routes)
+		}
+		if ch.RestrictModels {
+			restrictionModels := upstreams
+			if ch.BillingModelSource != BillingModelSourceUpstream {
+				restrictionModels = []string{billingModelForRestriction(ch.BillingModelSource, model.Name, mappedModel)}
+			}
+			if !slices.ContainsFunc(restrictionModels, func(name string) bool { return name != "" && lookup(name) != nil }) {
+				return "", nil, false
+			}
+		}
+		if price != nil {
+			continue
+		}
+		candidates := modelPricingLookupCandidates(ch.BillingModelSource, model.Name, mappedModel, upstreams...)
+		for _, candidate := range candidates {
+			channelPrice := lookupNormalizedChannelPricing(candidate, lookup)
+			if !pricingNeedsFallback(channelPrice) {
+				pricingModel = candidate
+				price = channelPrice
+				break
+			}
+			defaultModels = append(defaultModels, fallbackModel{name: candidate, price: channelPrice})
+		}
+	}
+	if price != nil {
+		cloned := price.Clone()
+		return pricingModel, &cloned, true
+	}
+	if len(defaultModels) == 0 {
+		defaultModels = append(defaultModels, fallbackModel{name: model.Name})
+	}
+	var unpriced *ChannelModelPricing
+	for _, candidate := range defaultModels {
+		if s.pricingService != nil {
+			if catalogPrice := s.pricingService.GetModelPricing(candidate.name); catalogPrice != nil {
+				return candidate.name, synthesizePricingFromLiteLLM(catalogPrice, candidate.price), true
+			}
+		}
+		if s.billingService != nil && s.resolver != nil {
+			if _, err := s.billingService.GetModelPricing(candidate.name); err == nil {
+				return candidate.name, candidate.price, true
+			}
+		}
+		if unpriced == nil && candidate.price != nil {
+			unpriced = candidate.price
+			pricingModel = candidate.name
+		}
+	}
+	if unpriced != nil {
+		return pricingModel, unpriced, true
+	}
+	return model.Name, nil, true
 }

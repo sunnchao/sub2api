@@ -385,6 +385,7 @@
               v-show="modelRestrictionMode === 'whitelist'"
               v-model="allowedModels"
               :model-mappings="modelMappings"
+              :pricing-status-by-model="modelPricingStatusByModel"
               :platform="account?.platform || 'anthropic'"
               :account-id="platformChanged ? undefined : account.id"
               :show-sync-button="!platformChanged && (account.platform !== 'grok' || !account.id)"
@@ -399,6 +400,12 @@
                   t('admin.accounts.supportsAllModels')
                 }}</span>
               </p>
+              <ModelPricingStatusBanner
+                :models="activePricingModelNames"
+                :status-by-model="modelPricingStatusByModel"
+                :loading="modelPricingStatusLoading"
+                :lookup-failed="modelPricingStatusFailed"
+              />
             </div>
 
             <!-- Mapping Mode -->
@@ -486,6 +493,7 @@
                   :class="account.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
+                <ModelPricingBadge v-if="account.platform !== 'grok'" :status="getModelPricingStatus(mapping.from)" />
                 <button
                   type="button"
                   @click="removeModelMapping(index)"
@@ -506,6 +514,12 @@
                 </button>
               </div>
             </div>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
 
             <button
               type="button"
@@ -991,6 +1005,7 @@
             v-show="modelRestrictionMode === 'whitelist'"
             v-model="allowedModels"
             :model-mappings="modelMappings"
+            :pricing-status-by-model="modelPricingStatusByModel"
             :platform="account?.platform || 'anthropic'"
             :account-id="account?.id"
             :show-sync-button="account.platform !== 'grok' || !account.id"
@@ -1005,6 +1020,12 @@
                 t('admin.accounts.supportsAllModels')
               }}</span>
             </p>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
           </div>
 
           <!-- Mapping Mode -->
@@ -1077,6 +1098,7 @@
                   :class="account.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
+                <ModelPricingBadge v-if="account.platform !== 'grok'" :status="getModelPricingStatus(mapping.from)" />
                 <button
                   type="button"
                   @click="removeModelMapping(index)"
@@ -1097,6 +1119,12 @@
                 </button>
               </div>
             </div>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
 
             <button
               type="button"
@@ -1270,13 +1298,25 @@
 
           <!-- Whitelist Mode -->
           <div v-if="modelRestrictionMode === 'whitelist'">
-            <ModelWhitelistSelector v-model="allowedModels" :model-mappings="modelMappings" :platform="account?.platform || 'anthropic'" :account-id="account?.id" />
+            <ModelWhitelistSelector
+              v-model="allowedModels"
+              :model-mappings="modelMappings"
+              :platform="account?.platform || 'anthropic'"
+              :account-id="account?.id"
+              :pricing-status-by-model="modelPricingStatusByModel"
+            />
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
               <span v-if="allowedModels.length === 0 && modelMappings.length === 0">{{
                 t('admin.accounts.supportsAllModels')
               }}</span>
             </p>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
           </div>
 
           <!-- Mapping Mode -->
@@ -1339,6 +1379,7 @@
                   class="input flex-1"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
+                <ModelPricingBadge :status="getModelPricingStatus(mapping.from)" />
                 <button
                   type="button"
                   @click="removeModelMapping(index)"
@@ -1355,6 +1396,12 @@
                 </button>
               </div>
             </div>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
 
             <button
               type="button"
@@ -1499,11 +1546,22 @@
 
           <!-- Whitelist Mode -->
           <div v-if="modelRestrictionMode === 'whitelist'">
-            <ModelWhitelistSelector v-model="allowedModels" :model-mappings="modelMappings" platform="anthropic" />
+            <ModelWhitelistSelector
+              v-model="allowedModels"
+              :model-mappings="modelMappings"
+              platform="anthropic"
+              :pricing-status-by-model="modelPricingStatusByModel"
+            />
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
               <span v-if="allowedModels.length === 0 && modelMappings.length === 0">{{ t('admin.accounts.supportsAllModels') }}</span>
             </p>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
           </div>
 
           <!-- Mapping Mode -->
@@ -1518,10 +1576,17 @@
               <input v-model="mapping.from" type="text" class="input flex-1" :placeholder="t('admin.accounts.fromModel')" />
               <span class="text-gray-400">→</span>
               <input v-model="mapping.to" type="text" class="input flex-1" :placeholder="t('admin.accounts.toModel')" />
+              <ModelPricingBadge :status="getModelPricingStatus(mapping.from)" />
               <button type="button" @click="modelMappings.splice(index, 1)" class="text-red-500 hover:text-red-700">
                 <Icon name="trash" size="sm" />
               </button>
             </div>
+            <ModelPricingStatusBanner
+              :models="activePricingModelNames"
+              :status-by-model="modelPricingStatusByModel"
+              :loading="modelPricingStatusLoading"
+              :lookup-failed="modelPricingStatusFailed"
+            />
             <button type="button" @click="modelMappings.push({ from: '', to: '' })" class="btn btn-secondary text-sm">
               + {{ t('admin.accounts.addMapping') }}
             </button>
@@ -1678,6 +1743,7 @@
                   ]"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
+                <ModelPricingBadge :status="getModelPricingStatus(mapping.from)" />
                 <button
                   type="button"
                   @click="removeAntigravityModelMapping(index)"
@@ -1725,6 +1791,12 @@
               + {{ preset.label }}
             </button>
           </div>
+          <ModelPricingStatusBanner
+            :models="activePricingModelNames"
+            :status-by-model="modelPricingStatusByModel"
+            :loading="modelPricingStatusLoading"
+            :lookup-failed="modelPricingStatusFailed"
+          />
         </div>
       </div>
 
@@ -3508,6 +3580,9 @@ import GroupSelector from '@/components/common/GroupSelector.vue'
 import AccountPlatformSelect from '@/components/account/AccountPlatformSelect.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import ModelMappingBatchPanel from '@/components/account/ModelMappingBatchPanel.vue'
+import ModelPricingBadge from '@/components/account/ModelPricingBadge.vue'
+import ModelPricingStatusBanner from '@/components/account/ModelPricingStatusBanner.vue'
+import { useModelPricingStatus } from '@/composables/useModelPricingStatus'
 import GrokModelDiagnosticsPanel from '@/components/account/GrokModelDiagnosticsPanel.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
@@ -5235,6 +5310,27 @@ watch(
   },
   { immediate: true }
 )
+
+const activePricingQueryItems = computed(() => {
+  const antigravity = props.account?.platform === 'antigravity'
+  const mappings = antigravity ? antigravityModelMappings.value : modelMappings.value
+  return [
+    ...mappings.slice().reverse().map(mapping => ({ model: mapping.from, target_model: mapping.to })),
+    ...(antigravity ? [] : allowedModels.value.map(model => ({ model })))
+  ]
+})
+const {
+  statusByModel: modelPricingStatusByModel,
+  checkedModels: activePricingModelNames,
+  loading: modelPricingStatusLoading,
+  lookupFailed: modelPricingStatusFailed,
+  getStatus: getModelPricingStatus
+} = useModelPricingStatus({
+  enabled: () => props.show && !!props.account,
+  platform: () => platform.value,
+  groupIds: () => form.group_ids,
+  items: activePricingQueryItems
+})
 
 // Model mapping helpers
 const addModelMapping = () => {

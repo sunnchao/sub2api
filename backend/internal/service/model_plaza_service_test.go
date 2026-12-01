@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1055,4 +1056,241 @@ func TestListPlazaGroups_AnthropicBedrockFiltersUnsupportedModels(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	require.Equal(t, []string{"claude-sonnet-4-5"}, plazaModelNames(out[0].Models))
+}
+
+func TestListPlazaGroups_CustomPlatformAccountModelsWithoutChannel(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:          "acme_ai",
+		DisplayName: "Acme AI",
+		Gateway:     domain.PlatformGatewayOpenAI,
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	pricingSvc := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		"gpt-4o-mini": {
+			Mode:               "chat",
+			InputCostPerToken:  0.15e-6,
+			OutputCostPerToken: 0.6e-6,
+		},
+	})
+	groups := []Group{{
+		ID:             10,
+		Name:           "acme-group",
+		Platform:       "acme_ai",
+		RateMultiplier: 2,
+		ModelPricing: []ChannelModelPricing{{
+			Models:      []string{"acme-pro"},
+			BillingMode: BillingModeToken,
+			InputPrice:  testPtrFloat64(2e-6),
+			OutputPrice: testPtrFloat64(8e-6),
+		}},
+	}}
+	accounts := []Account{{
+		ID:          1,
+		Platform:    "acme_ai",
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Schedulable: true,
+		GroupIDs:    []int64{10},
+		Credentials: map[string]any{
+			"model_mapping": map[string]any{
+				"acme-pro":      "acme-pro",
+				"acme-unpriced": "acme-unpriced",
+				"gpt-4o-mini":   "gpt-4o-mini",
+			},
+		},
+	}}
+
+	svc := newPlazaServiceWithAccess(nil, groups, accounts, nil)
+	svc.pricingService = pricingSvc
+	svc.billingService = NewBillingService(&config.Config{}, pricingSvc)
+	svc.resolver = NewModelPricingResolver(nil, svc.billingService)
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Equal(t, "acme-group", out[0].Name)
+	require.Equal(t, []string{"acme-pro", "acme-unpriced", "gpt-4o-mini"}, plazaModelNames(out[0].Models))
+
+	byModel := make(map[string]PlazaModel, len(out[0].Models))
+	for _, m := range out[0].Models {
+		byModel[m.Name] = m
+	}
+
+	require.NotNil(t, byModel["acme-pro"].Pricing, "分组逐模型定价应正常返回")
+	require.InDelta(t, 2e-6, *byModel["acme-pro"].Pricing.InputPrice, 1e-12)
+
+	require.Nil(t, byModel["acme-unpriced"].Pricing, "未配价且无默认目录价的自定义模型仍应展示在模型广场（价格为空）")
+
+	require.NotNil(t, byModel["gpt-4o-mini"].Pricing, "命中默认目录价的模型应自动回填展示价格")
+	require.InDelta(t, 0.15e-6, *byModel["gpt-4o-mini"].Pricing.InputPrice, 1e-12)
+}
+
+func TestListPlazaGroups_CustomPlatformChannelWildcardRestrictAndInactive(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:          "acme_ai",
+		DisplayName: "Acme AI",
+		Gateway:     domain.PlatformGatewayOpenAI,
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	channels := []Channel{
+		{
+			ID:             1,
+			Name:           "acme-wildcard",
+			Status:         StatusActive,
+			RestrictModels: false,
+			GroupIDs:       []int64{10},
+			ModelPricing: []ChannelModelPricing{{
+				Platform:    "acme_ai",
+				Models:      []string{"*"},
+				BillingMode: BillingModeToken,
+				InputPrice:  testPtrFloat64(5e-6),
+				OutputPrice: testPtrFloat64(15e-6),
+			}},
+		},
+		{
+			ID:                 2,
+			Name:               "acme-restricted",
+			Status:             StatusActive,
+			RestrictModels:     true,
+			BillingModelSource: BillingModelSourceRequested,
+			GroupIDs:           []int64{20},
+			ModelMapping:       map[string]map[string]string{"acme_ai": {"acme-alias": "acme-extra"}},
+			ModelPricing: []ChannelModelPricing{{
+				Platform:    "acme_ai",
+				Models:      []string{"acme-allowed"},
+				BillingMode: BillingModeToken,
+				InputPrice:  testPtrFloat64(4e-6),
+				OutputPrice: testPtrFloat64(12e-6),
+			}},
+		},
+		{
+			ID:       3,
+			Name:     "acme-inactive",
+			Status:   StatusDisabled,
+			GroupIDs: []int64{30},
+		},
+		plazaPricedChannel(4, "acme-unrestricted", []int64{20}, "acme_ai", "acme-extra"),
+	}
+	groups := []Group{
+		{ID: 10, Name: "g-wildcard", Platform: "acme_ai", RateMultiplier: 1},
+		{ID: 20, Name: "g-restricted", Platform: "acme_ai", RateMultiplier: 2},
+		{ID: 30, Name: "g-inactive", Platform: "acme_ai", RateMultiplier: 3},
+	}
+	accounts := []Account{{
+		ID:          1,
+		Platform:    "acme_ai",
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Schedulable: true,
+		GroupIDs:    []int64{10, 20, 30},
+		Credentials: map[string]any{
+			"model_mapping": map[string]any{
+				"acme-allowed": "acme-allowed",
+				"acme-extra":   "acme-extra",
+			},
+		},
+	}}
+
+	out, err := newPlazaServiceWithAccess(channels, groups, accounts, nil).ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 2, "仅绑定停用渠道的分组不应展示")
+
+	require.Equal(t, "g-wildcard", out[0].Name)
+	require.Equal(t, []string{"acme-allowed", "acme-extra"}, plazaModelNames(out[0].Models))
+	for _, model := range out[0].Models {
+		require.NotNil(t, model.Pricing, model.Name)
+		require.NotNil(t, model.Pricing.InputPrice, model.Name)
+		require.InDelta(t, 5e-6, *model.Pricing.InputPrice, 1e-12, model.Name)
+	}
+
+	require.Equal(t, "g-restricted", out[1].Name)
+	require.Equal(t, []string{"acme-allowed"}, plazaModelNames(out[1].Models), "RestrictModels=true 时不得把渠道未配置的账号侧模型暴露出来")
+}
+
+func TestListPlazaGroups_UpstreamAccountMappingUsesEffectivePrice(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:          "acme_ai",
+		DisplayName: "Acme AI",
+		Gateway:     domain.PlatformGatewayOpenAI,
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	group := Group{ID: 10, Name: "acme-group", Platform: "acme_ai", RateMultiplier: 1}
+	channel := plazaPricedChannel(1, "acme-channel", []int64{group.ID}, group.Platform, "acme-upstream")
+	channel.ModelMapping = map[string]map[string]string{group.Platform: {"acme-route-alias": "acme-channel-mapped"}}
+	accounts := []Account{{
+		ID:          1,
+		Platform:    group.Platform,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Schedulable: true,
+		GroupIDs:    []int64{group.ID},
+		Credentials: map[string]any{"model_mapping": map[string]any{
+			"acme-account-alias":  "acme-upstream",
+			"acme-channel-mapped": "acme-upstream",
+			"gpt-4o-mini":         "acme-upstream",
+		}},
+	}}
+	catalog := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		"gpt-4o-mini": {Mode: "chat", InputCostPerToken: 0.15e-6, OutputCostPerToken: 0.6e-6},
+	})
+
+	for _, source := range []string{BillingModelSourceUpstream, BillingModelSourceResponse} {
+		t.Run(source, func(t *testing.T) {
+			channel.BillingModelSource = source
+			svc := newPlazaServiceWithBilling([]Channel{channel}, []Group{group}, map[int64]string{group.ID: group.Platform}, catalog)
+			svc.accountRepo = &plazaAccountRepoStub{accounts: accounts}
+			out, err := svc.ListGroups(context.Background())
+			require.NoError(t, err)
+			require.Len(t, out, 1)
+			models := plazaModelsByName(out[0].Models)
+			for _, name := range []string{"acme-account-alias", "acme-route-alias", "gpt-4o-mini"} {
+				require.Contains(t, models, name)
+				require.NotNil(t, models[name].Pricing, name)
+				require.NotNil(t, models[name].Pricing.InputPrice, name)
+				require.InDelta(t, 3e-6, *models[name].Pricing.InputPrice, 1e-12, name)
+			}
+		})
+	}
+
+	channel.BillingModelSource = BillingModelSourceUpstream
+	channel.RestrictModels = true
+	svc := newPlazaServiceWithAccess([]Channel{channel}, []Group{group}, accounts, nil)
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Equal(t, []string{"acme-route-alias"}, plazaModelNames(out[0].Models))
+	require.NotNil(t, out[0].Models[0].Pricing)
+	require.InDelta(t, 3e-6, *out[0].Models[0].Pricing.InputPrice, 1e-12)
+}
+
+func TestListPlazaGroups_CompositeGroupIncludesCustomPlatformAccountModels(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:          "acme_ai",
+		DisplayName: "Acme AI",
+		Gateway:     domain.PlatformGatewayOpenAI,
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	groups := []Group{{ID: 10, Name: "comp-custom", Platform: PlatformComposite, RateMultiplier: 1}}
+	accounts := []Account{{
+		ID:          1,
+		Platform:    "acme_ai",
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Schedulable: true,
+		GroupIDs:    []int64{10},
+		Credentials: map[string]any{
+			"model_mapping": map[string]any{"acme-v1": "acme-v1"},
+		},
+	}}
+
+	out, err := newPlazaServiceWithAccess(nil, groups, accounts, nil).ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Len(t, out[0].Models, 1)
+	require.Equal(t, "acme_ai", out[0].Models[0].Platform)
+	require.Equal(t, "acme-v1", out[0].Models[0].Name)
 }

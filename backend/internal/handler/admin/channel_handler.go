@@ -1,17 +1,22 @@
 package admin
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 )
 
 // ChannelHandler handles admin channel management
@@ -700,4 +705,72 @@ func (h *ChannelHandler) SyncPricingModels(c *gin.Context) {
 
 	models := h.pricingService.ListModelNamesByProvider(provider)
 	response.Success(c, gin.H{"models": models})
+}
+
+type modelPricingStatusItemRequest struct {
+	Model       string `json:"model"`
+	TargetModel string `json:"target_model,omitempty"`
+}
+
+type checkModelsPricingStatusRequest struct {
+	Platform string                          `json:"platform"`
+	GroupIDs []int64                         `json:"group_ids"`
+	Models   []modelPricingStatusItemRequest `json:"models" binding:"required,max=500"`
+}
+
+// CheckModelsPricingStatus 批量检查模型是否已配置有效价格参数（分组定价 / 渠道定价 / 默认目录价）。
+// POST /api/v1/admin/channels/model-pricing/status
+func (h *ChannelHandler) CheckModelsPricingStatus(c *gin.Context) {
+	if encoding := strings.TrimSpace(c.GetHeader("Content-Encoding")); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		response.BadRequest(c, "Unsupported Content-Encoding")
+		return
+	}
+	body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
+	if err == nil {
+		err = pkghttputil.ReserveRequestBodyMemory(c.Request.Context(), int64(len(body)))
+	}
+	if err != nil {
+		if errors.Is(err, pkghttputil.ErrRequestBodyMemoryBudget) {
+			c.Header("Retry-After", "1")
+			response.Error(c, http.StatusServiceUnavailable, "Request body buffering capacity is exhausted; retry later")
+			return
+		}
+		failure := pkghttputil.DescribeRequestBodyReadFailure(c.Request, err)
+		if failure.Status == pkghttputil.StatusClientClosedRequest {
+			c.Status(failure.Status)
+			return
+		}
+		response.Error(c, failure.Status, failure.ClientMessage())
+		return
+	}
+
+	var req checkModelsPricingStatusRequest
+	err = json.Unmarshal(body, &req)
+	if err == nil && binding.Validator != nil {
+		err = binding.Validator.ValidateStruct(&req)
+	}
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INVALID_REQUEST", "Invalid request: "+err.Error()))
+		return
+	}
+
+	items := make([]service.ModelPricingStatusItemQuery, 0, len(req.Models))
+	for _, m := range req.Models {
+		items = append(items, service.ModelPricingStatusItemQuery{
+			Model:       m.Model,
+			TargetModel: m.TargetModel,
+		})
+	}
+
+	statuses, err := h.channelService.CheckModelPricingStatus(c.Request.Context(), h.billingService, service.ModelPricingStatusQuery{
+		Platform: req.Platform,
+		GroupIDs: req.GroupIDs,
+		Models:   items,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	response.Success(c, gin.H{"items": statuses})
 }

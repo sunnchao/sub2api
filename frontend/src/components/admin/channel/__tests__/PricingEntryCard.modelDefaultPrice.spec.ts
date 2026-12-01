@@ -78,9 +78,15 @@ describe('PricingEntryCard default price auto-fill', () => {
 
     expect(emittedEntries(wrapper)).toEqual([createEntry(models)])
     expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.defaultPriceNotFound')
+    expect(wrapper.find('input[type="number"]').attributes('placeholder')).toBe(
+      'admin.channels.form.noDefaultPricePlaceholder'
+    )
 
     await wrapper.setProps({ entry: { ...createEntry(models), input_price: 0 } })
     expect(wrapper.get('[role="status"]').text()).toBe('admin.channels.form.priceConfigured')
+    expect(wrapper.findAll('input[type="number"]')[1].attributes('placeholder')).toBe(
+      'admin.channels.form.noDefaultPricePlaceholder'
+    )
   })
 
   it('distinguishes an unsuccessful lookup from a catalog miss', async () => {
