@@ -60,6 +60,8 @@ func modelPricingFamily(model string) string {
 		return "minimax"
 	case strings.Contains(model, "qwen"), strings.Contains(model, "dashscope"):
 		return "qwen"
+	case strings.Contains(model, "jev"):
+		return "typesafe"
 	case strings.Contains(model, "hunyuan"), isHunyuanModelName(model):
 		return "tencent"
 	default:
