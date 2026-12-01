@@ -56,6 +56,7 @@ func (s *ChannelService) CheckModelPricingStatus(
 	}
 
 	platform := strings.TrimSpace(query.Platform)
+	platformProvider := PricingProviderForPlatform(platform)
 	var selectedGroups []Group
 	if s != nil && s.groupRepo != nil && len(query.GroupIDs) > 0 {
 		activeGroups, err := s.groupRepo.ListActive(ctx)
@@ -88,7 +89,7 @@ func (s *ChannelService) CheckModelPricingStatus(
 		targetModel := strings.TrimSpace(item.TargetModel)
 
 		if len(selectedGroups) == 0 {
-			if def, ok := s.lookupDefaultModelPricingStatus(billingService, reqModel); ok {
+			if def, ok := s.lookupDefaultModelPricingStatus(billingService, reqModel, platformProvider); ok {
 				def.Model = reqModel
 				out = append(out, def)
 			} else {
@@ -105,7 +106,7 @@ func (s *ChannelService) CheckModelPricingStatus(
 		coveredCount := 0
 		for i := range selectedGroups {
 			g := &selectedGroups[i]
-			groupStatus, ok := s.resolveSingleGroupModelPricingStatus(ctx, billingService, g, platform, reqModel, targetModel)
+			groupStatus, ok := s.resolveSingleGroupModelPricingStatus(ctx, billingService, g, platform, platformProvider, reqModel, targetModel)
 			if !ok {
 				continue
 			}
@@ -155,7 +156,7 @@ func (s *ChannelService) resolveSingleGroupModelPricingStatus(
 	ctx context.Context,
 	billingService *BillingService,
 	g *Group,
-	platform, reqModel, targetModel string,
+	platform, platformProvider, reqModel, targetModel string,
 ) (ModelPricingStatusItem, bool) {
 	if gp := matchGroupModelPricing(g, reqModel); gp != nil && !pricingNeedsFallback(gp) {
 		return channelPricingToStatusItem(reqModel, ModelPricingStatusSourceGroup, gp), true
@@ -164,6 +165,10 @@ func (s *ChannelService) resolveSingleGroupModelPricingStatus(
 	lookupCtx := ctx
 	if g.Platform == PlatformComposite && platform != "" {
 		lookupCtx = WithResolvedTargetPlatform(ctx, platform)
+	}
+	provider := platformProvider
+	if provider == "" && g.Platform != "" && g.Platform != PlatformComposite {
+		provider = PricingProviderForPlatform(g.Platform)
 	}
 
 	var mappingRes ChannelMappingResult
@@ -186,7 +191,7 @@ func (s *ChannelService) resolveSingleGroupModelPricingStatus(
 	}
 
 	for _, cand := range candidates {
-		if def, ok := s.lookupDefaultModelPricingStatus(billingService, cand); ok {
+		if def, ok := s.lookupDefaultModelPricingStatus(billingService, cand, provider); ok {
 			def.Model = reqModel
 			return def, true
 		}
@@ -226,9 +231,16 @@ func modelPricingLookupCandidates(billingModelSource, reqModel, channelMappedMod
 	return out
 }
 
-func (s *ChannelService) lookupDefaultModelPricingStatus(billingService *BillingService, model string) (ModelPricingStatusItem, bool) {
+func (s *ChannelService) lookupDefaultModelPricingStatus(billingService *BillingService, model, provider string) (ModelPricingStatusItem, bool) {
 	if billingService != nil {
-		if mp, err := billingService.GetModelPricing(model); err == nil && mp != nil {
+		var mp *ModelPricing
+		var err error
+		if provider != "" {
+			mp, err = billingService.GetModelPricingForProvider(model, provider)
+		} else {
+			mp, err = billingService.GetModelPricing(model)
+		}
+		if err == nil && mp != nil {
 			in := mp.InputPricePerToken
 			out := mp.OutputPricePerToken
 			return ModelPricingStatusItem{
@@ -242,7 +254,13 @@ func (s *ChannelService) lookupDefaultModelPricingStatus(billingService *Billing
 		}
 	}
 	if s != nil && s.pricingService != nil {
-		if lp := s.pricingService.GetModelPricing(model); lp != nil && lp.OutputCostPerImage > 0 {
+		var lp *LiteLLMModelPricing
+		if provider != "" {
+			lp = s.pricingService.GetModelPricingForProvider(model, provider)
+		} else {
+			lp = s.pricingService.GetModelPricing(model)
+		}
+		if lp != nil && lp.OutputCostPerImage > 0 {
 			perImg := lp.OutputCostPerImage
 			return ModelPricingStatusItem{
 				Model:           model,

@@ -194,15 +194,17 @@ export interface ModelDefaultPricing {
   reasoning_effort_multipliers?: Record<string, number> | null
 }
 
-export async function getModelDefaultPricing(model: string): Promise<ModelDefaultPricing> {
+export async function getModelDefaultPricing(model: string, platform?: string): Promise<ModelDefaultPricing> {
   const { data } = await apiClient.get<ModelDefaultPricing>('/admin/channels/model-pricing', {
-    params: { model }
+    params: platform ? { model, platform } : { model }
   })
   return data
 }
 
 export interface SyncPricingModelsResult {
   models: string[]
+  provider?: string
+  provider_available?: boolean
 }
 
 /**

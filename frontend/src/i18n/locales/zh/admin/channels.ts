@@ -265,6 +265,7 @@ export default {
         syncingModels: '同步中...',
         syncModelsSuccess: '已同步 {count} 个新模型',
         syncModelsAlreadyUpToDate: '模型列表已是最新',
+        syncModelsProviderUnavailable: '当前价格目录不包含 provider {provider}，请手动配置价格或更换价格目录',
         syncModelsError: '同步模型失败'
       }
     },

@@ -1151,7 +1151,13 @@ func (s *GatewayService) hasResolvableTokenPricing(ctx context.Context, model st
 	if s.billingService == nil {
 		return false
 	}
-	_, err := s.billingService.GetModelPricing(model)
+	provider := pricingProviderForRequest(ctx, apiKey)
+	var err error
+	if provider != "" {
+		_, err = s.billingService.GetModelPricingForProvider(model, provider)
+	} else {
+		_, err = s.billingService.GetModelPricing(model)
+	}
 	return err == nil
 }
 
@@ -1168,7 +1174,7 @@ func (s *GatewayService) hasIdentifiedResponseModelPricing(ctx context.Context, 
 	if s.resolveChannelPricing(ctx, model, apiKey) != nil {
 		return true, true
 	}
-	return s.billingService.HasIdentifiedTokenPricing(model), false
+	return s.billingService.HasIdentifiedTokenPricingForProvider(model, pricingProviderForRequest(ctx, apiKey)), false
 }
 
 // resolveChannelPricing 检查指定模型是否存在渠道级别定价。

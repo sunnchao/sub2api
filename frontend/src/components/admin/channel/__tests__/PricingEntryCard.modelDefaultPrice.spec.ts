@@ -40,8 +40,8 @@ function createEntry(models: string[] = []): PricingFormEntry {
   }
 }
 
-function addModels(entry: PricingFormEntry, models: string[]) {
-  const wrapper = shallowMount(PricingEntryCard, { props: { entry } })
+function addModels(entry: PricingFormEntry, models: string[], platform?: string) {
+  const wrapper = shallowMount(PricingEntryCard, { props: { entry, platform } })
   wrapper.findComponent({ name: 'ModelTagInput' }).vm.$emit('update:models', models)
   return wrapper
 }
@@ -67,6 +67,15 @@ describe('PricingEntryCard default price auto-fill', () => {
       input_price: 3,
       output_price: 15,
     })
+  })
+
+  it('passes the platform so custom platforms use provider-scoped pricing', async () => {
+    const model = 'deepseek-v4-pro'
+    const wrapper = addModels(createEntry(), [model], 'hunyuan')
+    await wrapper.setProps({ entry: createEntry([model]) })
+    await flushPromises()
+
+    expect(getModelDefaultPricing).toHaveBeenCalledWith(model, 'hunyuan')
   })
 
   it('keeps the model and reports a missing default price', async () => {

@@ -1543,9 +1543,42 @@ func (s *BillingService) HasIdentifiedTokenPricing(model string) bool {
 	return ok && pricing != nil
 }
 
+// HasIdentifiedTokenPricingForProvider 在 provider 命名空间内判断模型是否能被
+// 确定性识别出 token 价格。用于响应模型自报场景，避免跨 provider 采纳裸模型名。
+func (s *BillingService) HasIdentifiedTokenPricingForProvider(model, provider string) bool {
+	if s == nil {
+		return false
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return s.HasIdentifiedTokenPricing(model)
+	}
+	model = strings.ToLower(strings.TrimSpace(model))
+	if model == "" {
+		return false
+	}
+	if s.pricingService != nil {
+		if pricing := s.pricingService.GetIdentifiedModelPricingForProvider(model, provider); pricing != nil && !pricing.TokenPricingAbsent {
+			return true
+		}
+	}
+	if providerConflictsWithModel(provider, model) {
+		return false
+	}
+	pricing, ok := s.fallbackPrices[model]
+	return ok && pricing != nil
+}
+
 // GetModelPricing 获取模型价格配置
 func (s *BillingService) GetModelPricing(model string) (*ModelPricing, error) {
 	return s.getModelPricingAt(model, timezone.Now())
+}
+
+// GetModelPricingForProvider 获取带 provider 命名空间的模型价格。
+// provider 为空时等价于 GetModelPricing；非空时禁止跨 provider 回退到
+// 同名模型或内置兜底价。
+func (s *BillingService) GetModelPricingForProvider(model, provider string) (*ModelPricing, error) {
+	return s.getModelPricingAtForProvider(model, provider, timezone.Now())
 }
 
 // CacheStoragePricePerTokenHour 返回模型的显式上下文缓存存储单价（每 token 每小时，USD）。
@@ -1578,35 +1611,7 @@ func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*
 			litellmPricing = nil
 		}
 		if litellmPricing != nil {
-			// 启用 5m/1h 分类计费的条件：
-			// 1. 存在 1h 价格
-			// 2. 1h 价格 > 5m 价格（防止 LiteLLM 数据错误导致少收费）
-			price5m := litellmPricing.CacheCreationInputTokenCost
-			price1h := litellmPricing.CacheCreationInputTokenCostAbove1hr
-			enableBreakdown := price1h > 0 && price1h > price5m
-			return s.applyModelSpecificPricingPolicyEx(model, &ModelPricing{
-				priceOverrides:                     litellmPricing.priceOverrides,
-				InputPricePerToken:                 litellmPricing.InputCostPerToken,
-				InputPricePerTokenPriority:         litellmPricing.InputCostPerTokenPriority,
-				OutputPricePerToken:                litellmPricing.OutputCostPerToken,
-				OutputPricePerTokenPriority:        litellmPricing.OutputCostPerTokenPriority,
-				CacheCreationPriceExplicit:         (openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != "") && litellmPricing.CacheCreationInputTokenCostExplicit,
-				CacheCreationPricePerToken:         litellmPricing.CacheCreationInputTokenCost,
-				CacheCreationPricePerTokenPriority: litellmPricing.CacheCreationInputTokenCostPriority,
-				CacheReadPricePerToken:             litellmPricing.CacheReadInputTokenCost,
-				CacheReadPricePerTokenPriority:     litellmPricing.CacheReadInputTokenCostPriority,
-				CacheCreation5mPrice:               price5m,
-				CacheCreation1hPrice:               price1h,
-				SupportsCacheBreakdown:             enableBreakdown,
-				LongContextInputThreshold:          litellmPricing.LongContextInputTokenThreshold,
-				// xAI 的长上下文阈值语义为"达到即进高档"（LiteLLM 同口径），其余提供商为严格大于。
-				LongContextThresholdInclusive: strings.EqualFold(litellmPricing.LiteLLMProvider, "xai"),
-				LongContextInputMultiplier:    litellmPricing.LongContextInputCostMultiplier,
-				LongContextOutputMultiplier:   litellmPricing.LongContextOutputCostMultiplier,
-				ImageInputPricePerToken:       litellmPricing.InputCostPerImageToken,
-				ImageCacheReadPricePerToken:   litellmPricing.CacheReadInputImageTokenCost,
-				ImageOutputPricePerToken:      litellmPricing.OutputCostPerImageToken,
-			}, true, pricingAt), nil
+			return s.modelPricingFromLiteLLM(model, litellmPricing, pricingAt, true), nil
 		}
 	}
 
@@ -1622,6 +1627,76 @@ func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*
 	}
 
 	return nil, fmt.Errorf("%w for model: %s", ErrModelPricingUnavailable, model)
+}
+
+func (s *BillingService) getModelPricingAtForProvider(model, provider string, pricingAt time.Time) (*ModelPricing, error) {
+	model = strings.ToLower(strings.TrimSpace(model))
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return s.getModelPricingAt(model, pricingAt)
+	}
+
+	if s.pricingService != nil {
+		litellmPricing := s.pricingService.GetModelPricingForProvider(model, provider)
+		if litellmPricing != nil && litellmPricing.TokenPricingAbsent {
+			litellmPricing = nil
+		}
+		if litellmPricing != nil {
+			forceDeepSeekRates := pricingProviderFamily(provider) == "deepseek"
+			return s.modelPricingFromLiteLLM(model, litellmPricing, pricingAt, forceDeepSeekRates), nil
+		}
+	}
+
+	// 目录里只有其他 provider 的同名价时，不能继续使用按模型名硬编码的
+	// 内置兜底价。模型系列与 provider 明显冲突时直接 fail-closed。
+	if s.pricingService != nil && s.pricingService.HasConflictingModelProvider(model, provider) {
+		return nil, fmt.Errorf("%w for model: %s (provider: %s)", ErrModelPricingUnavailable, model, provider)
+	}
+	if providerConflictsWithModel(provider, model) {
+		return nil, fmt.Errorf("%w for model: %s (provider: %s)", ErrModelPricingUnavailable, model, provider)
+	}
+
+	fallback := s.getFallbackPricing(model)
+	if fallback != nil {
+		if _, seen := s.fallbackWarnSeen.LoadOrStore(model, struct{}{}); !seen {
+			log.Printf("[Billing] Using fallback pricing for model: %s", model)
+		}
+		return s.applyModelSpecificPricingPolicyEx(model, fallback, true, pricingAt), nil
+	}
+
+	return nil, fmt.Errorf("%w for model: %s (provider: %s)", ErrModelPricingUnavailable, model, provider)
+}
+
+func (s *BillingService) modelPricingFromLiteLLM(model string, litellmPricing *LiteLLMModelPricing, pricingAt time.Time, forceDeepSeekRates bool) *ModelPricing {
+	// 启用 5m/1h 分类计费的条件：
+	// 1. 存在 1h 价格
+	// 2. 1h 价格 > 5m 价格（防止 LiteLLM 数据错误导致少收费）
+	price5m := litellmPricing.CacheCreationInputTokenCost
+	price1h := litellmPricing.CacheCreationInputTokenCostAbove1hr
+	enableBreakdown := price1h > 0 && price1h > price5m
+	return s.applyModelSpecificPricingPolicyEx(model, &ModelPricing{
+		priceOverrides:                     litellmPricing.priceOverrides,
+		InputPricePerToken:                 litellmPricing.InputCostPerToken,
+		InputPricePerTokenPriority:         litellmPricing.InputCostPerTokenPriority,
+		OutputPricePerToken:                litellmPricing.OutputCostPerToken,
+		OutputPricePerTokenPriority:        litellmPricing.OutputCostPerTokenPriority,
+		CacheCreationPriceExplicit:         (openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != "") && litellmPricing.CacheCreationInputTokenCostExplicit,
+		CacheCreationPricePerToken:         litellmPricing.CacheCreationInputTokenCost,
+		CacheCreationPricePerTokenPriority: litellmPricing.CacheCreationInputTokenCostPriority,
+		CacheReadPricePerToken:             litellmPricing.CacheReadInputTokenCost,
+		CacheReadPricePerTokenPriority:     litellmPricing.CacheReadInputTokenCostPriority,
+		CacheCreation5mPrice:               price5m,
+		CacheCreation1hPrice:               price1h,
+		SupportsCacheBreakdown:             enableBreakdown,
+		LongContextInputThreshold:          litellmPricing.LongContextInputTokenThreshold,
+		// xAI 的长上下文阈值语义为"达到即进高档"（LiteLLM 同口径），其余提供商为严格大于。
+		LongContextThresholdInclusive: strings.EqualFold(litellmPricing.LiteLLMProvider, "xai"),
+		LongContextInputMultiplier:    litellmPricing.LongContextInputCostMultiplier,
+		LongContextOutputMultiplier:   litellmPricing.LongContextOutputCostMultiplier,
+		ImageInputPricePerToken:       litellmPricing.InputCostPerImageToken,
+		ImageCacheReadPricePerToken:   litellmPricing.CacheReadInputImageTokenCost,
+		ImageOutputPricePerToken:      litellmPricing.OutputCostPerImageToken,
+	}, forceDeepSeekRates, pricingAt)
 }
 
 // GetModelPricingWithChannel 获取模型定价，渠道配置的价格覆盖默认值。

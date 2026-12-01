@@ -297,7 +297,7 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 			}
 			model.Pricing = price
 			s.fillDisplayPricing(ctx, &model, g, pricingModel, at)
-			model.OfficialPricing = s.lookupOfficialPricing(ctx, model.Name, officialMemo)
+			model.OfficialPricing = s.lookupOfficialPricing(ctx, model.Name, model.Platform, officialMemo)
 			visible = append(visible, model)
 		}
 		pg.Models = visible
@@ -456,15 +456,24 @@ func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPri
 // lookupOfficialPricing 查询模型的官方参考价（与计费同源：LiteLLM → 内置兜底 → 模型策略），
 // 带 memo 避免同名模型重复解析。官方阶梯按无分组、无渠道的口径查阶梯表。
 // billingService 为 nil（测试场景）或查不到时返回 nil。
-func (s *ModelPlazaService) lookupOfficialPricing(ctx context.Context, modelName string, memo map[string]*PlazaOfficialPricing) *PlazaOfficialPricing {
+func (s *ModelPlazaService) lookupOfficialPricing(ctx context.Context, modelName, platform string, memo map[string]*PlazaOfficialPricing) *PlazaOfficialPricing {
 	if s.billingService == nil {
 		return nil
 	}
-	if cached, ok := memo[modelName]; ok {
+	memoKey := platform + "\x00" + modelName
+	if cached, ok := memo[memoKey]; ok {
 		return cached
 	}
 	var result *PlazaOfficialPricing
-	if mp, err := s.billingService.GetModelPricing(modelName); err == nil && mp != nil {
+	provider := PricingProviderForPlatform(platform)
+	var mp *ModelPricing
+	var err error
+	if provider != "" {
+		mp, err = s.billingService.GetModelPricingForProvider(modelName, provider)
+	} else {
+		mp, err = s.billingService.GetModelPricing(modelName)
+	}
+	if err == nil && mp != nil {
 		result = &PlazaOfficialPricing{
 			InputPrice:      nonZeroPtr(mp.InputPricePerToken),
 			OutputPrice:     nonZeroPtr(mp.OutputPricePerToken),
@@ -477,7 +486,7 @@ func (s *ModelPlazaService) lookupOfficialPricing(ctx context.Context, modelName
 		}
 		result.CacheWrite12hPrice = mp.CacheCreation12hPricePerToken
 		if s.resolver != nil {
-			sched, schedErr := s.billingService.ResolveContextPricingSchedule(ctx, s.resolver, ContextPricingScheduleInput{Model: modelName})
+			sched, schedErr := s.billingService.ResolveContextPricingSchedule(ctx, s.resolver, ContextPricingScheduleInput{Model: modelName, Platform: platform})
 			if schedErr == nil && sched != nil && len(sched.Tiers) > 1 {
 				result.Intervals = plazaIntervalsFromTiers(sched.Tiers)
 			}
@@ -487,7 +496,7 @@ func (s *ModelPlazaService) lookupOfficialPricing(ctx context.Context, modelName
 			result = nil
 		}
 	}
-	memo[modelName] = result
+	memo[memoKey] = result
 	return result
 }
 
@@ -976,15 +985,28 @@ func (s *ModelPlazaService) resolvePlazaPricing(
 	if len(defaultModels) == 0 {
 		defaultModels = append(defaultModels, fallbackModel{name: model.Name})
 	}
+	provider := PricingProviderForPlatform(model.Platform)
 	var unpriced *ChannelModelPricing
 	for _, candidate := range defaultModels {
 		if s.pricingService != nil {
-			if catalogPrice := s.pricingService.GetModelPricing(candidate.name); catalogPrice != nil {
+			var catalogPrice *LiteLLMModelPricing
+			if provider != "" {
+				catalogPrice = s.pricingService.GetModelPricingForProvider(candidate.name, provider)
+			} else {
+				catalogPrice = s.pricingService.GetModelPricing(candidate.name)
+			}
+			if catalogPrice != nil {
 				return candidate.name, synthesizePricingFromLiteLLM(catalogPrice, candidate.price), true
 			}
 		}
 		if s.billingService != nil && s.resolver != nil {
-			if _, err := s.billingService.GetModelPricing(candidate.name); err == nil {
+			var err error
+			if provider != "" {
+				_, err = s.billingService.GetModelPricingForProvider(candidate.name, provider)
+			} else {
+				_, err = s.billingService.GetModelPricing(candidate.name)
+			}
+			if err == nil {
 				return candidate.name, candidate.price, true
 			}
 		}

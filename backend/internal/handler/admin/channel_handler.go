@@ -637,7 +637,7 @@ func (h *ChannelHandler) Delete(c *gin.Context) {
 }
 
 // GetModelDefaultPricing 获取模型的默认定价（用于前端自动填充）
-// GET /api/v1/admin/channels/model-pricing?model=claude-sonnet-4
+// GET /api/v1/admin/channels/model-pricing?model=claude-sonnet-4&platform=anthropic
 func (h *ChannelHandler) GetModelDefaultPricing(c *gin.Context) {
 	model := strings.TrimSpace(c.Query("model"))
 	if model == "" {
@@ -646,7 +646,15 @@ func (h *ChannelHandler) GetModelDefaultPricing(c *gin.Context) {
 		return
 	}
 
-	pricing, err := h.billingService.GetModelPricing(model)
+	platform := strings.ToLower(strings.TrimSpace(c.Query("platform")))
+	provider := service.PricingProviderForPlatform(platform)
+	var pricing *service.ModelPricing
+	var err error
+	if provider != "" {
+		pricing, err = h.billingService.GetModelPricingForProvider(model, provider)
+	} else {
+		pricing, err = h.billingService.GetModelPricing(model)
+	}
 	if err != nil {
 		// 模型不在定价列表中
 		response.Success(c, gin.H{"found": false})
@@ -704,7 +712,11 @@ func (h *ChannelHandler) SyncPricingModels(c *gin.Context) {
 	}
 
 	models := h.pricingService.ListModelNamesByProvider(provider)
-	response.Success(c, gin.H{"models": models})
+	response.Success(c, gin.H{
+		"models":             models,
+		"provider":           provider,
+		"provider_available": len(models) > 0,
+	})
 }
 
 type modelPricingStatusItemRequest struct {

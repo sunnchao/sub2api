@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -626,12 +627,46 @@ func TestSyncPricingModels_ValidPlatform_EmptyService(t *testing.T) {
 
 		var body struct {
 			Data struct {
-				Models []string `json:"models"`
+				Models            []string `json:"models"`
+				Provider          string   `json:"provider"`
+				ProviderAvailable bool     `json:"provider_available"`
 			} `json:"data"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 		require.NotNil(t, body.Data.Models, "models must not be null for platform=%s", platform)
+		require.NotEmpty(t, body.Data.Provider, "provider field must be populated for platform=%s", platform)
+		require.False(t, body.Data.ProviderAvailable, "empty catalog must report provider unavailable for platform=%s", platform)
 	}
+}
+
+func TestSyncPricingModels_CustomPlatformProviderUnavailable(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:              "hunyuan_sync_test",
+		DisplayName:     "Hunyuan Sync Test",
+		Gateway:         domain.PlatformGatewayOpenAI,
+		LiteLLMProvider: "tencent",
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	svc := service.NewPricingService(nil, nil)
+	router := setupSyncPricingModelsRouter(svc)
+
+	req := httptest.NewRequest(http.MethodGet, "/channels/pricing/sync-models?platform=hunyuan_sync_test", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var body struct {
+		Data struct {
+			Models            []string `json:"models"`
+			Provider          string   `json:"provider"`
+			ProviderAvailable bool     `json:"provider_available"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.NotNil(t, body.Data.Models)
+	require.Equal(t, "tencent", body.Data.Provider)
+	require.False(t, body.Data.ProviderAvailable)
 }
 
 func setupModelDefaultPricingRouter() *gin.Engine {
@@ -681,6 +716,30 @@ func TestGetModelDefaultPricing_OmitsUnsupportedCache1hPrice(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	require.True(t, body.Data.Found)
 	require.Nil(t, body.Data.CacheWrite1hPrice)
+}
+
+func TestGetModelDefaultPricing_ProviderScopedCustomPlatform(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:              "hunyuan_test",
+		DisplayName:     "Hunyuan Test",
+		Gateway:         domain.PlatformGatewayOpenAI,
+		LiteLLMProvider: "tencent",
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	router := setupModelDefaultPricingRouter()
+	req := httptest.NewRequest(http.MethodGet, "/channels/model-pricing?model=deepseek-v4-pro&platform=hunyuan_test", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var body struct {
+		Data struct {
+			Found bool `json:"found"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.False(t, body.Data.Found)
 }
 
 func TestCheckModelsPricingStatus_Handler(t *testing.T) {
