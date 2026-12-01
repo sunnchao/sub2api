@@ -28,12 +28,14 @@ func TestPricingServiceProviderScopedLookup(t *testing.T) {
 		"deepseek-v4-pro":         deepseekPricing,
 		"tencent/deepseek-v4-pro": tencentPricing,
 		"hunyuan/hy4":             hunyuanPricing,
+		"tencent/key-only":        {InputCostPerToken: 1e-6, OutputCostPerToken: 2e-6},
 	}}
 
 	require.Same(t, tencentPricing, svc.GetModelPricingForProvider("deepseek-v4-pro", "tencent"))
 	require.Same(t, deepseekPricing, svc.GetModelPricingForProvider("deepseek-v4-pro", "deepseek"))
 	require.Same(t, tencentPricing, svc.GetModelPricingForProvider("tencent/deepseek-v4-pro", "tencent"))
 	require.Same(t, hunyuanPricing, svc.GetModelPricingForProvider("hy4", "tencent"))
+	require.NotNil(t, svc.GetModelPricingForProvider("key-only", "tencent"))
 	require.Nil(t, svc.GetModelPricingForProvider("deepseek-v4-pro", "anthropic"))
 
 	onlyDeepseek := &PricingService{pricingData: map[string]*LiteLLMModelPricing{
@@ -52,7 +54,7 @@ func TestPricingServiceProviderScopedLookup(t *testing.T) {
 	require.True(t, bareEntry.HasConflictingModelProvider("deepseek-v4-pro", "tencent"))
 
 	names := svc.ListModelNamesByProvider("tencent")
-	require.ElementsMatch(t, []string{"tencent/deepseek-v4-pro", "hunyuan/hy4"}, names)
+	require.ElementsMatch(t, []string{"tencent/deepseek-v4-pro", "hunyuan/hy4", "tencent/key-only"}, names)
 	require.Equal(t, []string{"deepseek-v4-pro"}, svc.ListModelNamesByProvider("deepseek"))
 }
 

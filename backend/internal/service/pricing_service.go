@@ -2113,8 +2113,15 @@ func (s *PricingService) ListModelNamesByProvider(provider string) []string {
 			}
 			continue
 		}
-		if pricingProviderFamily(p.LiteLLMProvider) == pricingProviderFamily(provider) &&
-			strings.TrimSpace(p.LiteLLMProvider) != "" {
+		catalogProvider := strings.TrimSpace(p.LiteLLMProvider)
+		if catalogProvider == "" {
+			keyProvider, _, ok := strings.Cut(strings.ToLower(strings.TrimSpace(name)), "/")
+			if !ok {
+				continue
+			}
+			catalogProvider = keyProvider
+		}
+		if catalogProvider != "" && pricingProviderFamily(catalogProvider) == pricingProviderFamily(provider) {
 			names = append(names, name)
 		}
 	}
