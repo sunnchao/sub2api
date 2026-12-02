@@ -53,9 +53,9 @@ func TestPricingServiceProviderScopedLookup(t *testing.T) {
 	require.Nil(t, bareEntry.GetIdentifiedModelPricingForProvider("deepseek-v4-pro", "tencent"))
 	require.True(t, bareEntry.HasConflictingModelProvider("deepseek-v4-pro", "tencent"))
 
-	names := svc.ListModelNamesByProvider("tencent")
+	names := svc.ListModelNamesForPlatform(domain.PlatformSpec{LiteLLMProvider: "tencent"})
 	require.ElementsMatch(t, []string{"tencent/deepseek-v4-pro", "hunyuan/hy4", "tencent/key-only"}, names)
-	require.Equal(t, []string{"deepseek-v4-pro"}, svc.ListModelNamesByProvider("deepseek"))
+	require.Equal(t, []string{"deepseek-v4-pro"}, svc.ListModelNamesForPlatform(domain.PlatformSpec{LiteLLMProvider: "deepseek"}))
 }
 
 func TestPricingProviderForPlatformOnlyScopesCustomPlatforms(t *testing.T) {
