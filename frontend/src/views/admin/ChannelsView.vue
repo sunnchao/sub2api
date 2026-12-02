@@ -929,7 +929,11 @@ async function syncLatestModels(sectionIdx: number) {
     }
     const newModels = result.models.filter(m => !existingModels.has(m))
     if (newModels.length === 0) {
-      appStore.showSuccess(t('admin.channels.form.syncModelsAlreadyUpToDate'))
+      if (result.provider_available === false) {
+        appStore.showWarning(t('admin.channels.form.syncModelsProviderUnavailable', { provider: result.provider || platform }))
+      } else {
+        appStore.showSuccess(t('admin.channels.form.syncModelsAlreadyUpToDate'))
+      }
       return
     }
     // Add new models as a single new pricing entry (user fills in prices)

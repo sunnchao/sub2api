@@ -1368,6 +1368,210 @@ func (s *PricingService) GetModelPricing(modelName string) *LiteLLMModelPricing 
 	return nil
 }
 
+// GetModelPricingForProvider 按平台声明的 LiteLLM provider 查询目录价。
+//
+// provider 是模型定价的命名空间：当平台声明了 provider 时，优先查
+// provider/model；若只能匹配到其他 provider 的同名模型，则视为未配置，
+// 不允许再退回到裸模型名或模型系列兜底价。provider 为空时保持原有的
+// 仅按模型名查询行为，兼容没有 provider 映射的平台。
+func (s *PricingService) GetModelPricingForProvider(modelName, provider string) *LiteLLMModelPricing {
+	if s == nil {
+		return nil
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return s.GetModelPricing(modelName)
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	modelLower := strings.ToLower(strings.TrimSpace(modelName))
+	if modelLower == "" {
+		return nil
+	}
+
+	if pricing := s.lookupProviderQualifiedPricingLocked(modelLower, provider); pricing != nil {
+		return pricing
+	}
+
+	candidates := s.buildModelLookupCandidates(modelLower)
+	if pricing := s.lookupIdentifiedModelPricingLocked(candidates); pricing != nil {
+		if pricingProviderMatches(provider, pricing.LiteLLMProvider) {
+			return pricing
+		}
+		return nil
+	}
+
+	// 系列兜底和 OpenAI 回退同样可能跨 provider 命中，必须再校验一次。
+	// 这里只接受目录中带有明确 provider 的条目；静态兜底价没有 provider 元数据，
+	// 由 BillingService 在确认模型系列与 provider 一致后再使用。
+	if pricing := s.matchByModelFamily(candidates[0]); pricing != nil {
+		if strings.TrimSpace(pricing.LiteLLMProvider) != "" &&
+			pricingProviderMatches(provider, pricing.LiteLLMProvider) {
+			return pricing
+		}
+		return nil
+	}
+	if strings.HasPrefix(candidates[0], "gpt-") {
+		if pricing := s.matchOpenAIModel(candidates[0]); pricing != nil {
+			if strings.TrimSpace(pricing.LiteLLMProvider) != "" &&
+				pricingProviderMatches(provider, pricing.LiteLLMProvider) {
+				return pricing
+			}
+			return nil
+		}
+	}
+
+	return nil
+}
+
+// HasConflictingModelProvider 报告模型在目录中是否只能匹配到其他 provider。
+// 用于计费回退前阻止“目录里是别家 provider 的同名价，却继续使用内置兜底价”。
+func (s *PricingService) HasConflictingModelProvider(modelName, provider string) bool {
+	if s == nil || strings.TrimSpace(provider) == "" {
+		return false
+	}
+	pricing := s.GetModelPricing(modelName)
+	if pricing == nil {
+		return false
+	}
+	return !pricingProviderMatches(provider, pricing.LiteLLMProvider)
+}
+
+func (s *PricingService) lookupProviderQualifiedPricingLocked(modelLower, provider string) *LiteLLMModelPricing {
+	candidates := providerQualifiedModelCandidates(modelLower, provider)
+	for _, candidate := range candidates {
+		pricing, ok := s.pricingData[candidate]
+		if !ok || !pricingEntryMatchesProvider(candidate, pricing, provider) {
+			continue
+		}
+		return pricing
+	}
+	for _, candidate := range candidates {
+		base := s.extractBaseName(candidate)
+		if base == "" || base == candidate {
+			continue
+		}
+		pricing, ok := s.pricingData[base]
+		if ok && pricingEntryMatchesProvider(base, pricing, provider) {
+			return pricing
+		}
+	}
+	return nil
+}
+
+func providerQualifiedModelCandidates(modelLower, provider string) []string {
+	modelVariants := []string{
+		normalizeModelNameForPricing(modelLower),
+		modelLower,
+		strings.TrimPrefix(modelLower, "models/"),
+		lastSegment(modelLower),
+	}
+	providers := pricingProviderAliases(provider)
+	seen := make(map[string]struct{}, len(providers)*len(modelVariants)+1)
+	out := make([]string, 0, len(providers)*len(modelVariants)+1)
+	add := func(candidate string) {
+		candidate = strings.ToLower(strings.TrimSpace(candidate))
+		candidate = strings.TrimLeft(candidate, "/")
+		if candidate == "" {
+			return
+		}
+		if _, exists := seen[candidate]; exists {
+			return
+		}
+		seen[candidate] = struct{}{}
+		out = append(out, candidate)
+	}
+
+	for _, p := range providers {
+		for _, model := range modelVariants {
+			if model == "" {
+				continue
+			}
+			add(p + "/" + model)
+			if strings.HasPrefix(model, p+"/") {
+				add(model)
+			}
+		}
+	}
+	// 目录键本身已经带 provider 前缀时也允许直接精确命中；是否属于目标
+	// provider 由 pricingEntryMatchesProvider 再校验。
+	add(modelLower)
+	return out
+}
+
+func pricingProviderAliases(provider string) []string {
+	p := normalizePricingProvider(provider)
+	switch pricingProviderFamily(provider) {
+	case "gemini":
+		return []string{"gemini", "google", "vertex_ai", "vertex_ai-language-models", "vertex_ai-embedding-models", "vertex-ai", "vertex-ai-language-models"}
+	case "zhipu":
+		return []string{"zhipu", "zai"}
+	case "qwen":
+		return []string{"qwen", "dashscope", "alibaba", "alibaba-cloud"}
+	case "moonshot":
+		return []string{"moonshot", "kimi"}
+	case "xai":
+		return []string{"xai", "grok"}
+	case "tencent":
+		return []string{"tencent", "hunyuan"}
+	case "opencode-go":
+		return []string{"opencode-go", "opencode_go", "opencode"}
+	default:
+		return []string{p}
+	}
+}
+
+func pricingEntryMatchesProvider(key string, pricing *LiteLLMModelPricing, provider string) bool {
+	if pricing == nil {
+		return false
+	}
+	if strings.TrimSpace(pricing.LiteLLMProvider) != "" {
+		return pricingProviderMatches(provider, pricing.LiteLLMProvider)
+	}
+	keyProvider, _, ok := strings.Cut(strings.ToLower(strings.TrimSpace(key)), "/")
+	if !ok {
+		return false
+	}
+	return pricingProviderMatches(provider, keyProvider)
+}
+
+func normalizePricingProvider(provider string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(provider)), "_", "-")
+}
+
+func pricingProviderFamily(provider string) string {
+	switch normalizePricingProvider(provider) {
+	case "gemini", "google", "vertex-ai", "vertex-ai-language-models", "vertex-ai-embedding-models":
+		return "gemini"
+	case "zhipu", "zai":
+		return "zhipu"
+	case "qwen", "dashscope", "alibaba", "alibaba-cloud":
+		return "qwen"
+	case "moonshot", "kimi":
+		return "moonshot"
+	case "xai", "grok":
+		return "xai"
+	case "tencent", "hunyuan":
+		return "tencent"
+	case "opencode-go", "opencode":
+		return "opencode-go"
+	case "openai", "text-completion-openai":
+		return "openai"
+	default:
+		return normalizePricingProvider(provider)
+	}
+}
+
+func pricingProviderMatches(platformProvider, catalogProvider string) bool {
+	catalogProvider = strings.TrimSpace(catalogProvider)
+	if catalogProvider == "" {
+		return false
+	}
+	return pricingProviderFamily(platformProvider) == pricingProviderFamily(catalogProvider)
+}
+
 // lookupIdentifiedModelPricingLocked 只做"确定性识别"的三步查找：精确键、已知拼写
 // 变体、去掉日期/版本后缀后的同名条目。它刻意不包含 matchByModelFamily /
 // matchOpenAIModel 这类按子串猜系列的兜底——那些兜底会给任意名字都返回一个价格。
@@ -1424,6 +1628,35 @@ func (s *PricingService) GetIdentifiedModelPricing(modelName string) *LiteLLMMod
 		return nil
 	}
 	return s.lookupIdentifiedModelPricingLocked(s.buildModelLookupCandidates(modelLower))
+}
+
+// GetIdentifiedModelPricingForProvider 在指定 provider 命名空间内做确定性识别。
+// 不会跨 provider 回退，也不会使用系列兜底价。
+func (s *PricingService) GetIdentifiedModelPricingForProvider(modelName, provider string) *LiteLLMModelPricing {
+	if s == nil {
+		return nil
+	}
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return s.GetIdentifiedModelPricing(modelName)
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	modelLower := strings.ToLower(strings.TrimSpace(modelName))
+	if modelLower == "" {
+		return nil
+	}
+	if pricing := s.lookupProviderQualifiedPricingLocked(modelLower, provider); pricing != nil {
+		return pricing
+	}
+	if pricing := s.lookupIdentifiedModelPricingLocked(s.buildModelLookupCandidates(modelLower)); pricing != nil {
+		if pricingProviderMatches(provider, pricing.LiteLLMProvider) {
+			return pricing
+		}
+	}
+	return nil
 }
 
 func (s *PricingService) buildModelLookupCandidates(modelLower string) []string {
@@ -1921,10 +2154,27 @@ func (s *PricingService) ListModelNamesByProvider(provider string) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	provider = strings.ToLower(strings.TrimSpace(provider))
+	provider = strings.TrimSpace(provider)
 	names := make([]string, 0)
 	for name, p := range s.pricingData {
-		if strings.ToLower(p.LiteLLMProvider) == provider {
+		if p == nil {
+			continue
+		}
+		if provider == "" {
+			if strings.TrimSpace(p.LiteLLMProvider) == "" {
+				names = append(names, name)
+			}
+			continue
+		}
+		catalogProvider := strings.TrimSpace(p.LiteLLMProvider)
+		if catalogProvider == "" {
+			keyProvider, _, ok := strings.Cut(strings.ToLower(strings.TrimSpace(name)), "/")
+			if !ok {
+				continue
+			}
+			catalogProvider = keyProvider
+		}
+		if catalogProvider != "" && pricingProviderFamily(catalogProvider) == pricingProviderFamily(provider) {
 			names = append(names, name)
 		}
 	}

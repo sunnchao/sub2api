@@ -562,7 +562,12 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			pricing = d.resolver.GetIntervalPricing(resolved, inputTokens)
 		}
 		if pricing == nil && d.billing != nil {
-			pricing, _ = d.billing.GetModelPricing(model)
+			provider := pricingProviderForRequest(ctx, apiKey)
+			if provider != "" {
+				pricing, _ = d.billing.GetModelPricingForProvider(model, provider)
+			} else {
+				pricing, _ = d.billing.GetModelPricing(model)
+			}
 		}
 		if pricing == nil {
 			return 0

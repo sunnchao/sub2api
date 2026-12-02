@@ -8,11 +8,12 @@ import {
 } from '@/constants/platformCatalog'
 import ChannelsView from '@/views/admin/ChannelsView.vue'
 
-const { listChannels, getGroups, syncPricingModels, showSuccess, showError } = vi.hoisted(() => ({
+const { listChannels, getGroups, syncPricingModels, showSuccess, showWarning, showError } = vi.hoisted(() => ({
   listChannels: vi.fn(),
   getGroups: vi.fn(),
   syncPricingModels: vi.fn(),
   showSuccess: vi.fn(),
+  showWarning: vi.fn(),
   showError: vi.fn()
 }))
 
@@ -24,7 +25,7 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
-vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess, showError }) }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess, showWarning, showError }) }))
 
 vi.mock('vue-i18n', async () => ({
   ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'),
@@ -150,6 +151,20 @@ describe('ChannelsView pricing model sync', () => {
     expect(wrapper.get('.pricing-entry').text()).toBe('gpt-latest')
     expect(visibleSyncButtons(wrapper)[0].attributes('disabled')).toBeUndefined()
     expect(showError).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('warns instead of claiming up-to-date when the catalog has no provider entries', async () => {
+    syncPricingModels.mockResolvedValue({ models: [], provider: 'tencent', provider_available: false })
+    const wrapper = mountView()
+    await openDialog(wrapper)
+    await enablePlatform(wrapper, 'openai')
+
+    await visibleSyncButtons(wrapper)[0].trigger('click')
+    await flushPromises()
+
+    expect(showWarning).toHaveBeenCalledWith('admin.channels.form.syncModelsProviderUnavailable')
+    expect(showSuccess).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

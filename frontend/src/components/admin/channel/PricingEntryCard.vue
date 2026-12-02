@@ -504,7 +504,9 @@ async function onModelsUpdate(newModels: string[]) {
   const isCurrentLookup = () => currentPriceLookup.value === lookup
 
   try {
-    const result = await channelsAPI.getModelDefaultPricing(model)
+    const result = props.platform
+      ? await channelsAPI.getModelDefaultPricing(model, props.platform)
+      : await channelsAPI.getModelDefaultPricing(model)
     if (!isCurrentLookup()) return
     if (!result.found) {
       priceLookup.value = { model, status: 'defaultPriceNotFound' }

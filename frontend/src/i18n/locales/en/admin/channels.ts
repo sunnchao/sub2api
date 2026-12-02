@@ -272,6 +272,7 @@ export default {
          syncingModels: 'Syncing...',
          syncModelsSuccess: 'Synced {count} new model(s)',
          syncModelsAlreadyUpToDate: 'Models already up to date',
+         syncModelsProviderUnavailable: 'The pricing catalog has no provider {provider}; configure prices manually or switch catalogs',
          syncModelsError: 'Failed to sync models'
        }
      },

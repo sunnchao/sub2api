@@ -177,3 +177,62 @@ func TestCheckModelPricingStatus_PrecedencePartialAndMissing(t *testing.T) {
 		require.Equal(t, ModelPricingStatusSourceMissing, items[1].Source)
 	})
 }
+
+func TestCheckModelPricingStatus_ProviderScopedCustomPlatform(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:              "hunyuan_test",
+		DisplayName:     "Hunyuan Test",
+		Gateway:         domain.PlatformGatewayOpenAI,
+		LiteLLMProvider: "tencent",
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	t.Run("other provider catalog entry is missing", func(t *testing.T) {
+		pricingSvc := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+			"deepseek-v4-pro": {
+				LiteLLMProvider:    "deepseek",
+				InputCostPerToken:  1.32e-6,
+				OutputCostPerToken: 3.96e-6,
+			},
+		})
+		billingSvc := NewBillingService(&config.Config{}, pricingSvc)
+		channelSvc := &ChannelService{pricingService: pricingSvc}
+
+		items, err := channelSvc.CheckModelPricingStatus(context.Background(), billingSvc, ModelPricingStatusQuery{
+			Platform: "hunyuan_test",
+			Models:   []ModelPricingStatusItemQuery{{Model: "deepseek-v4-pro"}},
+		})
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		require.False(t, items[0].Configured)
+		require.Equal(t, ModelPricingStatusSourceMissing, items[0].Source)
+	})
+
+	t.Run("provider-qualified catalog entry is default pricing", func(t *testing.T) {
+		pricingSvc := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+			"deepseek-v4-pro": {
+				LiteLLMProvider:    "deepseek",
+				InputCostPerToken:  1.32e-6,
+				OutputCostPerToken: 3.96e-6,
+			},
+			"tencent/deepseek-v4-pro": {
+				LiteLLMProvider:    "tencent",
+				InputCostPerToken:  1.74e-6,
+				OutputCostPerToken: 3.48e-6,
+			},
+		})
+		billingSvc := NewBillingService(&config.Config{}, pricingSvc)
+		channelSvc := &ChannelService{pricingService: pricingSvc}
+
+		items, err := channelSvc.CheckModelPricingStatus(context.Background(), billingSvc, ModelPricingStatusQuery{
+			Platform: "hunyuan_test",
+			Models:   []ModelPricingStatusItemQuery{{Model: "deepseek-v4-pro"}},
+		})
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		require.True(t, items[0].Configured)
+		require.Equal(t, ModelPricingStatusSourceDefault, items[0].Source)
+		require.InDelta(t, 1.74e-6, *items[0].InputPrice, 1e-12)
+		require.InDelta(t, 3.48e-6, *items[0].OutputPrice, 1e-12)
+	})
+}

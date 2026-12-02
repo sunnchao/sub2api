@@ -125,7 +125,13 @@ func (s *ChannelService) ListAvailable(ctx context.Context) ([]AvailableChannel,
 func fillGlobalPricingFallback(pricingService *PricingService, models []SupportedModel) {
 	for i := range models {
 		if pricingService != nil && pricingNeedsFallback(models[i].Pricing) {
-			if lp := pricingService.GetModelPricing(models[i].Name); lp != nil {
+			var lp *LiteLLMModelPricing
+			if provider := PricingProviderForPlatform(models[i].Platform); provider != "" {
+				lp = pricingService.GetModelPricingForProvider(models[i].Name, provider)
+			} else {
+				lp = pricingService.GetModelPricing(models[i].Name)
+			}
+			if lp != nil {
 				models[i].Pricing = synthesizePricingFromLiteLLM(lp, models[i].Pricing)
 			}
 		}
