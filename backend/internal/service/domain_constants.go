@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -173,6 +174,16 @@ var AllowedSchedulingThresholdPlatforms = []string{
 // IsAllowedQuotaPlatform 报告 s 是否为合法的 quota platform 标识。
 func IsAllowedQuotaPlatform(s string) bool {
 	return domain.IsConcretePlatform(s)
+}
+
+// EnsureAllowedQuotaPlatform reports whether s is a valid quota platform,
+// triggering a custom platform reload once on miss.
+func EnsureAllowedQuotaPlatform(ctx context.Context, s string) bool {
+	if IsAllowedQuotaPlatform(s) {
+		return true
+	}
+	_ = ReloadCustomPlatforms(ctx)
+	return IsAllowedQuotaPlatform(s)
 }
 
 // Account type constants

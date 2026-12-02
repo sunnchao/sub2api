@@ -1442,7 +1442,7 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 			log.AudioOutputTokens,
 			log.AudioOutputCost,
 			upstreamRequestID, // upstream_request_id
-			sessionID,            // session_id
+			sessionID,         // session_id
 			log.NativeCompactionV2,
 			log.CacheCreation30mTokens,
 			log.CacheCreation12hTokens,

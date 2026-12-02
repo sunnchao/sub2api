@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 
@@ -6,6 +6,11 @@ import enCommon from "@/i18n/locales/en/common";
 import enSettings from "@/i18n/locales/en/admin/settings";
 import zhCommon from "@/i18n/locales/zh/common";
 import zhSettings from "@/i18n/locales/zh/admin/settings";
+import {
+  BUILTIN_PLATFORM_CATALOG,
+  resetPlatformCatalog,
+  setPlatformCatalog,
+} from "@/constants/platformCatalog";
 import SettingsView from "../SettingsView.vue";
 
 const {
@@ -34,6 +39,7 @@ const {
   deleteProvider,
   fetchPublicSettings,
   adminSettingsFetch,
+  loadPlatformCatalogMock,
   showError,
   showSuccess,
 } = vi.hoisted(() => ({
@@ -75,6 +81,7 @@ const {
   deleteProvider: vi.fn(),
   fetchPublicSettings: vi.fn(),
   adminSettingsFetch: vi.fn(),
+  loadPlatformCatalogMock: vi.fn(),
   showError: vi.fn(),
   showSuccess: vi.fn(),
 }));
@@ -134,6 +141,10 @@ vi.mock("@/stores/adminSettings", () => ({
   useAdminSettingsStore: () => ({
     fetch: adminSettingsFetch,
   }),
+}));
+
+vi.mock("@/constants/platformCatalogLoader", () => ({
+  loadPlatformCatalog: loadPlatformCatalogMock,
 }));
 
 vi.mock("@/composables/useClipboard", () => ({
@@ -656,6 +667,7 @@ describe("admin SettingsView payment visible method controls", () => {
     deleteProvider.mockReset();
     fetchPublicSettings.mockReset();
     adminSettingsFetch.mockReset();
+    loadPlatformCatalogMock.mockReset().mockResolvedValue(null);
     showError.mockReset();
     showSuccess.mockReset();
     localeRef.value = "zh-CN";
@@ -1748,6 +1760,7 @@ describe("admin SettingsView wechat connect controls", () => {
     deleteProvider.mockReset();
     fetchPublicSettings.mockReset();
     adminSettingsFetch.mockReset();
+    loadPlatformCatalogMock.mockReset().mockResolvedValue(null);
     showError.mockReset();
     showSuccess.mockReset();
 
@@ -1994,6 +2007,7 @@ describe("admin SettingsView platform quota matrix", () => {
     deleteProvider.mockReset();
     fetchPublicSettings.mockReset();
     adminSettingsFetch.mockReset();
+    loadPlatformCatalogMock.mockReset().mockResolvedValue(null);
     showError.mockReset();
     showSuccess.mockReset();
     localeRef.value = "zh-CN";
@@ -2015,6 +2029,10 @@ describe("admin SettingsView platform quota matrix", () => {
     getGroups.mockResolvedValue([]);
     listProxies.mockResolvedValue({ items: [] });
     getProviders.mockResolvedValue({ data: [] });
+  });
+
+  afterEach(() => {
+    resetPlatformCatalog();
   });
 
   it("从 baseSettings 加载默认平台配额数据并在 Users tab 渲染 6 平台行", async () => {
@@ -2167,5 +2185,44 @@ describe("admin SettingsView platform quota matrix", () => {
     expect(payload.redeem_store_url).toBe("https://shop.example.com/cards");
     expect(payload.redeem_store_open_mode).toBe("iframe");
     expect(payload.redeem_store_label).toBe("官方发卡商城");
+  });
+
+  it("保存时刷新平台目录并剔除已删除的自定义平台配额键", async () => {
+    setPlatformCatalog({
+      ...BUILTIN_PLATFORM_CATALOG,
+      platforms: [
+        ...BUILTIN_PLATFORM_CATALOG.platforms,
+        {
+          id: "qwen_ai_platform",
+          display_name: "千问 AI 平台",
+          gateway: "openai",
+          cn_provider: false,
+          custom: true,
+        },
+      ],
+    });
+    loadPlatformCatalogMock
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => {
+        setPlatformCatalog(BUILTIN_PLATFORM_CATALOG);
+        return BUILTIN_PLATFORM_CATALOG;
+      });
+
+    const wrapper = mountView();
+    await flushPromises();
+    await openUsersTab(wrapper);
+
+    expect(wrapper.html()).toContain("qwen_ai_platform");
+
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(loadPlatformCatalogMock).toHaveBeenCalledTimes(2);
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const payload = updateSettings.mock.calls.at(-1)![0] as Record<string, unknown>;
+    const quotas = payload["default_platform_quotas"] as Record<string, unknown>;
+    const emailQuotas = payload["auth_source_default_email_platform_quotas"] as Record<string, unknown>;
+    expect(quotas).not.toHaveProperty("qwen_ai_platform");
+    expect(emailQuotas).not.toHaveProperty("qwen_ai_platform");
   });
 });

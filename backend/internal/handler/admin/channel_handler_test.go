@@ -712,11 +712,11 @@ func TestGetModelDefaultPricing_OmitsUnsupportedCache1hPrice(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	var body struct {
 		Data struct {
-			Found                bool     `json:"found"`
-			CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
-			ImageCacheReadPrice  *float64 `json:"image_cache_read_price"`
-			AudioInputPrice      *float64 `json:"audio_input_price"`
-			AudioOutputPrice     *float64 `json:"audio_output_price"`
+			Found               bool     `json:"found"`
+			CacheWrite1hPrice   *float64 `json:"cache_write_1h_price"`
+			ImageCacheReadPrice *float64 `json:"image_cache_read_price"`
+			AudioInputPrice     *float64 `json:"audio_input_price"`
+			AudioOutputPrice    *float64 `json:"audio_output_price"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
@@ -745,10 +745,10 @@ func TestGetModelDefaultPricing_ReturnsMultimodalAndAudioPricesWhenPresent(t *te
 	router.GET("/channels/model-pricing", h.GetModelDefaultPricing)
 
 	tests := []struct {
-		model               string
-		wantImageCache      *float64
-		wantAudioInput      *float64
-		wantAudioOutput     *float64
+		model           string
+		wantImageCache  *float64
+		wantAudioInput  *float64
+		wantAudioOutput *float64
 	}{
 		{model: "gpt-image-1.5", wantImageCache: float64Ptr(2e-6)},
 		{model: "gemini-2.5-flash", wantAudioInput: float64Ptr(1e-6)},

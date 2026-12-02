@@ -1271,11 +1271,21 @@ func parseProviderDefaultGrantSettings(settings map[string]string, keys authSour
 		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 			slog.Warn("[Setting] parseProviderDefaultGrantSettings: unmarshal auth source platform quotas failed", "source", keys.source, "error", err)
 		} else {
-			result.PlatformQuotas = parsed
+			result.PlatformQuotas = filterAllowedPlatformQuotaMap(parsed)
 		}
 	}
 
 	return result
+}
+
+func filterAllowedPlatformQuotaMap(m map[string]*DefaultPlatformQuotaSetting) map[string]*DefaultPlatformQuotaSetting {
+	out := make(map[string]*DefaultPlatformQuotaSetting, len(m))
+	for platform, pq := range m {
+		if IsAllowedQuotaPlatform(platform) {
+			out[platform] = pq
+		}
+	}
+	return out
 }
 
 func writeProviderDefaultGrantUpdates(updates map[string]string, keys authSourceDefaultKeySet, settings ProviderDefaultGrantSettings) {

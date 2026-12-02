@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -9,6 +10,27 @@ import (
 // dynamicProviderProfiles 是自定义渠道商的 ProviderProfile 叠加层。内置 profile
 // 是只读单一数据来源，动态快照只负责追加，绝不允许覆盖内置平台。
 var dynamicProviderProfiles atomic.Pointer[map[string]*ProviderProfile]
+
+var dynamicPlatformReloader atomic.Pointer[func(context.Context) error]
+
+func registerDynamicPlatformReloader(fn *func(context.Context) error) {
+	dynamicPlatformReloader.Store(fn)
+}
+
+func unregisterDynamicPlatformReloader(fn *func(context.Context) error) {
+	if fn != nil {
+		dynamicPlatformReloader.CompareAndSwap(fn, nil)
+	}
+}
+
+// ReloadCustomPlatforms invokes the registered custom platform reloader on cache/snapshot miss.
+func ReloadCustomPlatforms(ctx context.Context) error {
+	fn := dynamicPlatformReloader.Load()
+	if fn != nil && *fn != nil {
+		return (*fn)(ctx)
+	}
+	return nil
+}
 
 func lookupDynamicProviderProfile(platform string) *ProviderProfile {
 	profiles := dynamicProviderProfiles.Load()
@@ -41,6 +63,7 @@ func SetDynamicProviderProfiles(profiles map[string]*ProviderProfile) error {
 // ResetDynamicProviderProfiles 清空动态 profile（测试与进程退出时使用）。
 func ResetDynamicProviderProfiles() {
 	dynamicProviderProfiles.Store(nil)
+	dynamicPlatformReloader.Store(nil)
 }
 
 // DynamicProviderProfiles 返回动态 profile 的副本（按平台 ID）。

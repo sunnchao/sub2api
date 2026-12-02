@@ -373,3 +373,104 @@ func TestUpdateSettingsWithAuthSourceDefaults_NegativeQuotaRejected(t *testing.T
 	require.Error(t, err, "expected error for negative quota")
 	require.Equal(t, "INVALID_DEFAULT_PLATFORM_QUOTA", infraerrors.Reason(err))
 }
+
+func TestPlatformQuotaUpdateReloadsCustomPlatformOnMiss(t *testing.T) {
+	ctx := context.Background()
+	t.Cleanup(domain.ResetDynamicPlatforms)
+	t.Cleanup(ResetDynamicProviderProfiles)
+
+	cpRepo := newFakeCustomPlatformRepo()
+	cpRepo.platforms["qwen_ai_platform"] = newTestCustomPlatform("qwen_ai_platform", "千问 AI 平台")
+	cpSvc := NewCustomPlatformService(cpRepo, nil, nil)
+	t.Cleanup(cpSvc.Close)
+
+	// Simulate an empty/stale in-memory snapshot while custom platform exists in DB.
+	domain.ResetDynamicPlatforms()
+	require.False(t, domain.IsConcretePlatform("qwen_ai_platform"))
+
+	svc := newSettingServiceForPlatformQuotaTest(nil)
+	require.NoError(t, svc.UpdateSettings(ctx, &SystemSettings{
+		DefaultPlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+			"qwen_ai_platform": {DailyLimitUSD: floatPtrPQ(12)},
+		},
+	}))
+
+	domain.ResetDynamicPlatforms()
+	require.NoError(t, svc.UpdateSettingsWithAuthSourceDefaults(ctx, &SystemSettings{}, &AuthSourceDefaultSettings{
+		Email: ProviderDefaultGrantSettings{
+			PlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+				"qwen_ai_platform": {WeeklyLimitUSD: floatPtrPQ(24)},
+			},
+		},
+	}))
+
+	quotas, err := svc.GetDefaultPlatformQuotas(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, quotas["qwen_ai_platform"])
+	require.Equal(t, floatPtrPQ(12), quotas["qwen_ai_platform"].DailyLimitUSD)
+	require.Equal(t, floatPtrPQ(24), svc.GetAuthSourcePlatformQuotas(ctx, "email")["qwen_ai_platform"].WeeklyLimitUSD)
+}
+
+func TestPlatformQuotaUpdateStripsEmptyUnknownAndRejectsConfiguredUnknown(t *testing.T) {
+	ctx := context.Background()
+	t.Cleanup(domain.ResetDynamicPlatforms)
+	t.Cleanup(ResetDynamicProviderProfiles)
+	domain.ResetDynamicPlatforms()
+
+	repo := newMockSettingRepo()
+	svc := NewSettingService(repo, &config.Config{})
+
+	err := svc.UpdateSettingsWithAuthSourceDefaults(ctx, &SystemSettings{
+		DefaultPlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+			"openai":           {DailyLimitUSD: floatPtrPQ(5)},
+			"qwen_ai_platform": {},
+		},
+	}, &AuthSourceDefaultSettings{
+		Email: ProviderDefaultGrantSettings{
+			PlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+				"openai":           {MonthlyLimitUSD: floatPtrPQ(50)},
+				"qwen_ai_platform": {},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, repo.data[SettingKeyDefaultPlatformQuotas], "qwen_ai_platform")
+	require.NotContains(t, repo.data[SettingKeyAuthSourcePlatformQuotas("email")], "qwen_ai_platform")
+
+	err = svc.UpdateSettings(ctx, &SystemSettings{
+		DefaultPlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+			"qwen_ai_platform": {DailyLimitUSD: floatPtrPQ(5)},
+		},
+	})
+	require.Error(t, err)
+	require.Equal(t, "INVALID_DEFAULT_PLATFORM_QUOTA", infraerrors.Reason(err))
+
+	err = svc.UpdateSettingsWithAuthSourceDefaults(ctx, &SystemSettings{}, &AuthSourceDefaultSettings{
+		Email: ProviderDefaultGrantSettings{
+			PlatformQuotas: map[string]*DefaultPlatformQuotaSetting{
+				"qwen_ai_platform": {DailyLimitUSD: floatPtrPQ(5)},
+			},
+		},
+	})
+	require.Error(t, err)
+	require.Equal(t, "INVALID_DEFAULT_PLATFORM_QUOTA", infraerrors.Reason(err))
+}
+
+func TestAuthSourcePlatformQuotasFilterDeletedCustomPlatformsOnRead(t *testing.T) {
+	ctx := context.Background()
+	t.Cleanup(domain.ResetDynamicPlatforms)
+	domain.ResetDynamicPlatforms()
+
+	svc := newSettingServiceForPlatformQuotaTest(map[string]string{
+		SettingKeyAuthSourcePlatformQuotas("email"): `{"openai":{"daily":10},"qwen_ai_platform":{"daily":20}}`,
+	})
+
+	pq := svc.GetAuthSourcePlatformQuotas(ctx, "email")
+	require.Contains(t, pq, "openai")
+	require.NotContains(t, pq, "qwen_ai_platform")
+
+	defaults, err := svc.GetAuthSourceDefaultSettings(ctx)
+	require.NoError(t, err)
+	require.Contains(t, defaults.Email.PlatformQuotas, "openai")
+	require.NotContains(t, defaults.Email.PlatformQuotas, "qwen_ai_platform")
+}

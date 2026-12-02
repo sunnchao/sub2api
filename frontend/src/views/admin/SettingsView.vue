@@ -9043,6 +9043,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { listPlatformIds } from "@/constants/platformCatalog";
+import { loadPlatformCatalog } from "@/constants/platformCatalogLoader";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
 import {
@@ -11125,7 +11126,10 @@ async function loadSettings() {
   loading.value = true;
   loadFailed.value = false;
   try {
-    const settings = await adminAPI.settings.getSettings();
+    const [settings] = await Promise.all([
+      adminAPI.settings.getSettings(),
+      loadPlatformCatalog(),
+    ]);
     settings.payment_load_balance_strategy =
       settings.payment_load_balance_strategy || "round-robin";
     // Only assign non-null values from backend (null means unconfigured, keep defaults)
@@ -11938,6 +11942,7 @@ async function saveSettings() {
       };
     }
 
+    await loadPlatformCatalog();
     payload.default_platform_quotas = sanitizePlatformQuotasMap(form.default_platform_quotas);
     payload.account_scheduling_thresholds = sanitizeAccountSchedulingThresholdsMap(
       form.account_scheduling_thresholds,

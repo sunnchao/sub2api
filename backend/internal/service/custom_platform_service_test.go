@@ -332,3 +332,21 @@ func TestCustomPlatformServiceAcceptsLobeHubIcons(t *testing.T) {
 		require.Equal(t, tc.want, spec.Icon.Value)
 	}
 }
+
+func TestCustomPlatformServiceReloadSkipsBuiltinCollision(t *testing.T) {
+	t.Cleanup(domain.ResetDynamicPlatforms)
+	t.Cleanup(ResetDynamicProviderProfiles)
+
+	repo := newFakeCustomPlatformRepo()
+	repo.platforms["qwen"] = newTestCustomPlatform("qwen", "Legacy Builtin Collision")
+	repo.platforms["qwen_ai_platform"] = newTestCustomPlatform("qwen_ai_platform", "千问 AI 平台")
+
+	svc := NewCustomPlatformService(repo, nil, nil)
+	t.Cleanup(svc.Close)
+
+	require.True(t, domain.IsConcretePlatform("qwen_ai_platform"))
+	require.NotNil(t, LookupProviderProfile("qwen_ai_platform"))
+	spec, ok := domain.LookupPlatform("qwen")
+	require.True(t, ok)
+	require.False(t, spec.Custom)
+}

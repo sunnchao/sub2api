@@ -829,16 +829,29 @@ func (h *UserHandler) UpdateUserPlatformQuotas(c *gin.Context) {
 		return
 	}
 
+	reloaded := false
 	allowedPlatforms := service.AllowedQuotaPlatforms()
 	if len(req.Quotas) > len(allowedPlatforms) {
-		response.BadRequest(c, fmt.Sprintf("quotas length must be <= %d", len(allowedPlatforms)))
-		return
+		_ = service.ReloadCustomPlatforms(c.Request.Context())
+		allowedPlatforms = service.AllowedQuotaPlatforms()
+		reloaded = true
+		if len(req.Quotas) > len(allowedPlatforms) {
+			response.BadRequest(c, fmt.Sprintf("quotas length must be <= %d", len(allowedPlatforms)))
+			return
+		}
 	}
 	seen := make(map[string]struct{}, len(req.Quotas))
 	for _, q := range req.Quotas {
 		if !service.IsAllowedQuotaPlatform(q.Platform) {
-			response.BadRequest(c, "invalid platform: "+q.Platform)
-			return
+			if !reloaded {
+				_ = service.ReloadCustomPlatforms(c.Request.Context())
+				allowedPlatforms = service.AllowedQuotaPlatforms()
+				reloaded = true
+			}
+			if !service.IsAllowedQuotaPlatform(q.Platform) {
+				response.BadRequest(c, "invalid platform: "+q.Platform)
+				return
+			}
 		}
 		if _, dup := seen[q.Platform]; dup {
 			response.BadRequest(c, "duplicate platform: "+q.Platform)
@@ -1017,7 +1030,7 @@ func (h *UserHandler) ResetUserPlatformQuotaWindow(c *gin.Context) {
 		return
 	}
 
-	if !service.IsAllowedQuotaPlatform(req.Platform) {
+	if !service.EnsureAllowedQuotaPlatform(c.Request.Context(), req.Platform) {
 		response.BadRequest(c, "invalid platform: "+req.Platform)
 		return
 	}

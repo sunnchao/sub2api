@@ -1,6 +1,8 @@
 package service
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -72,6 +74,37 @@ func TestPricingProviderForPlatformOnlyScopesCustomPlatforms(t *testing.T) {
 	t.Cleanup(domain.ResetDynamicPlatforms)
 
 	require.Equal(t, "tencent", PricingProviderForPlatform("hunyuan_test"))
+}
+
+// TestFallbackCatalogCarriesTencentProviderEntries 保证内置 fallback 价格目录
+// 至少携带上游 LiteLLM 的 tencent/* 条目：主目录（Wei-Shaw 镜像）没有该
+// provider，若不随二进制发布，声明 LiteLLMProvider=tencent 的自定义平台在
+// 离线或目录未覆盖时永远无法自动取到默认价。
+func TestFallbackCatalogCarriesTencentProviderEntries(t *testing.T) {
+	fallbackFile := filepath.Join("..", "..", "resources", "model-pricing", "model_prices_and_context_window.json")
+	body, err := os.ReadFile(fallbackFile)
+	require.NoError(t, err)
+
+	svc := &PricingService{cfg: &config.Config{}}
+	data, err := svc.parsePricingData(body)
+	require.NoError(t, err)
+
+	pricing, ok := data["tencent/deepseek-v4-pro"]
+	require.True(t, ok, "fallback catalog must include tencent/deepseek-v4-pro")
+	require.Equal(t, "tencent", pricing.LiteLLMProvider)
+	require.InDelta(t, 1.74e-6, pricing.InputCostPerToken, 1e-12)
+	require.InDelta(t, 3.48e-6, pricing.OutputCostPerToken, 1e-12)
+	require.False(t, pricing.TokenPricingAbsent)
+
+	// 主目录（Wei-Shaw 镜像）没有 tencent/* 条目，fallback 必须在合并时补齐。
+	svc.cfg.Pricing.FallbackFile = fallbackFile
+	mainData, err := svc.parsePricingData([]byte(`{"claude-sonnet-4": {"input_cost_per_token": 3e-6, "output_cost_per_token": 15e-6, "litellm_provider": "anthropic"}}`))
+	require.NoError(t, err)
+	merged := svc.mergeFallbackPricingData(mainData)
+	svc.pricingData = merged
+
+	require.Contains(t, svc.ListModelNamesForPlatform(domain.PlatformSpec{LiteLLMProvider: "tencent"}), "tencent/deepseek-v4-pro")
+	require.Same(t, merged["tencent/deepseek-v4-pro"], svc.GetModelPricingForProvider("deepseek-v4-pro", "tencent"))
 }
 
 func TestBillingServiceProviderScopedPricingDoesNotCrossProvider(t *testing.T) {

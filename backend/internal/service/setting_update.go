@@ -539,10 +539,12 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 
 	// 系统全局 platform quota：整体替换语义（null/缺省 = 不限制）。
 	if settings.DefaultPlatformQuotas != nil {
-		if err := validateDefaultPlatformQuotaMap(settings.DefaultPlatformQuotas); err != nil {
+		normalizedQuotas, err := normalizeAndValidateDefaultPlatformQuotaMap(ctx, settings.DefaultPlatformQuotas)
+		if err != nil {
 			return nil, err
 		}
-		blob, err := json.Marshal(settings.DefaultPlatformQuotas)
+		settings.DefaultPlatformQuotas = normalizedQuotas
+		blob, err := json.Marshal(normalizedQuotas)
 		if err != nil {
 			return nil, fmt.Errorf("marshal default platform quotas: %w", err)
 		}
@@ -630,24 +632,40 @@ func cloneAccountSchedulingThresholds(input map[string]int) map[string]int {
 	return cloned
 }
 
-// validateDefaultPlatformQuotaMap 校验 platform quota map 的合法性：
-// 平台名须在 AllowedQuotaPlatforms 白名单内，每个非 nil 上限须 finite 且 >= 0。
-// 系统层和 auth-source 层共用此 helper。
-func validateDefaultPlatformQuotaMap(m map[string]*DefaultPlatformQuotaSetting) error {
+func isEmptyPlatformQuotaSetting(pq *DefaultPlatformQuotaSetting) bool {
+	return pq == nil || (pq.DailyLimitUSD == nil && pq.WeeklyLimitUSD == nil && pq.MonthlyLimitUSD == nil)
+}
+
+// normalizeAndValidateDefaultPlatformQuotaMap 校验并清洗 platform quota map：
+// 平台名须在 AllowedQuotaPlatforms 白名单内（未命中时先触发一次自定义平台重载；
+// 若仍未登记但限额三档全为空，说明来自已删除自定义平台的陈旧前端状态，静默剔除），
+// 每个非 nil 上限须 finite 且 >= 0。系统层和 auth-source 层共用此 helper。
+func normalizeAndValidateDefaultPlatformQuotaMap(ctx context.Context, m map[string]*DefaultPlatformQuotaSetting) (map[string]*DefaultPlatformQuotaSetting, error) {
+	reloaded := false
+	normalized := make(map[string]*DefaultPlatformQuotaSetting, len(m))
 	for platform, pq := range m {
-		if !IsAllowedQuotaPlatform(platform) {
-			return infraerrors.BadRequest("INVALID_DEFAULT_PLATFORM_QUOTA", fmt.Sprintf("unknown platform %q", platform))
-		}
-		if pq == nil {
-			continue
-		}
-		for _, v := range []*float64{pq.DailyLimitUSD, pq.WeeklyLimitUSD, pq.MonthlyLimitUSD} {
-			if v != nil && (*v < 0 || math.IsNaN(*v) || math.IsInf(*v, 0)) {
-				return infraerrors.BadRequest("INVALID_DEFAULT_PLATFORM_QUOTA", "platform quota limit must be a finite non-negative number")
+		if pq != nil {
+			for _, v := range []*float64{pq.DailyLimitUSD, pq.WeeklyLimitUSD, pq.MonthlyLimitUSD} {
+				if v != nil && (*v < 0 || math.IsNaN(*v) || math.IsInf(*v, 0)) {
+					return nil, infraerrors.BadRequest("INVALID_DEFAULT_PLATFORM_QUOTA", "platform quota limit must be a finite non-negative number")
+				}
 			}
 		}
+		allowed := IsAllowedQuotaPlatform(platform)
+		if !allowed && !reloaded {
+			_ = ReloadCustomPlatforms(ctx)
+			reloaded = true
+			allowed = IsAllowedQuotaPlatform(platform)
+		}
+		if !allowed {
+			if isEmptyPlatformQuotaSetting(pq) {
+				continue
+			}
+			return nil, infraerrors.BadRequest("INVALID_DEFAULT_PLATFORM_QUOTA", fmt.Sprintf("unknown platform %q", platform))
+		}
+		normalized[platform] = pq
 	}
-	return nil
+	return normalized, nil
 }
 
 func (s *SettingService) buildAuthSourceDefaultUpdates(ctx context.Context, settings *AuthSourceDefaultSettings) (map[string]string, error) {
@@ -669,23 +687,22 @@ func (s *SettingService) buildAuthSourceDefaultUpdates(ctx context.Context, sett
 		}
 	}
 
-	// 校验各 auth source 的 platform quota map（改动 C：对等系统层校验）
-	for _, pgs := range []struct {
-		name string
-		pq   map[string]*DefaultPlatformQuotaSetting
-	}{
-		{"email", settings.Email.PlatformQuotas},
-		{"linuxdo", settings.LinuxDo.PlatformQuotas},
-		{"oidc", settings.OIDC.PlatformQuotas},
-		{"wechat", settings.WeChat.PlatformQuotas},
-		{"github", settings.GitHub.PlatformQuotas},
-		{"google", settings.Google.PlatformQuotas},
-		{"dingtalk", settings.DingTalk.PlatformQuotas},
+	// 校验并清洗各 auth source 的 platform quota map（改动 C：对等系统层校验）
+	for _, pqPtr := range []*map[string]*DefaultPlatformQuotaSetting{
+		&settings.Email.PlatformQuotas,
+		&settings.LinuxDo.PlatformQuotas,
+		&settings.OIDC.PlatformQuotas,
+		&settings.WeChat.PlatformQuotas,
+		&settings.GitHub.PlatformQuotas,
+		&settings.Google.PlatformQuotas,
+		&settings.DingTalk.PlatformQuotas,
 	} {
-		if pgs.pq != nil {
-			if err := validateDefaultPlatformQuotaMap(pgs.pq); err != nil {
+		if *pqPtr != nil {
+			normalized, err := normalizeAndValidateDefaultPlatformQuotaMap(ctx, *pqPtr)
+			if err != nil {
 				return nil, err
 			}
+			*pqPtr = normalized
 		}
 	}
 

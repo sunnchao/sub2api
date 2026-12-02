@@ -17,5 +17,6 @@ func NewPlatformCatalogHandler() *PlatformCatalogHandler {
 // Get 返回内置平台 + 自定义平台的完整目录。
 // GET /api/v1/platform-catalog
 func (h *PlatformCatalogHandler) Get(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	response.Success(c, service.BuildPlatformCatalog())
 }

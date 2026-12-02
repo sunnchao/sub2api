@@ -29,6 +29,7 @@ func TestPlatformCatalogHandlerIncludesCustomPlatforms(t *testing.T) {
 	NewPlatformCatalogHandler().Get(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
 	var payload struct {
 		Code int `json:"code"`
 		Data struct {

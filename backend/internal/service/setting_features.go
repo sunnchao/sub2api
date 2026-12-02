@@ -1211,7 +1211,7 @@ func (s *SettingService) GetAuthSourcePlatformQuotas(ctx context.Context, source
 		slog.Warn("[Setting] unmarshal auth source platform quotas failed (fail-open)", "source", source, "error", err)
 		return map[string]*DefaultPlatformQuotaSetting{}
 	}
-	return out // 仅含已配置平台，保持 override 语义
+	return filterAllowedPlatformQuotaMap(out) // 仅含已配置且仍允许的平台，保持 override 语义
 }
 
 // mergePlatformQuotaDefaults 按字段级 patch：src 中非 nil 字段覆盖 dst。

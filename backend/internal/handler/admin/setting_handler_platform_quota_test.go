@@ -230,3 +230,75 @@ func TestSettingHandler_AuthSourcePlatformQuotas_PutGetRoundTrip(t *testing.T) {
 	require.True(t, ok, "expected monthly to be float64")
 	require.Equal(t, float64(20), monthly, "expected openai monthly=20")
 }
+
+func TestSettingHandler_UpdateSettings_DeletedCustomPlatformCleanup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &settingHandlerRepoStub{
+		values: map[string]string{
+			service.SettingKeyPromoCodeEnabled: "true",
+		},
+	}
+	svc := service.NewSettingService(repo, &config.Config{Default: config.DefaultConfig{UserConcurrency: 5}})
+	handler := NewSettingHandler(svc, nil, nil, nil, nil, nil, nil)
+	previous := domain.DynamicPlatforms()
+	t.Cleanup(func() { require.NoError(t, domain.SetDynamicPlatforms(previous)) })
+
+	// 1. Register custom platform qwen_ai_platform and save quotas for it.
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{
+		{ID: "qwen_ai_platform", DisplayName: "千问 AI 平台"},
+	}))
+	initialBody, err := json.Marshal(map[string]any{
+		"default_platform_quotas": map[string]any{
+			"openai":           map[string]any{"daily": 10},
+			"qwen_ai_platform": map[string]any{"daily": 15},
+		},
+		"auth_source_default_email_platform_quotas": map[string]any{
+			"openai":           map[string]any{"monthly": 20},
+			"qwen_ai_platform": map[string]any{"weekly": 30},
+		},
+	})
+	require.NoError(t, err)
+
+	rec1 := httptest.NewRecorder()
+	c1, _ := gin.CreateTestContext(rec1)
+	c1.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings", bytes.NewReader(initialBody))
+	c1.Request.Header.Set("Content-Type", "application/json")
+	handler.UpdateSettings(c1)
+	require.Equal(t, http.StatusOK, rec1.Code, rec1.Body.String())
+
+	// 2. Delete custom platform qwen_ai_platform while stale rows remain in DB.
+	require.NoError(t, domain.SetDynamicPlatforms(nil))
+
+	// 3. Partial update (omitting platform quota maps) should still succeed.
+	partialBody, err := json.Marshal(map[string]any{
+		"promo_code_enabled": false,
+	})
+	require.NoError(t, err)
+	rec2 := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(rec2)
+	c2.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings", bytes.NewReader(partialBody))
+	c2.Request.Header.Set("Content-Type", "application/json")
+	handler.UpdateSettings(c2)
+	require.Equal(t, http.StatusOK, rec2.Code, rec2.Body.String())
+
+	// 4. Full update carrying stale all-null qwen_ai_platform entries should succeed and clean JSON.
+	fullBody, err := json.Marshal(map[string]any{
+		"default_platform_quotas": map[string]any{
+			"openai":           map[string]any{"daily": 10, "weekly": nil, "monthly": nil},
+			"qwen_ai_platform": map[string]any{"daily": nil, "weekly": nil, "monthly": nil},
+		},
+		"auth_source_default_email_platform_quotas": map[string]any{
+			"openai":           map[string]any{"daily": nil, "weekly": nil, "monthly": 20},
+			"qwen_ai_platform": map[string]any{"daily": nil, "weekly": nil, "monthly": nil},
+		},
+	})
+	require.NoError(t, err)
+	rec3 := httptest.NewRecorder()
+	c3, _ := gin.CreateTestContext(rec3)
+	c3.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings", bytes.NewReader(fullBody))
+	c3.Request.Header.Set("Content-Type", "application/json")
+	handler.UpdateSettings(c3)
+	require.Equal(t, http.StatusOK, rec3.Code, rec3.Body.String())
+	require.NotContains(t, repo.values[service.SettingKeyDefaultPlatformQuotas], "qwen_ai_platform")
+	require.NotContains(t, repo.values[service.SettingKeyAuthSourcePlatformQuotas("email")], "qwen_ai_platform")
+}

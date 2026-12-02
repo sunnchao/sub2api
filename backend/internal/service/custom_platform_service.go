@@ -52,6 +52,7 @@ type CustomPlatformService struct {
 	validateBaseURL func(string) (string, error)
 	reloadMu        sync.Mutex
 	subCancel       context.CancelFunc
+	reloadFn        *func(context.Context) error
 }
 
 // NewCustomPlatformURLValidator 构造与账号创建一致的全局 URL 白名单校验器。
@@ -89,6 +90,9 @@ func NewCustomPlatformService(
 	}
 	subCtx, cancel := context.WithCancel(context.Background())
 	svc.subCancel = cancel
+	reloadFn := svc.Reload
+	svc.reloadFn = &reloadFn
+	registerDynamicPlatformReloader(svc.reloadFn)
 	if err := svc.Reload(subCtx); err != nil {
 		logger.LegacyPrintf("service.custom_platform", "[CustomPlatform] failed to load on startup: %v", err)
 	}
@@ -104,7 +108,11 @@ func NewCustomPlatformService(
 
 // Close 停止多实例更新订阅协程。
 func (s *CustomPlatformService) Close() {
-	if s != nil && s.subCancel != nil {
+	if s == nil {
+		return
+	}
+	unregisterDynamicPlatformReloader(s.reloadFn)
+	if s.subCancel != nil {
 		s.subCancel()
 	}
 }
@@ -131,8 +139,22 @@ func installCustomPlatforms(platforms []*CustomPlatform) error {
 		if platform == nil {
 			continue
 		}
-		specs = append(specs, platform.ToPlatformSpec())
-		profiles[platform.ID] = platform.ToProviderProfile()
+		id := strings.TrimSpace(platform.ID)
+		if id == "" {
+			continue
+		}
+		if domain.IsBuiltinPlatform(id) {
+			logger.LegacyPrintf("service.custom_platform", "[CustomPlatform] skipping conflicting custom platform %q", id)
+			continue
+		}
+		if _, dup := profiles[id]; dup {
+			logger.LegacyPrintf("service.custom_platform", "[CustomPlatform] skipping conflicting custom platform %q", id)
+			continue
+		}
+		cloned := *platform
+		cloned.ID = id
+		specs = append(specs, cloned.ToPlatformSpec())
+		profiles[id] = cloned.ToProviderProfile()
 	}
 	prevSpecs := domain.DynamicPlatforms()
 	if err := domain.SetDynamicPlatforms(specs); err != nil {
