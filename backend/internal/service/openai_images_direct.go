@@ -227,12 +227,16 @@ func codexDirectImagesUsage(body []byte) (OpenAIUsage, bool) {
 	cached := value.Get("input_tokens_details.cached_tokens_details")
 	if !value.Get("input_tokens_details.cached_tokens").Exists() && cached.IsObject() {
 		imageTokens, _ := boundedJSONNonNegativeInt(cached.Get("image_tokens"))
+		audioTokens, _ := boundedJSONNonNegativeInt(cached.Get("audio_tokens"))
 		textTokens, _ := boundedJSONNonNegativeInt(cached.Get("text_tokens"))
 		usage.CacheReadInputTokens = min(imageTokens, max(usage.InputTokens, 0))
+		usage.CacheReadInputTokens += min(audioTokens, max(usage.InputTokens-usage.CacheReadInputTokens, 0))
 		usage.CacheReadInputTokens += min(textTokens, max(usage.InputTokens-usage.CacheReadInputTokens, 0))
 	}
 	imageCached, _ := boundedJSONNonNegativeInt(cached.Get("image_tokens"))
 	usage.ImageCacheReadTokens = min(imageCached, max(usage.ImageInputTokens, 0), max(usage.CacheReadInputTokens, 0))
+	audioCached, _ := boundedJSONNonNegativeInt(cached.Get("audio_tokens"))
+	usage.AudioCacheReadTokens = min(audioCached, max(usage.AudioInputTokens, 0), max(usage.CacheReadInputTokens-usage.ImageCacheReadTokens, 0))
 	return usage, true
 }
 

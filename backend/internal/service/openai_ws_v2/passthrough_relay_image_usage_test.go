@@ -45,3 +45,28 @@ func TestRelay_ImageUsageMatchesHTTPResponsesAccounting(t *testing.T) {
 	require.Equal(t, 145, result.Usage.InputTokens)
 	require.Equal(t, 81, result.Usage.OutputTokens)
 }
+
+func TestRelay_AudioAndModalityCacheUsage(t *testing.T) {
+	t.Parallel()
+
+	clientConn := newPassthroughTestFrameConn(nil, false)
+	upstreamConn := newPassthroughTestFrameConn([]passthroughTestFrame{
+		{msgType: coderws.MessageText, payload: []byte(`{"type":"response.completed","response":{"id":"resp_audio_cache","usage":{"input_tokens":500,"output_tokens":200,"input_tokens_details":{"image_tokens":120,"audio_tokens":180,"cached_tokens":250,"cached_tokens_details":{"image_tokens":60,"audio_tokens":90}},"output_tokens_details":{"audio_tokens":75}}}}`)},
+	}, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	var turns []RelayTurnResult
+	result, relayExit := Relay(ctx, clientConn, upstreamConn,
+		[]byte(`{"type":"response.create","model":"gpt-4o-audio-preview","input":[]}`),
+		RelayOptions{OnTurnComplete: func(turn RelayTurnResult) { turns = append(turns, turn) }})
+	require.Nil(t, relayExit)
+	require.Len(t, turns, 1)
+	require.Equal(t, 120, turns[0].Usage.ImageInputTokens)
+	require.Equal(t, 60, turns[0].Usage.ImageCacheReadTokens)
+	require.Equal(t, 180, turns[0].Usage.AudioInputTokens)
+	require.Equal(t, 90, turns[0].Usage.AudioCacheReadTokens)
+	require.Equal(t, 75, turns[0].Usage.AudioOutputTokens)
+	require.Equal(t, 250, result.Usage.CacheReadInputTokens)
+	require.Equal(t, turns[0].Usage, result.Usage)
+}

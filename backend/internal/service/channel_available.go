@@ -140,7 +140,8 @@ func pricingNeedsFallback(p *ChannelModelPricing) bool {
 	}
 	if p.InputPrice != nil || p.OutputPrice != nil ||
 		p.CacheWritePrice != nil || p.CacheWrite1hPrice != nil || p.CacheWrite12hPrice != nil || p.CacheReadPrice != nil ||
-		p.ImageInputPrice != nil || p.ImageOutputPrice != nil || p.PerRequestPrice != nil {
+		p.ImageInputPrice != nil || p.ImageOutputPrice != nil || p.ImageCacheReadPrice != nil ||
+		p.AudioInputPrice != nil || p.AudioOutputPrice != nil || p.PerRequestPrice != nil {
 		return false
 	}
 	for _, iv := range p.Intervals {
@@ -180,9 +181,13 @@ func synthesizePricingFromLiteLLM(lp *LiteLLMModelPricing, existing *ChannelMode
 		return &ChannelModelPricing{
 			BillingMode:                mode,
 			PerRequestPrice:            nonZeroPtr(lp.OutputCostPerImage),
+			ImageInputPrice:            nonZeroPtr(lp.InputCostPerImageToken),
 			ImageOutputPrice:           nonZeroPtr(lp.OutputCostPerImageToken),
+			ImageCacheReadPrice:        nonZeroPtr(lp.CacheReadInputImageTokenCost),
 			InputPrice:                 nonZeroPtr(lp.InputCostPerToken),
 			OutputPrice:                nonZeroPtr(lp.OutputCostPerToken),
+			AudioInputPrice:            nonZeroFloatPtr(lp.InputCostPerAudioToken),
+			AudioOutputPrice:           nonZeroFloatPtr(lp.OutputCostPerAudioToken),
 			ReasoningEffortMultipliers: reasoningEffortMultipliersFromPricing(existing),
 		}
 	}
@@ -193,7 +198,11 @@ func synthesizePricingFromLiteLLM(lp *LiteLLMModelPricing, existing *ChannelMode
 		CacheWritePrice:            nonZeroPtr(lp.CacheCreationInputTokenCost),
 		CacheWrite1hPrice:          nonZeroPtr(lp.CacheCreationInputTokenCostAbove1hr),
 		CacheReadPrice:             nonZeroPtr(lp.CacheReadInputTokenCost),
+		ImageInputPrice:            nonZeroPtr(lp.InputCostPerImageToken),
 		ImageOutputPrice:           nonZeroPtr(lp.OutputCostPerImageToken),
+		ImageCacheReadPrice:        nonZeroPtr(lp.CacheReadInputImageTokenCost),
+		AudioInputPrice:            nonZeroFloatPtr(lp.InputCostPerAudioToken),
+		AudioOutputPrice:           nonZeroFloatPtr(lp.OutputCostPerAudioToken),
 		ReasoningEffortMultipliers: reasoningEffortMultipliersFromPricing(existing),
 	}
 }
@@ -210,4 +219,12 @@ func nonZeroPtr(v float64) *float64 {
 		return nil
 	}
 	return &v
+}
+
+func nonZeroFloatPtr(v *float64) *float64 {
+	if v == nil || *v == 0 {
+		return nil
+	}
+	copied := *v
+	return &copied
 }

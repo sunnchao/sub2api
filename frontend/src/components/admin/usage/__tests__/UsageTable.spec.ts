@@ -1013,6 +1013,64 @@ describe('admin UsageTable username column', () => {
     expect(wrapper.get('[data-request-id="req-empty-username"]').text()).toBe('-')
     expect(wrapper.get('[data-request-id="req-no-user"]').text()).toBe('-')
   })
+
+  it('displays image cache read, audio input, and audio output badges, tooltips, and unit prices', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-audio-image-cache',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 1000, // 500 text + 300 image + 200 audio
+      image_input_tokens: 300,
+      audio_input_tokens: 200,
+      output_tokens: 600, // 300 text + 100 image + 200 audio
+      image_output_tokens: 100,
+      audio_output_tokens: 200,
+      cache_read_tokens: 500, // 350 other + 150 image cache
+      image_cache_read_tokens: 150,
+      input_cost: 0.0025, // $5 / 1M text in
+      image_input_cost: 0.0024, // $8 / 1M image in
+      audio_input_cost: 0.008, // $40 / 1M audio in
+      output_cost: 0.006, // $20 / 1M text out
+      image_output_cost: 0.003, // $30 / 1M image out
+      audio_output_cost: 0.016, // $80 / 1M audio out
+      cache_read_cost: 0.00035,
+      image_cache_read_cost: 0.0003, // $2 / 1M image cache read
+      total_cost: 0.03855,
+      actual_cost: 0.03855,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+
+    expect(wrapper.get('[data-testid="badge-image-cache-read"]').text()).toBe('150')
+    expect(wrapper.get('[data-testid="badge-audio-input"]').text()).toBe('200')
+    expect(wrapper.get('[data-testid="badge-audio-output"]').text()).toBe('200')
+
+    const triggers = wrapper.findAll('.group.relative')
+    await triggers[0].trigger('mouseenter')
+    const tokenTooltipText = wrapper.get('.fixed').text()
+    expect(tokenTooltipText).toContain('admin.usage.inputTokens500')
+    expect(tokenTooltipText).toContain('usage.imageInputTokens300')
+    expect(tokenTooltipText).toContain('usage.audioInputTokens200')
+    expect(tokenTooltipText).toContain('admin.usage.outputTokens300')
+    expect(tokenTooltipText).toContain('usage.imageOutputTokens100')
+    expect(tokenTooltipText).toContain('usage.audioOutputTokens200')
+    expect(tokenTooltipText).toContain('admin.usage.cacheReadTokens350')
+    expect(tokenTooltipText).toContain('usage.imageCacheReadTokens150')
+    await triggers[0].trigger('mouseleave')
+
+    await triggers[triggers.length - 1].trigger('mouseenter')
+    const costTooltipText = wrapper.get('.fixed').text()
+    expect(costTooltipText).toContain('usage.audioInputCost$0.00800000')
+    expect(costTooltipText).toContain('usage.audioOutputCost$0.01600000')
+    expect(costTooltipText).toContain('usage.imageCacheReadCost$0.00030000')
+    expect(costTooltipText).toContain('usage.audioInputTokenPrice$40.0000 / 1M tokens')
+    expect(costTooltipText).toContain('usage.audioOutputTokenPrice$80.0000 / 1M tokens')
+    expect(costTooltipText).toContain('usage.imageCacheReadTokenPrice$2.0000 / 1M tokens')
+    wrapper.unmount()
+  })
 })
 
 describe('UsageTable billing source column and cost tooltip', () => {

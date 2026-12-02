@@ -118,6 +118,27 @@
                 :unit="t(prefixKey('unitPerMillion'))"
                 :scale="perMillionScale"
               />
+              <PricingRow
+                v-if="model.pricing.image_cache_read_price != null && model.pricing.image_cache_read_price > 0"
+                :label="t(prefixKey('imageCacheReadPrice'))"
+                :value="model.pricing.image_cache_read_price"
+                :unit="t(prefixKey('unitPerMillion'))"
+                :scale="perMillionScale"
+              />
+              <PricingRow
+                v-if="model.pricing.audio_input_price != null && model.pricing.audio_input_price > 0"
+                :label="t(prefixKey('audioInputPrice'))"
+                :value="model.pricing.audio_input_price"
+                :unit="t(prefixKey('unitPerMillion'))"
+                :scale="perMillionScale"
+              />
+              <PricingRow
+                v-if="model.pricing.audio_output_price != null && model.pricing.audio_output_price > 0"
+                :label="t(prefixKey('audioOutputPrice'))"
+                :value="model.pricing.audio_output_price"
+                :unit="t(prefixKey('unitPerMillion'))"
+                :scale="perMillionScale"
+              />
             </template>
 
             <PricingRow

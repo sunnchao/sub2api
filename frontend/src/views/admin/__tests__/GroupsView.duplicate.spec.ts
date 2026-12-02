@@ -331,7 +331,7 @@ describe('GroupsView duplicate action', () => {
       model_pricing: [{
         platform: 'openai', models: ['example-model'], billing_mode: 'token',
         input_price: 3e-6, output_price: 15e-6, cache_write_price: null, cache_read_price: null,
-        image_input_price: null, image_output_price: null, per_request_price: null,
+        image_input_price: null, image_output_price: null, image_cache_read_price: null, audio_input_price: null, audio_output_price: null, per_request_price: null,
         reasoning_effort_multipliers: { high: 1.5, max: 3 }, intervals: [], time_pricing: null,
       }],
     }
@@ -359,7 +359,7 @@ describe('GroupsView duplicate action', () => {
       model_pricing: [{
         platform: 'openai', models: ['example-model'], billing_mode: 'token',
         input_price: 3e-6, output_price: 15e-6, cache_write_price: null, cache_read_price: null,
-        image_input_price: null, image_output_price: null, per_request_price: null,
+        image_input_price: null, image_output_price: null, image_cache_read_price: null, audio_input_price: null, audio_output_price: null, per_request_price: null,
         reasoning_effort_multipliers: { high: 1.5 }, intervals: [], time_pricing: null,
       }],
     }

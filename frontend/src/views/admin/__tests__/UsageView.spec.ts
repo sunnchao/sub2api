@@ -796,6 +796,16 @@ describe('admin UsageView model audit export', () => {
 				output_tokens: 1,
 				cache_read_tokens: 0,
 				cache_creation_tokens: 0,
+				image_input_tokens: 12,
+				image_cache_read_tokens: 4,
+				image_output_tokens: 8,
+				audio_input_tokens: 15,
+				audio_output_tokens: 9,
+				image_input_cost: 0.0001,
+				image_cache_read_cost: 0.00002,
+				image_output_cost: 0.0002,
+				audio_input_cost: 0.0003,
+				audio_output_cost: 0.0004,
 				duration_ms: 10,
 			}],
 			total: 1,
@@ -842,6 +852,19 @@ describe('admin UsageView model audit export', () => {
 		const row = sheetAddAoa.mock.calls[0][1][0]
 		expect(row.slice(1, 3)).toEqual(['alice@test.com', 'Alice'])
 		expect(row.slice(5, 9)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
+		expect(headers).toEqual(expect.arrayContaining([
+			'usage.imageInputTokens',
+			'usage.imageCacheReadTokens',
+			'usage.imageOutputTokens',
+			'usage.audioInputTokens',
+			'usage.audioOutputTokens',
+			'usage.imageInputCost',
+			'usage.imageCacheReadCost',
+			'usage.imageOutputCost',
+			'usage.audioInputCost',
+			'usage.audioOutputCost',
+		]))
+		expect(row).toEqual(expect.arrayContaining([12, 4, 8, 15, 9, '0.000100', '0.000020', '0.000200', '0.000300', '0.000400']))
 		expect(saveAs).toHaveBeenCalledTimes(1)
 	})
 })

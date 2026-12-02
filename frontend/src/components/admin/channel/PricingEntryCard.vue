@@ -158,6 +158,21 @@
               <input :value="entry.image_output_price" @input="emitField('image_output_price', ($event.target as HTMLInputElement).value)"
                 type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
             </div>
+            <div>
+              <label class="text-xs text-gray-400">{{ t('admin.channels.form.imageCacheReadPrice') }}</label>
+              <input :value="entry.image_cache_read_price" @input="emitField('image_cache_read_price', ($event.target as HTMLInputElement).value)"
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
+            </div>
+            <div>
+              <label class="text-xs text-gray-400">{{ t('admin.channels.form.audioInputPrice') }}</label>
+              <input :value="entry.audio_input_price" @input="emitField('audio_input_price', ($event.target as HTMLInputElement).value)"
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
+            </div>
+            <div>
+              <label class="text-xs text-gray-400">{{ t('admin.channels.form.audioOutputPrice') }}</label>
+              <input :value="entry.audio_output_price" @input="emitField('audio_output_price', ($event.target as HTMLInputElement).value)"
+                type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="tokenPricePlaceholder" />
+            </div>
           </div>
 
           <div v-if="enableTierMultipliers" class="mt-3 grid max-w-3xl grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -383,6 +398,7 @@ const hasConfiguredPrice = computed(() => {
     return prices.some(price => isSetPrice(price.per_request_price))
   }
   return isSetPrice(entry.image_input_price) || isSetPrice(entry.image_output_price) ||
+    isSetPrice(entry.image_cache_read_price) || isSetPrice(entry.audio_input_price) || isSetPrice(entry.audio_output_price) ||
     prices.some(price => [
       price.input_price, price.output_price, price.cache_write_price,
       price.cache_write_1h_price, price.cache_write_12h_price, price.cache_read_price
@@ -505,6 +521,9 @@ async function onModelsUpdate(newModels: string[]) {
       cache_read_price: perTokenToMTok(result.cache_read_price ?? null),
       image_input_price: perTokenToMTok(result.image_input_price ?? null),
       image_output_price: perTokenToMTok(result.image_output_price ?? null),
+      image_cache_read_price: perTokenToMTok(result.image_cache_read_price ?? null),
+      audio_input_price: perTokenToMTok(result.audio_input_price ?? null),
+      audio_output_price: perTokenToMTok(result.audio_output_price ?? null),
       reasoning_effort_multipliers: props.entry.reasoning_effort_multipliers ?? result.reasoning_effort_multipliers ?? null,
     })
   } catch {

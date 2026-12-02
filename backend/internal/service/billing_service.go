@@ -107,7 +107,9 @@ type ModelPricing struct {
 	InputPricePerToken                 float64 // 每token输入价格 (USD)
 	InputPricePerTokenPriority         float64 // priority service tier 下每token输入价格 (USD)
 	ImageInputPricePerToken            float64 // 图片输入 token 价格 (USD)，用于多模态 embedding 等图文不同价场景；为 0 时回退到 InputPricePerToken
+	ImageInputPriceExplicit            bool    // 是否由渠道定价显式设定（为 true 时即使 == 0 也不回退）
 	ImageCacheReadPricePerToken        float64 // 图片缓存输入价格；无独立价格时沿用缓存读取价
+	ImageCacheReadPriceExplicit        bool    // 是否由渠道定价显式设定（为 true 时即使 == 0 也不回退）
 	OutputPricePerToken                float64 // 每token输出价格 (USD)
 	OutputPricePerTokenPriority        float64 // priority service tier 下每token输出价格 (USD)
 	CacheCreationPricePerToken         float64 // 缓存创建每token价格 (USD)
@@ -130,6 +132,14 @@ type ModelPricing struct {
 	ImageOutputPricePerToken           float64            // 图片输出 token 价格 (USD)
 	ImageOutputPriceExplicit           bool               // 是否由渠道定价显式设定（为 true 时即使 == 0 也不回退）
 	CacheCreation12hPricePerToken      *float64           // OpenAI 12h writes; nil preserves the generic price on existing operator cards.
+
+	// A nil audio rate uses the corresponding ordinary input, output, or cache-read rate.
+	AudioInputPricePerToken             *float64
+	AudioInputPricePerTokenPriority     *float64
+	AudioOutputPricePerToken            *float64
+	AudioOutputPricePerTokenPriority    *float64
+	AudioCacheReadPricePerToken         *float64
+	AudioCacheReadPricePerTokenPriority *float64
 }
 
 func normalizeBillingServiceTier(serviceTier string) string {
@@ -148,7 +158,9 @@ func usePriorityServiceTierPricing(serviceTier string, pricing *ModelPricing) bo
 		return false
 	}
 	return pricing.InputPricePerTokenPriority > 0 || pricing.OutputPricePerTokenPriority > 0 ||
-		pricing.CacheCreationPricePerTokenPriority > 0 || pricing.CacheReadPricePerTokenPriority > 0
+		pricing.CacheCreationPricePerTokenPriority > 0 || pricing.CacheReadPricePerTokenPriority > 0 ||
+		pricing.AudioInputPricePerTokenPriority != nil || pricing.AudioOutputPricePerTokenPriority != nil ||
+		pricing.AudioCacheReadPricePerTokenPriority != nil
 }
 
 func serviceTierCostMultiplier(serviceTier string) float64 {
@@ -194,6 +206,9 @@ func pricingWithPriorityMultiplier(base *ModelPricing, multiplier float64) *Mode
 	cloned.OutputPricePerTokenPriority = cloned.OutputPricePerToken * multiplier
 	cloned.CacheCreationPricePerTokenPriority = cloned.CacheCreationPricePerToken * multiplier
 	cloned.CacheReadPricePerTokenPriority = cloned.CacheReadPricePerToken * multiplier
+	cloned.AudioInputPricePerTokenPriority = scaleFloat64Ptr(cloned.AudioInputPricePerToken, multiplier)
+	cloned.AudioOutputPricePerTokenPriority = scaleFloat64Ptr(cloned.AudioOutputPricePerToken, multiplier)
+	cloned.AudioCacheReadPricePerTokenPriority = scaleFloat64Ptr(cloned.AudioCacheReadPricePerToken, multiplier)
 	return &cloned
 }
 
@@ -202,7 +217,10 @@ type UsageTokens struct {
 	InputTokens            int
 	ImageInputTokens       int
 	ImageCacheReadTokens   int
+	AudioInputTokens       int
+	AudioCacheReadTokens   int
 	OutputTokens           int
+	AudioOutputTokens      int
 	CacheCreationTokens    int
 	CacheReadTokens        int
 	CacheCreation5mTokens  int
@@ -214,12 +232,15 @@ type UsageTokens struct {
 
 // CostBreakdown 费用明细
 type CostBreakdown struct {
-	InputCost                 float64 // 文本输入费用（不含图片输入，图片输入单独记入 ImageInputCost）
+	InputCost                 float64 // 文本输入费用（不含图片/音频输入，图片与音频输入单独记入对应字段）
 	ImageInputCost            float64 // 图片输入 token 费用（如 gpt-image-2 图片编辑）
-	OutputCost                float64
+	AudioInputCost            float64 // 音频输入 token 费用
+	OutputCost                float64 // 文本输出费用（不含图片/音频输出）
 	ImageOutputCost           float64
+	AudioOutputCost           float64 // 音频输出 token 费用
 	CacheCreationCost         float64
-	CacheReadCost             float64
+	CacheReadCost             float64 // 非图片缓存读取费用
+	ImageCacheReadCost        float64 // 图片缓存读取 token 费用
 	TotalCost                 float64
 	ActualCost                float64 // 应用倍率后的实际费用
 	BillingMode               string  // 计费模式（"token"/"per_request"/"image"），由 CalculateCostUnified 填充
@@ -232,10 +253,13 @@ func applyCostBreakdownMultiplier(cost *CostBreakdown, multiplier float64) {
 	}
 	cost.InputCost *= multiplier
 	cost.ImageInputCost *= multiplier
+	cost.AudioInputCost *= multiplier
 	cost.OutputCost *= multiplier
 	cost.ImageOutputCost *= multiplier
+	cost.AudioOutputCost *= multiplier
 	cost.CacheCreationCost *= multiplier
 	cost.CacheReadCost *= multiplier
+	cost.ImageCacheReadCost *= multiplier
 	cost.TotalCost *= multiplier
 	cost.ActualCost *= multiplier
 }
@@ -1603,9 +1627,15 @@ func (s *BillingService) getModelPricingAt(model string, pricingAt time.Time) (*
 				LongContextThresholdInclusive: strings.EqualFold(litellmPricing.LiteLLMProvider, "xai"),
 				LongContextInputMultiplier:    litellmPricing.LongContextInputCostMultiplier,
 				LongContextOutputMultiplier:   litellmPricing.LongContextOutputCostMultiplier,
-				ImageInputPricePerToken:       litellmPricing.InputCostPerImageToken,
-				ImageCacheReadPricePerToken:   litellmPricing.CacheReadInputImageTokenCost,
-				ImageOutputPricePerToken:      litellmPricing.OutputCostPerImageToken,
+				ImageInputPricePerToken:             litellmPricing.InputCostPerImageToken,
+				ImageCacheReadPricePerToken:         litellmPricing.CacheReadInputImageTokenCost,
+				ImageOutputPricePerToken:            litellmPricing.OutputCostPerImageToken,
+				AudioInputPricePerToken:             litellmPricing.InputCostPerAudioToken,
+				AudioInputPricePerTokenPriority:     litellmPricing.InputCostPerAudioTokenPriority,
+				AudioOutputPricePerToken:            litellmPricing.OutputCostPerAudioToken,
+				AudioOutputPricePerTokenPriority:    litellmPricing.OutputCostPerAudioTokenPriority,
+				AudioCacheReadPricePerToken:         litellmPricing.CacheReadInputAudioTokenCost,
+				AudioCacheReadPricePerTokenPriority: litellmPricing.CacheReadInputAudioTokenCostPriority,
 			}, true, pricingAt), nil
 		}
 	}
@@ -1696,6 +1726,8 @@ func applyChannelTokenPriceOverrides(pricing *ModelPricing, channelPricing *Chan
 		priority := channelTierOverridePrice(pricing.CacheReadPricePerToken, pricing.CacheReadPricePerTokenPriority, *channelPricing.CacheReadPrice)
 		pricing.CacheReadPricePerToken = *channelPricing.CacheReadPrice
 		pricing.CacheReadPricePerTokenPriority = priority
+		pricing.AudioCacheReadPricePerToken = nil
+		pricing.AudioCacheReadPricePerTokenPriority = nil
 	}
 }
 
@@ -1850,20 +1882,40 @@ func (s *BillingService) computeTokenBreakdown(
 	inputPrice := pricing.InputPricePerToken
 	outputPrice := pricing.OutputPricePerToken
 	cacheReadPrice := pricing.CacheReadPricePerToken
+	audioInputPrice := pricing.AudioInputPricePerToken
+	audioOutputPrice := pricing.AudioOutputPricePerToken
+	audioCacheReadPrice := pricing.AudioCacheReadPricePerToken
 	cacheCreationPrice := pricing.CacheCreationPricePerToken
 	cacheCreationPricing := pricing
 	cacheCreationMultiplier := 1.0
+	longCtxInputMultiplier := 1.0
+	longCtxOutputMultiplier := 1.0
 	tierMultiplier := 1.0
 
 	if usePriorityServiceTierPricing(serviceTier, pricing) {
 		if pricing.InputPricePerTokenPriority > 0 {
 			inputPrice = pricing.InputPricePerTokenPriority
 		}
+		if pricing.AudioInputPricePerTokenPriority != nil {
+			audioInputPrice = pricing.AudioInputPricePerTokenPriority
+		} else if audioInputPrice != nil && pricing.InputPricePerToken > 0 && pricing.InputPricePerTokenPriority > 0 {
+			audioInputPrice = scaleFloat64Ptr(audioInputPrice, pricing.InputPricePerTokenPriority/pricing.InputPricePerToken)
+		}
 		if pricing.OutputPricePerTokenPriority > 0 {
 			outputPrice = pricing.OutputPricePerTokenPriority
 		}
+		if pricing.AudioOutputPricePerTokenPriority != nil {
+			audioOutputPrice = pricing.AudioOutputPricePerTokenPriority
+		} else if audioOutputPrice != nil && pricing.OutputPricePerToken > 0 && pricing.OutputPricePerTokenPriority > 0 {
+			audioOutputPrice = scaleFloat64Ptr(audioOutputPrice, pricing.OutputPricePerTokenPriority/pricing.OutputPricePerToken)
+		}
 		if pricing.CacheReadPricePerTokenPriority > 0 {
 			cacheReadPrice = pricing.CacheReadPricePerTokenPriority
+		}
+		if pricing.AudioCacheReadPricePerTokenPriority != nil {
+			audioCacheReadPrice = pricing.AudioCacheReadPricePerTokenPriority
+		} else if audioCacheReadPrice != nil && pricing.CacheReadPricePerToken > 0 && pricing.CacheReadPricePerTokenPriority > 0 {
+			audioCacheReadPrice = scaleFloat64Ptr(audioCacheReadPrice, pricing.CacheReadPricePerTokenPriority/pricing.CacheReadPricePerToken)
 		}
 		if pricing.CacheCreationPricePerTokenPriority > 0 {
 			cacheCreationPrice = pricing.CacheCreationPricePerTokenPriority
@@ -1891,9 +1943,10 @@ func (s *BillingService) computeTokenBreakdown(
 		baselineCost = s.computeTokenBreakdown(pricing, tokens, rateMultiplier, serviceTier, false)
 		// 倍率 ≤0 表示该项未配置（目录/覆写条目可能只写了 input 或 output 一侧），
 		// 按 1 计而不是乘 0：乘 0 会把超阈值请求的对应分项算成免费。
-		longCtxInputMultiplier := longContextMultiplierOrOne(pricing.LongContextInputMultiplier)
+		longCtxInputMultiplier = longContextMultiplierOrOne(pricing.LongContextInputMultiplier)
+		longCtxOutputMultiplier = longContextMultiplierOrOne(pricing.LongContextOutputMultiplier)
 		inputPrice *= longCtxInputMultiplier
-		outputPrice *= longContextMultiplierOrOne(pricing.LongContextOutputMultiplier)
+		outputPrice *= longCtxOutputMultiplier
 		// 缓存读取本质上是输入侧的复用，应与 input 一同应用长上下文倍率；
 		// 否则 cache hit 越多，少计的费用越多（见 #2293）。
 		cacheReadPrice *= longCtxInputMultiplier
@@ -1904,33 +1957,35 @@ func (s *BillingService) computeTokenBreakdown(
 	}
 
 	bd := &CostBreakdown{}
-	// 分离图片输入 token 与文本输入 token（多模态 embedding、图片编辑等图文不同价场景）。
-	// InputCost 仅计文本输入，图片输入费用单独记入 ImageInputCost，便于对账；总额不变。
-	// ImageInputTokens 为 0 时（绝大多数 chat/vision 流量）走原始单价路径，行为不变。
-	if tokens.ImageInputTokens > 0 {
-		imageInputTokens := tokens.ImageInputTokens
-		textInputTokens := tokens.InputTokens - imageInputTokens
-		if textInputTokens < 0 {
-			textInputTokens = 0
-			imageInputTokens = tokens.InputTokens
-		}
-		imageInputPrice := pricing.ImageInputPricePerToken
-		if imageInputPrice == 0 {
+	// 分离图片/音频输入 token 与文本输入 token。
+	// InputCost 仅计文本输入，图片与音频输入费用分别记入 ImageInputCost / AudioInputCost，便于对账；总额不变。
+	nonImageInputTokens := max(tokens.InputTokens, 0)
+	imageIn := min(max(tokens.ImageInputTokens, 0), nonImageInputTokens)
+	remIn := nonImageInputTokens - imageIn
+	audioIn := min(max(tokens.AudioInputTokens, 0), remIn)
+	textIn := remIn - audioIn
+	if imageIn > 0 {
+		imgInPrice := pricing.ImageInputPricePerToken
+		if imgInPrice == 0 && !pricing.ImageInputPriceExplicit {
 			// 未配置图片输入档时回退到文本 input 价（已含 priority / 长上下文调整）
-			imageInputPrice = inputPrice
+			imgInPrice = inputPrice
 		}
-		bd.InputCost = float64(textInputTokens) * inputPrice
-		bd.ImageInputCost = float64(imageInputTokens) * imageInputPrice
-	} else {
-		bd.InputCost = float64(tokens.InputTokens) * inputPrice
+		bd.ImageInputCost = float64(imageIn) * imgInPrice
 	}
+	if audioIn > 0 {
+		audInPrice := inputPrice
+		if audioInputPrice != nil {
+			audInPrice = *audioInputPrice * longCtxInputMultiplier
+		}
+		bd.AudioInputCost = float64(audioIn) * audInPrice
+	}
+	bd.InputCost = float64(textIn) * inputPrice
 
-	// 分离图片输出 token 与文本输出 token
-	textOutputTokens := tokens.OutputTokens - tokens.ImageOutputTokens
-	if textOutputTokens < 0 {
-		textOutputTokens = 0
-	}
-	bd.OutputCost = float64(textOutputTokens) * outputPrice
+	// 分离图片/音频输出 token 与文本输出 token
+	remOut := max(tokens.OutputTokens-max(tokens.ImageOutputTokens, 0), 0)
+	audioOut := min(max(tokens.AudioOutputTokens, 0), remOut)
+	textOut := remOut - audioOut
+	bd.OutputCost = float64(textOut) * outputPrice
 
 	// 图片输出 token 费用（独立费率）
 	if tokens.ImageOutputTokens > 0 {
@@ -1940,26 +1995,51 @@ func (s *BillingService) computeTokenBreakdown(
 		}
 		bd.ImageOutputCost = float64(tokens.ImageOutputTokens) * imgPrice
 	}
+	// 音频输出 token 费用（独立费率）
+	if audioOut > 0 {
+		audOutPrice := outputPrice
+		if audioOutputPrice != nil {
+			audOutPrice = *audioOutputPrice * longCtxOutputMultiplier
+		}
+		bd.AudioOutputCost = float64(audioOut) * audOutPrice
+	}
 
 	// 缓存创建费用
 	bd.CacheCreationCost = s.computeCacheCreationCost(cacheCreationPricing, tokens, cacheCreationPrice, cacheCreationMultiplier)
 
-	bd.CacheReadCost = float64(tokens.CacheReadTokens) * cacheReadPrice
-	if imageCached := min(max(tokens.ImageCacheReadTokens, 0), max(tokens.CacheReadTokens, 0)); imageCached > 0 && pricing.ImageCacheReadPricePerToken > 0 {
-		bd.CacheReadCost = float64(tokens.CacheReadTokens-imageCached)*cacheReadPrice + float64(imageCached)*pricing.ImageCacheReadPricePerToken
+	// 缓存读取费用：分离图片缓存与音频缓存
+	nonImageCacheReadTokens := max(tokens.CacheReadTokens, 0)
+	imageCached := min(max(tokens.ImageCacheReadTokens, 0), nonImageCacheReadTokens)
+	remCache := nonImageCacheReadTokens - imageCached
+	if imageCached > 0 {
+		imgCachePrice := pricing.ImageCacheReadPricePerToken * longCtxInputMultiplier
+		if pricing.ImageCacheReadPricePerToken == 0 && !pricing.ImageCacheReadPriceExplicit {
+			imgCachePrice = cacheReadPrice
+		}
+		bd.ImageCacheReadCost = float64(imageCached) * imgCachePrice
 	}
+	audioCached := min(max(tokens.AudioCacheReadTokens, 0), remCache)
+	cacheReadCost := float64(remCache) * cacheReadPrice
+	if audioCached > 0 && audioCacheReadPrice != nil {
+		cacheReadCost = float64(remCache-audioCached)*cacheReadPrice + float64(audioCached)*(*audioCacheReadPrice*longCtxInputMultiplier)
+	}
+	bd.CacheReadCost = cacheReadCost
 
 	if tierMultiplier != 1.0 {
 		bd.InputCost *= tierMultiplier
 		bd.ImageInputCost *= tierMultiplier
+		bd.AudioInputCost *= tierMultiplier
 		bd.OutputCost *= tierMultiplier
 		bd.ImageOutputCost *= tierMultiplier
+		bd.AudioOutputCost *= tierMultiplier
 		bd.CacheCreationCost *= tierMultiplier
 		bd.CacheReadCost *= tierMultiplier
+		bd.ImageCacheReadCost *= tierMultiplier
 	}
 
-	bd.TotalCost = bd.InputCost + bd.ImageInputCost + bd.OutputCost + bd.ImageOutputCost +
-		bd.CacheCreationCost + bd.CacheReadCost
+	bd.TotalCost = bd.InputCost + bd.ImageInputCost + bd.AudioInputCost +
+		bd.OutputCost + bd.ImageOutputCost + bd.AudioOutputCost +
+		bd.CacheCreationCost + bd.CacheReadCost + bd.ImageCacheReadCost
 	bd.ActualCost = bd.TotalCost * rateMultiplier
 	bd.LongContextBillingApplied = baselineCost != nil && bd.ActualCost > baselineCost.ActualCost
 
@@ -2216,6 +2296,15 @@ func enforceOpenAIFastPricingRatio(pricing *ModelPricing, ratio float64) {
 	}
 	if pricing.CacheCreationPricePerToken > 0 {
 		pricing.CacheCreationPricePerTokenPriority = pricing.CacheCreationPricePerToken * ratio
+	}
+	if pricing.AudioInputPricePerToken != nil {
+		pricing.AudioInputPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioInputPricePerToken, ratio)
+	}
+	if pricing.AudioOutputPricePerToken != nil {
+		pricing.AudioOutputPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioOutputPricePerToken, ratio)
+	}
+	if pricing.AudioCacheReadPricePerToken != nil {
+		pricing.AudioCacheReadPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioCacheReadPricePerToken, ratio)
 	}
 }
 

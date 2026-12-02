@@ -904,6 +904,9 @@ function addPricingEntry(sectionIdx: number) {
     reasoning_effort_multipliers: null,
     image_input_price: null,
     image_output_price: null,
+    image_cache_read_price: null,
+    audio_input_price: null,
+    audio_output_price: null,
     per_request_price: null,
     intervals: [],
     time_pricing: createDefaultTimePricingForm()
@@ -945,6 +948,9 @@ async function syncLatestModels(sectionIdx: number) {
       reasoning_effort_multipliers: null,
       image_input_price: null,
       image_output_price: null,
+      image_cache_read_price: null,
+      audio_input_price: null,
+      audio_output_price: null,
       per_request_price: null,
       intervals: [],
       time_pricing: createDefaultTimePricingForm()
@@ -1013,6 +1019,9 @@ function addRulePricingEntry(sectionIdx: number, ruleIndex: number) {
     cache_read_price: null,
     image_input_price: null,
     image_output_price: null,
+    image_cache_read_price: null,
+    audio_input_price: null,
+    audio_output_price: null,
     per_request_price: null,
     intervals: [],
     time_pricing: createDefaultTimePricingForm()
@@ -1133,6 +1142,9 @@ function accountStatsRulesToAPI(): AccountStatsPricingRule[] {
             reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(p.reasoning_effort_multipliers),
             image_input_price: mTokToPerToken(p.image_input_price),
             image_output_price: mTokToPerToken(p.image_output_price),
+            image_cache_read_price: mTokToPerToken(p.image_cache_read_price ?? null),
+            audio_input_price: mTokToPerToken(p.audio_input_price ?? null),
+            audio_output_price: mTokToPerToken(p.audio_output_price ?? null),
             per_request_price: p.per_request_price != null && p.per_request_price !== '' ? Number(p.per_request_price) : null,
             intervals: formIntervalsToAPI(p.intervals || []),
             time_pricing: null
@@ -1181,6 +1193,9 @@ function formToAPI(): { group_ids: number[], model_pricing: ChannelModelPricing[
         reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(entry.reasoning_effort_multipliers),
         image_input_price: mTokToPerToken(entry.image_input_price),
         image_output_price: mTokToPerToken(entry.image_output_price),
+        image_cache_read_price: mTokToPerToken(entry.image_cache_read_price ?? null),
+        audio_input_price: mTokToPerToken(entry.audio_input_price ?? null),
+        audio_output_price: mTokToPerToken(entry.audio_output_price ?? null),
         per_request_price: entry.per_request_price != null && entry.per_request_price !== '' ? Number(entry.per_request_price) : null,
         intervals: formIntervalsToAPI(entry.intervals || []),
         time_pricing: formTimePricingToAPI(entry.time_pricing)
@@ -1278,6 +1293,9 @@ function apiToForm(channel: Channel): PlatformSection[] {
         reasoning_effort_multipliers: p.reasoning_effort_multipliers ? { ...p.reasoning_effort_multipliers } : null,
         image_input_price: perTokenToMTok(p.image_input_price),
         image_output_price: perTokenToMTok(p.image_output_price),
+        image_cache_read_price: perTokenToMTok(p.image_cache_read_price ?? null),
+        audio_input_price: perTokenToMTok(p.audio_input_price ?? null),
+        audio_output_price: perTokenToMTok(p.audio_output_price ?? null),
         per_request_price: p.per_request_price,
         intervals: apiIntervalsToForm(p.intervals || []),
         time_pricing: apiTimePricingToForm(p.time_pricing)
@@ -1473,6 +1491,9 @@ function distributeRulesToPlatforms(apiRules: AccountStatsPricingRule[]) {
         reasoning_effort_multipliers: p.reasoning_effort_multipliers ? { ...p.reasoning_effort_multipliers } : null,
         image_input_price: perTokenToMTok(p.image_input_price),
         image_output_price: perTokenToMTok(p.image_output_price),
+        image_cache_read_price: perTokenToMTok(p.image_cache_read_price ?? null),
+        audio_input_price: perTokenToMTok(p.audio_input_price ?? null),
+        audio_output_price: perTokenToMTok(p.audio_output_price ?? null),
         per_request_price: p.per_request_price,
         intervals: apiIntervalsToForm(p.intervals || []),
         time_pricing: createDefaultTimePricingForm()

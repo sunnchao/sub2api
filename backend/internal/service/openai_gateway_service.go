@@ -225,7 +225,10 @@ type OpenAIUsage struct {
 	InputTokens                 int `json:"input_tokens"`
 	ImageInputTokens            int `json:"image_input_tokens,omitempty"`
 	ImageCacheReadTokens        int `json:"image_cache_read_tokens,omitempty"`
+	AudioInputTokens            int `json:"audio_input_tokens,omitempty"`
+	AudioCacheReadTokens        int `json:"audio_cache_read_tokens,omitempty"`
 	OutputTokens                int `json:"output_tokens"`
+	AudioOutputTokens           int `json:"audio_output_tokens,omitempty"`
 	CacheCreationInputTokens    int `json:"cache_creation_input_tokens,omitempty"`
 	CacheCreation5mTokens       int `json:"cache_creation_5m_tokens,omitempty"`
 	CacheCreation1hTokens       int `json:"cache_creation_1h_tokens,omitempty"`

@@ -1568,7 +1568,11 @@ func addOpenAIUsage(dst *OpenAIUsage, usage OpenAIUsage) {
 	}
 	dst.InputTokens += usage.InputTokens
 	dst.ImageInputTokens += usage.ImageInputTokens
+	dst.ImageCacheReadTokens += usage.ImageCacheReadTokens
+	dst.AudioInputTokens += usage.AudioInputTokens
+	dst.AudioCacheReadTokens += usage.AudioCacheReadTokens
 	dst.OutputTokens += usage.OutputTokens
+	dst.AudioOutputTokens += usage.AudioOutputTokens
 	dst.CacheCreationInputTokens += usage.CacheCreationInputTokens
 	dst.CacheReadInputTokens += usage.CacheReadInputTokens
 	dst.ImageOutputTokens += usage.ImageOutputTokens

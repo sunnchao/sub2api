@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -674,13 +677,109 @@ func TestGetModelDefaultPricing_OmitsUnsupportedCache1hPrice(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	var body struct {
 		Data struct {
-			Found             bool     `json:"found"`
-			CacheWrite1hPrice *float64 `json:"cache_write_1h_price"`
+			Found                bool     `json:"found"`
+			CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
+			ImageCacheReadPrice  *float64 `json:"image_cache_read_price"`
+			AudioInputPrice      *float64 `json:"audio_input_price"`
+			AudioOutputPrice     *float64 `json:"audio_output_price"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	require.True(t, body.Data.Found)
 	require.Nil(t, body.Data.CacheWrite1hPrice)
+	require.Nil(t, body.Data.ImageCacheReadPrice)
+	require.Nil(t, body.Data.AudioInputPrice)
+	require.Nil(t, body.Data.AudioOutputPrice)
+}
+
+func TestGetModelDefaultPricing_ReturnsMultimodalAndAudioPricesWhenPresent(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Pricing.DataDir = t.TempDir()
+	cfg.Pricing.FallbackFile = filepath.Join("..", "..", "..", "resources", "model-pricing", "model_prices_and_context_window.json")
+	pricingSvc := service.NewPricingService(cfg, nil)
+	// Seed remote cache file path with catalog snapshot so Initialize stays offline and deterministic.
+	catalogBytes, err := os.ReadFile(cfg.Pricing.FallbackFile)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Pricing.DataDir, "model_pricing.json"), catalogBytes, 0644))
+	require.NoError(t, pricingSvc.Initialize())
+	t.Cleanup(pricingSvc.Stop)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	h := &ChannelHandler{billingService: service.NewBillingService(cfg, pricingSvc)}
+	router.GET("/channels/model-pricing", h.GetModelDefaultPricing)
+
+	tests := []struct {
+		model               string
+		wantImageCache      *float64
+		wantAudioInput      *float64
+		wantAudioOutput     *float64
+	}{
+		{model: "gpt-image-1.5", wantImageCache: float64Ptr(2e-6)},
+		{model: "gemini-2.5-flash", wantAudioInput: float64Ptr(1e-6)},
+		{model: "gpt-4o-audio-preview", wantAudioInput: float64Ptr(4e-5), wantAudioOutput: float64Ptr(8e-5)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/channels/model-pricing?model="+tt.model, nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			var body struct {
+				Data struct {
+					Found               bool     `json:"found"`
+					ImageCacheReadPrice *float64 `json:"image_cache_read_price"`
+					AudioInputPrice     *float64 `json:"audio_input_price"`
+					AudioOutputPrice    *float64 `json:"audio_output_price"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			require.True(t, body.Data.Found)
+			if tt.wantImageCache == nil {
+				require.Nil(t, body.Data.ImageCacheReadPrice)
+			} else {
+				require.NotNil(t, body.Data.ImageCacheReadPrice)
+				require.InDelta(t, *tt.wantImageCache, *body.Data.ImageCacheReadPrice, 1e-12)
+			}
+			if tt.wantAudioInput == nil {
+				require.Nil(t, body.Data.AudioInputPrice)
+			} else {
+				require.NotNil(t, body.Data.AudioInputPrice)
+				require.InDelta(t, *tt.wantAudioInput, *body.Data.AudioInputPrice, 1e-12)
+			}
+			if tt.wantAudioOutput == nil {
+				require.Nil(t, body.Data.AudioOutputPrice)
+			} else {
+				require.NotNil(t, body.Data.AudioOutputPrice)
+				require.InDelta(t, *tt.wantAudioOutput, *body.Data.AudioOutputPrice, 1e-12)
+			}
+		})
+	}
+}
+
+func TestChannelModelPricing_MultimodalAudioRoundTrip(t *testing.T) {
+	req := channelModelPricingRequest{
+		Platform:            "openai",
+		Models:              []string{"gpt-4o-audio-preview"},
+		BillingMode:         "token",
+		ImageCacheReadPrice: float64Ptr(0),
+		AudioInputPrice:     float64Ptr(4e-5),
+		AudioOutputPrice:    float64Ptr(8e-5),
+	}
+	svcPricing := pricingRequestToService([]channelModelPricingRequest{req}, true)
+	require.Len(t, svcPricing, 1)
+	require.NotNil(t, svcPricing[0].ImageCacheReadPrice)
+	require.Zero(t, *svcPricing[0].ImageCacheReadPrice)
+	require.InDelta(t, 4e-5, *svcPricing[0].AudioInputPrice, 1e-12)
+	require.InDelta(t, 8e-5, *svcPricing[0].AudioOutputPrice, 1e-12)
+
+	resp := pricingToResponse(&svcPricing[0])
+	require.NotNil(t, resp.ImageCacheReadPrice)
+	require.Zero(t, *resp.ImageCacheReadPrice)
+	require.NotNil(t, resp.AudioInputPrice)
+	require.InDelta(t, 4e-5, *resp.AudioInputPrice, 1e-12)
+	require.NotNil(t, resp.AudioOutputPrice)
+	require.InDelta(t, 8e-5, *resp.AudioOutputPrice, 1e-12)
 }
 
 func TestCheckModelsPricingStatus_Handler(t *testing.T) {

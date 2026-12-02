@@ -1216,7 +1216,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					Usage: OpenAIUsage{
 						InputTokens:              turn.Usage.InputTokens,
 						ImageInputTokens:         turn.Usage.ImageInputTokens,
+						ImageCacheReadTokens:     turn.Usage.ImageCacheReadTokens,
+						AudioInputTokens:         turn.Usage.AudioInputTokens,
+						AudioCacheReadTokens:     turn.Usage.AudioCacheReadTokens,
 						OutputTokens:             turn.Usage.OutputTokens,
+						AudioOutputTokens:        turn.Usage.AudioOutputTokens,
 						CacheCreationInputTokens: turn.Usage.CacheCreationInputTokens,
 						CacheReadInputTokens:     turn.Usage.CacheReadInputTokens,
 						ImageOutputTokens:        turn.Usage.ImageOutputTokens,
@@ -1358,7 +1362,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		Usage: OpenAIUsage{
 			InputTokens:              relayResult.Usage.InputTokens,
 			ImageInputTokens:         relayResult.Usage.ImageInputTokens,
+			ImageCacheReadTokens:     relayResult.Usage.ImageCacheReadTokens,
+			AudioInputTokens:         relayResult.Usage.AudioInputTokens,
+			AudioCacheReadTokens:     relayResult.Usage.AudioCacheReadTokens,
 			OutputTokens:             relayResult.Usage.OutputTokens,
+			AudioOutputTokens:        relayResult.Usage.AudioOutputTokens,
 			CacheCreationInputTokens: relayResult.Usage.CacheCreationInputTokens,
 			CacheReadInputTokens:     relayResult.Usage.CacheReadInputTokens,
 			ImageOutputTokens:        relayResult.Usage.ImageOutputTokens,

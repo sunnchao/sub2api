@@ -99,6 +99,12 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			sqlmock.AnyArg(), // billing_tier
 			sqlmock.AnyArg(), // billing_mode
 			sqlmock.AnyArg(), // account_stats_cost
+			log.ImageCacheReadTokens,
+			log.ImageCacheReadCost,
+			log.AudioInputTokens,
+			log.AudioInputCost,
+			log.AudioOutputTokens,
+			log.AudioOutputCost,
 			sqlmock.AnyArg(), // upstream_request_id
 			sqlmock.AnyArg(), // session_id
 			log.NativeCompactionV2,
@@ -196,6 +202,12 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			sqlmock.AnyArg(), // billing_tier
 			sqlmock.AnyArg(), // billing_mode
 			sqlmock.AnyArg(), // account_stats_cost
+			log.ImageCacheReadTokens,
+			log.ImageCacheReadCost,
+			log.AudioInputTokens,
+			log.AudioInputCost,
+			log.AudioOutputTokens,
+			log.AudioOutputCost,
 			sqlmock.AnyArg(), // upstream_request_id
 			sqlmock.AnyArg(), // session_id
 			log.NativeCompactionV2,
@@ -929,6 +941,9 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			0, 0, 0, 0, 0, 0,
 			0, 0.0, // image_output_tokens, image_output_cost
 			0, 0.0, // image_input_tokens, image_input_cost
+			0, 0.0, // image_cache_read_tokens, image_cache_read_cost
+			0, 0.0, // audio_input_tokens, audio_input_cost
+			0, 0.0, // audio_output_tokens, audio_output_cost
 			0.0, 0.0, 0.0, 0.0, 0.8, 0.8,
 			1.0,
 			sql.NullFloat64{},
@@ -1006,6 +1021,12 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			0.0,               // image_output_cost
 			0,                 // image_input_tokens
 			0.0,               // image_input_cost
+			0,                 // image_cache_read_tokens
+			0.0,               // image_cache_read_cost
+			0,                 // audio_input_tokens
+			0.0,               // audio_input_cost
+			0,                 // audio_output_tokens
+			0.0,               // audio_output_cost
 			0.1,               // input_cost
 			0.2,               // output_cost
 			0.3,               // cache_creation_cost
@@ -1076,6 +1097,9 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			1, 2, 3, 4, 5, 6,
 			0, 0.0, // image_output_tokens, image_output_cost
 			0, 0.0, // image_input_tokens, image_input_cost
+			0, 0.0, // image_cache_read_tokens, image_cache_read_cost
+			0, 0.0, // audio_input_tokens, audio_input_cost
+			0, 0.0, // audio_output_tokens, audio_output_cost
 			0.1, 0.2, 0.3, 0.4, 1.0, 0.9,
 			1.0,
 			sql.NullFloat64{},
@@ -1142,6 +1166,9 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			1, 2, 3, 4, 5, 6,
 			0, 0.0, // image_output_tokens, image_output_cost
 			0, 0.0, // image_input_tokens, image_input_cost
+			0, 0.0, // image_cache_read_tokens, image_cache_read_cost
+			0, 0.0, // audio_input_tokens, audio_input_cost
+			0, 0.0, // audio_output_tokens, audio_output_cost
 			0.1, 0.2, 0.3, 0.4, 1.0, 0.9,
 			1.0,
 			sql.NullFloat64{},

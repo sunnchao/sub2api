@@ -1344,8 +1344,17 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 	if src.ImageCacheReadTokens > 0 {
 		dst.ImageCacheReadTokens = src.ImageCacheReadTokens
 	}
+	if src.AudioInputTokens > 0 {
+		dst.AudioInputTokens = src.AudioInputTokens
+	}
+	if src.AudioCacheReadTokens > 0 {
+		dst.AudioCacheReadTokens = src.AudioCacheReadTokens
+	}
 	if src.OutputTokens > 0 {
 		dst.OutputTokens = src.OutputTokens
+	}
+	if src.AudioOutputTokens > 0 {
+		dst.AudioOutputTokens = src.AudioOutputTokens
 	}
 	if src.CacheCreationInputTokens > 0 {
 		dst.CacheCreationInputTokens = src.CacheCreationInputTokens
@@ -1362,7 +1371,9 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 
 func openAIUsageHasTokens(usage *OpenAIUsage) bool {
 	return usage != nil && (usage.InputTokens > 0 || usage.ImageInputTokens > 0 ||
-		usage.OutputTokens > 0 || usage.CacheCreationInputTokens > 0 ||
+		usage.ImageCacheReadTokens > 0 || usage.AudioInputTokens > 0 || usage.AudioCacheReadTokens > 0 ||
+		usage.OutputTokens > 0 || usage.AudioOutputTokens > 0 ||
+		usage.CacheCreationInputTokens > 0 ||
 		usage.CacheReadInputTokens > 0 || usage.ImageOutputTokens > 0)
 }
 
@@ -1463,7 +1474,8 @@ func openAIResponsesCompletedEventIsEmpty(data []byte, usage *OpenAIUsage) bool 
 		return false
 	}
 	if usage != nil && (usage.InputTokens > 0 || usage.OutputTokens > 0 ||
-		usage.ImageInputTokens > 0 || usage.ImageOutputTokens > 0 ||
+		usage.ImageInputTokens > 0 || usage.ImageOutputTokens > 0 || usage.ImageCacheReadTokens > 0 ||
+		usage.AudioInputTokens > 0 || usage.AudioOutputTokens > 0 || usage.AudioCacheReadTokens > 0 ||
 		usage.CacheCreationInputTokens > 0 || usage.CacheReadInputTokens > 0) {
 		return false
 	}
@@ -1636,16 +1648,49 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 		value.Get("input_tokens_details.image_tokens"),
 		value.Get("prompt_tokens_details.image_tokens"),
 	)
+	audioInputTokens := firstPositiveGJSONInt(
+		value.Get("input_tokens_details.audio_tokens"),
+		value.Get("prompt_tokens_details.audio_tokens"),
+	)
+	audioOutputTokens := firstPositiveGJSONInt(
+		value.Get("output_tokens_details.audio_tokens"),
+		value.Get("completion_tokens_details.audio_tokens"),
+	)
+	imageCacheReadTokens := min(
+		openAICachedModalityTokensFromUsage(value, "image_tokens"),
+		max(imageInputTokens, 0),
+		max(cacheReadTokens, 0),
+	)
+	audioCacheReadTokens := min(
+		openAICachedModalityTokensFromUsage(value, "audio_tokens"),
+		max(audioInputTokens, 0),
+		max(cacheReadTokens-imageCacheReadTokens, 0),
+	)
 	return OpenAIUsage{
 		InputTokens:                 int(inputTokens),
 		ImageInputTokens:            imageInputTokens,
+		ImageCacheReadTokens:        imageCacheReadTokens,
+		AudioInputTokens:            audioInputTokens,
+		AudioCacheReadTokens:        audioCacheReadTokens,
 		OutputTokens:                int(outputTokens),
+		AudioOutputTokens:           audioOutputTokens,
 		CacheCreationInputTokens:    cacheCreationTokens,
 		CacheCreation30mInputTokens: cache30m,
 		CacheCreation12hInputTokens: cache12h,
 		CacheReadInputTokens:        cacheReadTokens,
 		ImageOutputTokens:           int(imageOutputTokens),
 	}, true
+}
+
+func openAICachedModalityTokensFromUsage(value gjson.Result, field string) int {
+	for _, path := range []string{"input_tokens_details.cached_tokens_details", "prompt_tokens_details.cached_tokens_details"} {
+		details := value.Get(path)
+		if details.IsObject() {
+			v, _ := boundedJSONNonNegativeInt(details.Get(field))
+			return v
+		}
+	}
+	return 0
 }
 
 func openAICacheReadTokensFromUsage(value gjson.Result) int {

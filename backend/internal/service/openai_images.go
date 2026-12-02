@@ -1486,8 +1486,20 @@ func mergeOpenAIUsage(dst *OpenAIUsage, body []byte) {
 		if parsed.ImageInputTokens > 0 {
 			dst.ImageInputTokens = parsed.ImageInputTokens
 		}
+		if parsed.ImageCacheReadTokens > 0 {
+			dst.ImageCacheReadTokens = parsed.ImageCacheReadTokens
+		}
+		if parsed.AudioInputTokens > 0 {
+			dst.AudioInputTokens = parsed.AudioInputTokens
+		}
+		if parsed.AudioCacheReadTokens > 0 {
+			dst.AudioCacheReadTokens = parsed.AudioCacheReadTokens
+		}
 		if parsed.ImageOutputTokens > 0 {
 			dst.ImageOutputTokens = parsed.ImageOutputTokens
+		}
+		if parsed.AudioOutputTokens > 0 {
+			dst.AudioOutputTokens = parsed.AudioOutputTokens
 		}
 	}
 }

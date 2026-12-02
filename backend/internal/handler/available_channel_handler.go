@@ -79,6 +79,9 @@ type userSupportedModelPricing struct {
 	ReasoningEffortMultipliers map[string]float64       `json:"reasoning_effort_multipliers,omitempty"`
 	ImageInputPrice            *float64                 `json:"image_input_price"`
 	ImageOutputPrice           *float64                 `json:"image_output_price"`
+	ImageCacheReadPrice        *float64                 `json:"image_cache_read_price"`
+	AudioInputPrice            *float64                 `json:"audio_input_price"`
+	AudioOutputPrice           *float64                 `json:"audio_output_price"`
 	PerRequestPrice            *float64                 `json:"per_request_price"`
 	Intervals                  []userPricingIntervalDTO `json:"intervals"`
 }
@@ -358,6 +361,9 @@ func toUserPricing(p *service.ChannelModelPricing) *userSupportedModelPricing {
 		ReasoningEffortMultipliers: p.ReasoningEffortMultipliers,
 		ImageInputPrice:            p.ImageInputPrice,
 		ImageOutputPrice:           p.ImageOutputPrice,
+		ImageCacheReadPrice:        p.ImageCacheReadPrice,
+		AudioInputPrice:            p.AudioInputPrice,
+		AudioOutputPrice:           p.AudioOutputPrice,
 		PerRequestPrice:            p.PerRequestPrice,
 		Intervals:                  intervals,
 	}

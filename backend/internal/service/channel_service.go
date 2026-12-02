@@ -810,6 +810,9 @@ func checkPricesNotNegative(p ChannelModelPricing) error {
 		{"cache_read_price", p.CacheReadPrice},
 		{"image_input_price", p.ImageInputPrice},
 		{"image_output_price", p.ImageOutputPrice},
+		{"image_cache_read_price", p.ImageCacheReadPrice},
+		{"audio_input_price", p.AudioInputPrice},
+		{"audio_output_price", p.AudioOutputPrice},
 		{"per_request_price", p.PerRequestPrice},
 	}
 	for _, c := range checks {

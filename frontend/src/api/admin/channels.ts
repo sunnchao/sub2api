@@ -63,6 +63,9 @@ export interface ChannelModelPricing {
   reasoning_effort_multipliers?: Record<string, number> | null
   image_input_price: number | null
   image_output_price: number | null
+  image_cache_read_price?: number | null
+  audio_input_price?: number | null
+  audio_output_price?: number | null
   per_request_price: number | null
   intervals: PricingInterval[]
   time_pricing: ChannelTimePricing | null
@@ -191,6 +194,9 @@ export interface ModelDefaultPricing {
   cache_read_price?: number
   image_input_price?: number
   image_output_price?: number
+  image_cache_read_price?: number | null
+  audio_input_price?: number | null
+  audio_output_price?: number | null
   reasoning_effort_multipliers?: Record<string, number> | null
 }
 

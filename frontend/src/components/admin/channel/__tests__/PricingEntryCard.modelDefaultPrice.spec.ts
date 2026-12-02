@@ -29,6 +29,9 @@ function createEntry(models: string[] = []): PricingFormEntry {
     reasoning_effort_multipliers: null,
     image_input_price: null,
     image_output_price: null,
+    image_cache_read_price: null,
+    audio_input_price: null,
+    audio_output_price: null,
     per_request_price: null,
     intervals: [],
     time_pricing: {
@@ -160,5 +163,38 @@ describe('PricingEntryCard default price auto-fill', () => {
     for (const emitted of emittedEntries(wrapper)) {
       expect(emitted.input_price).toBe('1.5')
     }
+  })
+
+  it('auto-fills image cache read and audio prices when present and leaves absent fields null', async () => {
+    getModelDefaultPricing.mockResolvedValueOnce({
+      found: true,
+      input_price: 5e-6,
+      output_price: 20e-6,
+      image_input_price: 8e-6,
+      image_output_price: 32e-6,
+      image_cache_read_price: 2e-6,
+      audio_input_price: 40e-6,
+      audio_output_price: null,
+    })
+    const wrapper = addModels(createEntry(), ['gpt-multimodal'])
+    await wrapper.setProps({ entry: createEntry(['gpt-multimodal']) })
+    await flushPromises()
+
+    expect(emittedEntries(wrapper).at(-1)).toMatchObject({
+      input_price: 5,
+      output_price: 20,
+      image_input_price: 8,
+      image_output_price: 32,
+      image_cache_read_price: 2,
+      audio_input_price: 40,
+      audio_output_price: null,
+    })
+  })
+
+  it('does not auto-fill when an audio or image cache price is already set', async () => {
+    const entry = { ...createEntry(['gpt-audio']), audio_input_price: 25 }
+    addModels(entry, ['gpt-audio', 'gpt-audio-2'])
+    await flushPromises()
+    expect(getModelDefaultPricing).not.toHaveBeenCalled()
   })
 })

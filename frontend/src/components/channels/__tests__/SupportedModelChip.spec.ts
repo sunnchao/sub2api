@@ -106,4 +106,57 @@ describe('SupportedModelChip', () => {
     expect(document.body.textContent).toContain('$20 / $75')
     wrapper.unmount()
   })
+
+  it.each(['availableChannels.pricing', 'admin.availableChannels.pricing'])(
+    'shows image_cache_read, audio_input, and audio_output rows only when > 0 using %s',
+    async (pricingKeyPrefix) => {
+      const wrapper = mount(SupportedModelChip, {
+        attachTo: document.body,
+        props: {
+          pricingKeyPrefix,
+          model: {
+            name: 'gemini-audio-test',
+            platform: 'gemini',
+            pricing: {
+              billing_mode: 'token',
+              input_price: 1e-6,
+              output_price: 2e-6,
+              cache_write_price: null,
+              cache_read_price: 0.25e-6,
+              image_input_price: 3e-6,
+              image_output_price: 10e-6,
+              image_cache_read_price: 0.75e-6,
+              audio_input_price: 8e-6,
+              audio_output_price: 24e-6,
+              per_request_price: null,
+              intervals: [],
+            }
+          }
+        }
+      })
+      try {
+        await wrapper.find('[tabindex="0"]').trigger('mouseenter')
+        await nextTick()
+        const tooltipText = document.body.querySelector('[role="tooltip"]')?.textContent ?? ''
+        expect(tooltipText).toContain(`${pricingKeyPrefix}.imageCacheReadPrice`)
+        expect(tooltipText).toContain('$0.75')
+        expect(tooltipText).toContain(`${pricingKeyPrefix}.audioInputPrice`)
+        expect(tooltipText).toContain('$8')
+        expect(tooltipText).toContain(`${pricingKeyPrefix}.audioOutputPrice`)
+        expect(tooltipText).toContain('$24')
+
+        const model = wrapper.props('model')
+        await wrapper.setProps({
+          model: { ...model, pricing: { ...model.pricing!, image_cache_read_price: 0, audio_input_price: null, audio_output_price: 0 } }
+        })
+        await nextTick()
+        const updatedText = document.body.querySelector('[role="tooltip"]')?.textContent ?? ''
+        expect(updatedText).not.toContain(`${pricingKeyPrefix}.imageCacheReadPrice`)
+        expect(updatedText).not.toContain(`${pricingKeyPrefix}.audioInputPrice`)
+        expect(updatedText).not.toContain(`${pricingKeyPrefix}.audioOutputPrice`)
+      } finally {
+        wrapper.unmount()
+      }
+    }
+  )
 })

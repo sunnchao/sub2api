@@ -83,6 +83,22 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireColumn(t, tx, "usage_logs", "video_duration_seconds", "integer", 0, true)
 	requireColumn(t, tx, "usage_logs", "upstream_response_model", "character varying", 200, true)
 	requireColumn(t, tx, "usage_logs", "upstream_model_mismatch", "boolean", 0, true)
+	requireColumn(t, tx, "usage_logs", "image_cache_read_tokens", "integer", 0, false)
+	requireColumn(t, tx, "usage_logs", "image_cache_read_cost", "numeric", 0, false)
+	requireColumn(t, tx, "usage_logs", "audio_input_tokens", "integer", 0, false)
+	requireColumn(t, tx, "usage_logs", "audio_input_cost", "numeric", 0, false)
+	requireColumn(t, tx, "usage_logs", "audio_output_tokens", "integer", 0, false)
+	requireColumn(t, tx, "usage_logs", "audio_output_cost", "numeric", 0, false)
+
+	// channel_model_pricing & channel_account_stats_model_pricing: multimodal price columns
+	requireColumn(t, tx, "channel_model_pricing", "image_input_price", "numeric", 0, true)
+	requireColumn(t, tx, "channel_model_pricing", "image_cache_read_price", "numeric", 0, true)
+	requireColumn(t, tx, "channel_model_pricing", "audio_input_price", "numeric", 0, true)
+	requireColumn(t, tx, "channel_model_pricing", "audio_output_price", "numeric", 0, true)
+	requireColumn(t, tx, "channel_account_stats_model_pricing", "image_input_price", "numeric", 0, true)
+	requireColumn(t, tx, "channel_account_stats_model_pricing", "image_cache_read_price", "numeric", 0, true)
+	requireColumn(t, tx, "channel_account_stats_model_pricing", "audio_input_price", "numeric", 0, true)
+	requireColumn(t, tx, "channel_account_stats_model_pricing", "audio_output_price", "numeric", 0, true)
 	requireIndex(t, tx, "usage_logs", usageLogsUpstreamModelMismatchIndex)
 
 	var mismatchIndexDef string

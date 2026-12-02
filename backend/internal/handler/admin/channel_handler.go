@@ -78,6 +78,9 @@ type channelModelPricingRequest struct {
 	ReasoningEffortMultipliers map[string]float64         `json:"reasoning_effort_multipliers"`
 	ImageInputPrice            *float64                   `json:"image_input_price" binding:"omitempty,min=0"`
 	ImageOutputPrice           *float64                   `json:"image_output_price" binding:"omitempty,min=0"`
+	ImageCacheReadPrice        *float64                   `json:"image_cache_read_price" binding:"omitempty,min=0"`
+	AudioInputPrice            *float64                   `json:"audio_input_price" binding:"omitempty,min=0"`
+	AudioOutputPrice           *float64                   `json:"audio_output_price" binding:"omitempty,min=0"`
 	PerRequestPrice            *float64                   `json:"per_request_price" binding:"omitempty,min=0"`
 	Intervals                  []pricingIntervalRequest   `json:"intervals"`
 	TimePricing                *channelTimePricingRequest `json:"time_pricing"`
@@ -162,6 +165,9 @@ type channelModelPricingResponse struct {
 	ReasoningEffortMultipliers map[string]float64          `json:"reasoning_effort_multipliers"`
 	ImageInputPrice            *float64                    `json:"image_input_price"`
 	ImageOutputPrice           *float64                    `json:"image_output_price"`
+	ImageCacheReadPrice        *float64                    `json:"image_cache_read_price"`
+	AudioInputPrice            *float64                    `json:"audio_input_price"`
+	AudioOutputPrice           *float64                    `json:"audio_output_price"`
 	PerRequestPrice            *float64                    `json:"per_request_price"`
 	Intervals                  []pricingIntervalResponse   `json:"intervals"`
 	TimePricing                *channelTimePricingResponse `json:"time_pricing"`
@@ -302,6 +308,9 @@ func pricingToResponse(p *service.ChannelModelPricing) channelModelPricingRespon
 		ReasoningEffortMultipliers: p.ReasoningEffortMultipliers,
 		ImageInputPrice:            p.ImageInputPrice,
 		ImageOutputPrice:           p.ImageOutputPrice,
+		ImageCacheReadPrice:        p.ImageCacheReadPrice,
+		AudioInputPrice:            p.AudioInputPrice,
+		AudioOutputPrice:           p.AudioOutputPrice,
 		PerRequestPrice:            p.PerRequestPrice,
 		Intervals:                  intervals,
 		TimePricing:                timePricingToResponse(p.TimePricing),
@@ -410,6 +419,9 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 			ReasoningEffortMultipliers: r.ReasoningEffortMultipliers,
 			ImageInputPrice:            r.ImageInputPrice,
 			ImageOutputPrice:           r.ImageOutputPrice,
+			ImageCacheReadPrice:        r.ImageCacheReadPrice,
+			AudioInputPrice:            r.AudioInputPrice,
+			AudioOutputPrice:           r.AudioOutputPrice,
 			PerRequestPrice:            r.PerRequestPrice,
 			Intervals:                  intervals,
 			TimePricing:                timePricingRequestToService(r.TimePricing),
@@ -661,6 +673,12 @@ func (h *ChannelHandler) GetModelDefaultPricing(c *gin.Context) {
 		cacheWrite1hPrice = &pricing.CacheCreation1hPrice
 	}
 
+	var imageCacheReadPrice *float64
+	if pricing.ImageCacheReadPriceExplicit || pricing.ImageCacheReadPricePerToken > 0 {
+		v := pricing.ImageCacheReadPricePerToken
+		imageCacheReadPrice = &v
+	}
+
 	response.Success(c, gin.H{
 		"found":                        true,
 		"input_price":                  pricing.InputPricePerToken,
@@ -672,6 +690,9 @@ func (h *ChannelHandler) GetModelDefaultPricing(c *gin.Context) {
 		"reasoning_effort_multipliers": pricing.ReasoningEffortMultipliers,
 		"image_input_price":            pricing.ImageInputPricePerToken,
 		"image_output_price":           pricing.ImageOutputPricePerToken,
+		"image_cache_read_price":       imageCacheReadPrice,
+		"audio_input_price":            pricing.AudioInputPricePerToken,
+		"audio_output_price":           pricing.AudioOutputPricePerToken,
 	})
 }
 

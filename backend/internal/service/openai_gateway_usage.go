@@ -156,10 +156,18 @@ func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
 	if creationTokens <= 0 {
 		creationTokens = max(usage.CacheCreation5mTokens, 0) + max(usage.CacheCreation1hTokens, 0)
 	}
+	uncachedInput := max(usage.InputTokens-usage.CacheReadInputTokens-creationTokens, 0)
+	uncachedImage := min(max(usage.ImageInputTokens-usage.ImageCacheReadTokens, 0), uncachedInput)
+	uncachedAudio := min(max(usage.AudioInputTokens-usage.AudioCacheReadTokens, 0), max(uncachedInput-uncachedImage, 0))
+	imageCacheRead := min(max(usage.ImageCacheReadTokens, 0), max(usage.CacheReadInputTokens, 0))
+	audioCacheRead := min(max(usage.AudioCacheReadTokens, 0), max(usage.CacheReadInputTokens-imageCacheRead, 0))
+	audioOutput := min(max(usage.AudioOutputTokens, 0), max(usage.OutputTokens-max(usage.ImageOutputTokens, 0), 0))
 	tokens := UsageTokens{
-		InputTokens:            max(usage.InputTokens-usage.CacheReadInputTokens-creationTokens, 0),
-		ImageInputTokens:       max(usage.ImageInputTokens-usage.ImageCacheReadTokens, 0),
-		ImageCacheReadTokens:   usage.ImageCacheReadTokens,
+		InputTokens:            uncachedInput,
+		ImageInputTokens:       uncachedImage,
+		ImageCacheReadTokens:   imageCacheRead,
+		AudioInputTokens:       uncachedAudio,
+		AudioCacheReadTokens:   audioCacheRead,
 		OutputTokens:           usage.OutputTokens,
 		CacheCreationTokens:    creationTokens,
 		CacheCreation5mTokens:  usage.CacheCreation5mTokens,
@@ -168,6 +176,7 @@ func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
 		CacheCreation12hTokens: usage.CacheCreation12hInputTokens,
 		CacheReadTokens:        usage.CacheReadInputTokens,
 		ImageOutputTokens:      usage.ImageOutputTokens,
+		AudioOutputTokens:      audioOutput,
 	}
 	return tokens
 }
@@ -413,8 +422,11 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		CacheCreation30mTokens:   result.Usage.CacheCreation30mInputTokens,
 		CacheCreation12hTokens:   result.Usage.CacheCreation12hInputTokens,
 		CacheReadTokens:          result.Usage.CacheReadInputTokens,
-		ImageInputTokens:         result.Usage.ImageInputTokens,
+		ImageInputTokens:         tokens.ImageInputTokens,
+		ImageCacheReadTokens:     tokens.ImageCacheReadTokens,
+		AudioInputTokens:         tokens.AudioInputTokens,
 		ImageOutputTokens:        result.Usage.ImageOutputTokens,
+		AudioOutputTokens:        tokens.AudioOutputTokens,
 		ImageCount:               result.ImageCount,
 		ImageSize:                optionalTrimmedStringPtr(result.ImageSize),
 		ImageInputSize:           optionalTrimmedStringPtr(result.ImageInputSize),
@@ -433,10 +445,13 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if cost != nil {
 		usageLog.InputCost = cost.InputCost
 		usageLog.ImageInputCost = cost.ImageInputCost
+		usageLog.AudioInputCost = cost.AudioInputCost
 		usageLog.OutputCost = cost.OutputCost
 		usageLog.ImageOutputCost = cost.ImageOutputCost
+		usageLog.AudioOutputCost = cost.AudioOutputCost
 		usageLog.CacheCreationCost = cost.CacheCreationCost
 		usageLog.CacheReadCost = cost.CacheReadCost
+		usageLog.ImageCacheReadCost = cost.ImageCacheReadCost
 		usageLog.TotalCost = cost.TotalCost
 		usageLog.ActualCost = cost.ActualCost
 		usageLog.LongContextBillingApplied = cost.LongContextBillingApplied

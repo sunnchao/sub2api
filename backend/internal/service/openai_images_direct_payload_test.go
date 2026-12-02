@@ -75,8 +75,10 @@ func TestCodexDirectImagesPricingAndUsage(t *testing.T) {
 	cost := (&BillingService{}).computeTokenBreakdown(price, tokens, 1, "", false)
 	require.InDelta(t, 10*5e-6, cost.InputCost, 1e-12)
 	require.InDelta(t, 40*8e-6, cost.ImageInputCost, 1e-12)
-	require.InDelta(t, 10*1.25e-6+40*2e-6, cost.CacheReadCost, 1e-12)
+	require.InDelta(t, 10*1.25e-6, cost.CacheReadCost, 1e-12)
+	require.InDelta(t, 40*2e-6, cost.ImageCacheReadCost, 1e-12)
 	require.InDelta(t, 200*30e-6, cost.ImageOutputCost, 1e-12)
+	require.InDelta(t, 10*5e-6+40*8e-6+10*1.25e-6+40*2e-6+200*30e-6, cost.TotalCost, 1e-12)
 	unknown, _ := codexDirectImagesUsage([]byte(`{"usage":{"input_tokens":100,"input_tokens_details":{"image_tokens":80,"cached_tokens":50},"output_tokens":200}}`))
 	require.Zero(t, unknown.ImageCacheReadTokens, "不能根据总缓存量推测图片缓存占比")
 }

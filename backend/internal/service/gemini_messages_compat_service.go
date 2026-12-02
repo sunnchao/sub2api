@@ -3101,6 +3101,56 @@ func isValidBase64(data string) bool {
 	return err == nil
 }
 
+type geminiModalityTokenCounts struct {
+	present bool
+	image   int
+	audio   int
+	other   int
+	valid   bool
+}
+
+func (c geminiModalityTokenCounts) total() int {
+	return c.image + c.audio + c.other
+}
+
+func extractGeminiModalityTokens(details gjson.Result) geminiModalityTokenCounts {
+	if !details.Exists() || !details.IsArray() {
+		return geminiModalityTokenCounts{}
+	}
+	var counts geminiModalityTokenCounts
+	counts.valid = true
+	details.ForEach(func(_, detail gjson.Result) bool {
+		if !detail.IsObject() {
+			counts.valid = false
+			return false
+		}
+		tcResult := detail.Get("tokenCount")
+		if !tcResult.Exists() || tcResult.Type != gjson.Number {
+			counts.valid = false
+			return false
+		}
+		tc := int(tcResult.Int())
+		if tc < 0 {
+			counts.valid = false
+			return false
+		}
+		counts.present = true
+		switch strings.ToUpper(strings.TrimSpace(detail.Get("modality").String())) {
+		case "IMAGE":
+			counts.image += tc
+		case "AUDIO":
+			counts.audio += tc
+		default:
+			counts.other += tc
+		}
+		return true
+	})
+	if !counts.present {
+		counts.valid = false
+	}
+	return counts
+}
+
 func extractGeminiUsage(data []byte) *ClaudeUsage {
 	usage := gjson.GetBytes(data, "usageMetadata")
 	if !usage.IsObject() {
@@ -3111,14 +3161,25 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 	cached := usage.Get("cachedContentTokenCount")
 	thoughts := usage.Get("thoughtsTokenCount")
 
-	// 从 candidatesTokensDetails 提取 IMAGE 模态 token 数
-	var imageTokens gjson.Result
+	// 从 candidatesTokensDetails 提取 IMAGE / AUDIO 模态 token 数
+	var imageOutputTokens int
+	var audioOutputTokens int
+	var imageOutputPresent bool
+	var audioOutputPresent bool
 	candidateDetails := usage.Get("candidatesTokensDetails")
 	if candidateDetails.Exists() {
 		candidateDetails.ForEach(func(_, detail gjson.Result) bool {
-			if detail.Get("modality").String() == "IMAGE" {
-				imageTokens = detail.Get("tokenCount")
-				return false
+			tc := detail.Get("tokenCount")
+			if tc.Type == gjson.Null {
+				return true
+			}
+			switch strings.ToUpper(strings.TrimSpace(detail.Get("modality").String())) {
+			case "IMAGE":
+				imageOutputTokens += max(int(tc.Int()), 0)
+				imageOutputPresent = true
+			case "AUDIO":
+				audioOutputTokens += max(int(tc.Int()), 0)
+				audioOutputPresent = true
 			}
 			return true
 		})
@@ -3127,19 +3188,53 @@ func extractGeminiUsage(data []byte) *ClaudeUsage {
 	// A frame without usage counters must not replace usage already seen in the stream.
 	// Explicit zeroes are valid counters.
 	if prompt.Type == gjson.Null && cand.Type == gjson.Null && cached.Type == gjson.Null &&
-		thoughts.Type == gjson.Null && imageTokens.Type == gjson.Null {
+		thoughts.Type == gjson.Null && !imageOutputPresent && !audioOutputPresent {
 		return nil
 	}
 
 	// 注意：Gemini 的 promptTokenCount 包含 cachedContentTokenCount，
 	// 但 Claude 的 input_tokens 不包含 cache_read_input_tokens，需要减去。
 	// prompt 被拦截时上游可能只报 cachedContentTokenCount，差值下限为 0。
-	cacheReadTokens := int(cached.Int())
+	promptTotal := max(int(prompt.Int()), 0)
+	cacheReadTokens := max(int(cached.Int()), 0)
+	promptDetails := extractGeminiModalityTokens(usage.Get("promptTokensDetails"))
+	cacheDetails := extractGeminiModalityTokens(usage.Get("cacheTokensDetails"))
+
+	var imageInputTokens, audioInputTokens, imageCacheReadTokens, audioCacheReadTokens int
+	cacheDetailsContradicted := cacheDetails.present && (!cached.Exists() || !cacheDetails.valid || cacheDetails.total() != cacheReadTokens)
+	promptDetailsContradicted := promptDetails.present && (!prompt.Exists() || !promptDetails.valid || promptDetails.total() != promptTotal)
+	if !cacheDetailsContradicted {
+		if cacheDetails.present {
+			imageCacheReadTokens = cacheDetails.image
+			audioCacheReadTokens = cacheDetails.audio
+		}
+		if promptDetails.present && !promptDetailsContradicted {
+			otherCached := cacheReadTokens
+			if cacheDetails.present {
+				otherCached = cacheDetails.other
+			}
+			imgIn := promptDetails.image - imageCacheReadTokens
+			audIn := promptDetails.audio - audioCacheReadTokens
+			if imgIn >= 0 && audIn >= 0 && promptDetails.other >= otherCached {
+				imageInputTokens = imgIn
+				audioInputTokens = audIn
+			} else {
+				imageCacheReadTokens = 0
+				audioCacheReadTokens = 0
+			}
+		}
+	}
+
 	return &ClaudeUsage{
-		InputTokens:          max(int(prompt.Int())-cacheReadTokens, 0),
+		InputTokens:          max(promptTotal-cacheReadTokens, 0),
+		ImageInputTokens:     imageInputTokens,
+		ImageCacheReadTokens: imageCacheReadTokens,
+		AudioInputTokens:     audioInputTokens,
+		AudioCacheReadTokens: audioCacheReadTokens,
 		OutputTokens:         int(cand.Int() + thoughts.Int()),
 		CacheReadInputTokens: cacheReadTokens,
-		ImageOutputTokens:    int(imageTokens.Int()),
+		ImageOutputTokens:    imageOutputTokens,
+		AudioOutputTokens:    audioOutputTokens,
 	}
 }
 

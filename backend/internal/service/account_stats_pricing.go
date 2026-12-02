@@ -231,14 +231,39 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 	if len(pricing.Intervals) > 0 {
 		totalTokens := tokens.InputTokens + tokens.OutputTokens + tokens.CacheCreationTokens + tokens.CacheReadTokens
 		if iv := FindMatchingInterval(pricing.Intervals, totalTokens); iv != nil {
+			pickIntervalPrice := func(ivPrice, basePrice, mult *float64) *float64 {
+				if ivPrice != nil {
+					return ivPrice
+				}
+				if mult != nil {
+					return scaleFloat64Ptr(basePrice, *mult)
+				}
+				return basePrice
+			}
 			p = &ChannelModelPricing{
-				InputPrice:         iv.InputPrice,
-				OutputPrice:        iv.OutputPrice,
-				CacheWritePrice:    iv.CacheWritePrice,
-				CacheWrite1hPrice:  iv.CacheWrite1hPrice,
-				CacheWrite12hPrice: iv.CacheWrite12hPrice,
-				CacheReadPrice:     iv.CacheReadPrice,
-				PerRequestPrice:    iv.PerRequestPrice,
+				InputPrice:          pickIntervalPrice(iv.InputPrice, pricing.InputPrice, iv.InputMultiplier),
+				OutputPrice:         pickIntervalPrice(iv.OutputPrice, pricing.OutputPrice, iv.OutputMultiplier),
+				CacheWritePrice:     pickIntervalPrice(iv.CacheWritePrice, pricing.CacheWritePrice, iv.CacheWriteMultiplier),
+				CacheWrite1hPrice:   pickIntervalPrice(iv.CacheWrite1hPrice, pricing.CacheWrite1hPrice, iv.CacheWriteMultiplier),
+				CacheWrite12hPrice:  pickIntervalPrice(iv.CacheWrite12hPrice, pricing.CacheWrite12hPrice, iv.CacheWriteMultiplier),
+				CacheReadPrice:      pickIntervalPrice(iv.CacheReadPrice, pricing.CacheReadPrice, iv.CacheReadMultiplier),
+				PerRequestPrice:     iv.PerRequestPrice,
+				ImageInputPrice:     pricing.ImageInputPrice,
+				ImageOutputPrice:    pricing.ImageOutputPrice,
+				ImageCacheReadPrice: pricing.ImageCacheReadPrice,
+				AudioInputPrice:     pricing.AudioInputPrice,
+				AudioOutputPrice:    pricing.AudioOutputPrice,
+			}
+			if iv.InputPrice == nil && iv.InputMultiplier != nil {
+				p.ImageInputPrice = scaleFloat64Ptr(pricing.ImageInputPrice, *iv.InputMultiplier)
+				p.AudioInputPrice = scaleFloat64Ptr(pricing.AudioInputPrice, *iv.InputMultiplier)
+			}
+			if iv.OutputPrice == nil && iv.OutputMultiplier != nil {
+				p.ImageOutputPrice = scaleFloat64Ptr(pricing.ImageOutputPrice, *iv.OutputMultiplier)
+				p.AudioOutputPrice = scaleFloat64Ptr(pricing.AudioOutputPrice, *iv.OutputMultiplier)
+			}
+			if iv.CacheReadPrice == nil && iv.CacheReadMultiplier != nil {
+				p.ImageCacheReadPrice = scaleFloat64Ptr(pricing.ImageCacheReadPrice, *iv.CacheReadMultiplier)
 			}
 		}
 	}
@@ -247,6 +272,12 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 			return 0
 		}
 		return *ptr
+	}
+	derefOrFallback := func(ptr, fallback *float64) float64 {
+		if ptr != nil {
+			return *ptr
+		}
+		return deref(fallback)
 	}
 	cacheCreationCost := float64(tokens.CacheCreationTokens) * deref(p.CacheWritePrice)
 	if p.CacheWrite1hPrice != nil {
@@ -259,11 +290,32 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 	if cost, ok := openAICacheCreationTTLCost(tokens, deref(p.CacheWritePrice), p.CacheWrite12hPrice); ok {
 		cacheCreationCost = cost
 	}
-	cost := float64(tokens.InputTokens)*deref(p.InputPrice) +
-		float64(tokens.OutputTokens)*deref(p.OutputPrice) +
+
+	nonImageInput := max(tokens.InputTokens, 0)
+	imageIn := min(max(tokens.ImageInputTokens, 0), nonImageInput)
+	remIn := nonImageInput - imageIn
+	audioIn := min(max(tokens.AudioInputTokens, 0), remIn)
+	textIn := remIn - audioIn
+
+	nonImageOutput := max(tokens.OutputTokens, 0)
+	imageOut := min(max(tokens.ImageOutputTokens, 0), nonImageOutput)
+	remOut := nonImageOutput - imageOut
+	audioOut := min(max(tokens.AudioOutputTokens, 0), remOut)
+	textOut := remOut - audioOut
+
+	nonImageCacheRead := max(tokens.CacheReadTokens, 0)
+	imageCacheRead := min(max(tokens.ImageCacheReadTokens, 0), nonImageCacheRead)
+	textCacheRead := nonImageCacheRead - imageCacheRead
+
+	cost := float64(textIn)*deref(p.InputPrice) +
+		float64(imageIn)*derefOrFallback(p.ImageInputPrice, p.InputPrice) +
+		float64(audioIn)*derefOrFallback(p.AudioInputPrice, p.InputPrice) +
+		float64(textOut)*deref(p.OutputPrice) +
+		float64(imageOut)*derefOrFallback(p.ImageOutputPrice, p.OutputPrice) +
+		float64(audioOut)*derefOrFallback(p.AudioOutputPrice, p.OutputPrice) +
 		cacheCreationCost +
-		float64(tokens.CacheReadTokens)*deref(p.CacheReadPrice) +
-		float64(tokens.ImageOutputTokens)*deref(p.ImageOutputPrice)
+		float64(textCacheRead)*deref(p.CacheReadPrice) +
+		float64(imageCacheRead)*derefOrFallback(p.ImageCacheReadPrice, p.CacheReadPrice)
 	if cost <= 0 {
 		return nil
 	}

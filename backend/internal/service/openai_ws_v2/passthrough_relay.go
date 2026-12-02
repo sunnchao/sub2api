@@ -27,7 +27,11 @@ type FrameConn interface {
 type Usage struct {
 	InputTokens              int
 	ImageInputTokens         int
+	ImageCacheReadTokens     int
+	AudioInputTokens         int
+	AudioCacheReadTokens     int
 	OutputTokens             int
+	AudioOutputTokens        int
 	CacheCreationInputTokens int
 	CacheReadInputTokens     int
 	ImageOutputTokens        int
@@ -1122,6 +1126,14 @@ func parseUsageAndAccumulate(
 	if imageInputTokens <= 0 {
 		imageInputTokens = usageResult.Get("prompt_tokens_details.image_tokens").Int()
 	}
+	audioInputTokens := openAIFirstPositiveInt(
+		usageResult.Get("input_tokens_details.audio_tokens"),
+		usageResult.Get("prompt_tokens_details.audio_tokens"),
+	)
+	audioOutputTokens := openAIFirstPositiveInt(
+		usageResult.Get("output_tokens_details.audio_tokens"),
+		usageResult.Get("completion_tokens_details.audio_tokens"),
+	)
 	// 与 HTTP Responses 同口径：usage 缺图片计数时由托管工具 tool_usage.image_gen 回填。
 	imageGen := gjson.GetBytes(message, "response.tool_usage.image_gen")
 	if !imageGen.Exists() {
@@ -1155,10 +1167,24 @@ func parseUsageAndAccumulate(
 			int64(inputTokens), int64(outputTokens), usageResult.Get("total_tokens").Int(), reasoningTokens,
 		))
 	}
+	imageCacheReadTokens := min(
+		openAICachedModalityTokensFromUsage(usageResult, "image_tokens"),
+		max(int(imageInputTokens), 0),
+		max(cachedTokens, 0),
+	)
+	audioCacheReadTokens := min(
+		openAICachedModalityTokensFromUsage(usageResult, "audio_tokens"),
+		max(audioInputTokens, 0),
+		max(cachedTokens-imageCacheReadTokens, 0),
+	)
 	parsedUsage := Usage{
 		InputTokens:              inputTokens,
 		ImageInputTokens:         int(imageInputTokens),
+		ImageCacheReadTokens:     imageCacheReadTokens,
+		AudioInputTokens:         audioInputTokens,
+		AudioCacheReadTokens:     audioCacheReadTokens,
 		OutputTokens:             outputTokens,
+		AudioOutputTokens:        audioOutputTokens,
 		CacheCreationInputTokens: openAICacheCreationTokensFromUsage(usageResult),
 		CacheReadInputTokens:     cachedTokens,
 		ImageOutputTokens:        int(imageTokens),
@@ -1178,7 +1204,9 @@ func parseUsageAndAccumulate(
 func relayUsageHasTokens(usage Usage) bool {
 	return usage.InputTokens > 0 || usage.OutputTokens > 0 ||
 		usage.CacheCreationInputTokens > 0 || usage.CacheReadInputTokens > 0 ||
-		usage.ImageInputTokens > 0 || usage.ImageOutputTokens > 0
+		usage.ImageInputTokens > 0 || usage.ImageOutputTokens > 0 ||
+		usage.ImageCacheReadTokens > 0 || usage.AudioInputTokens > 0 ||
+		usage.AudioCacheReadTokens > 0 || usage.AudioOutputTokens > 0
 }
 
 func mergeRelayUsageNonZero(dst *Usage, src Usage) {
@@ -1200,8 +1228,20 @@ func mergeRelayUsageNonZero(dst *Usage, src Usage) {
 	if src.ImageInputTokens > 0 {
 		dst.ImageInputTokens = src.ImageInputTokens
 	}
+	if src.ImageCacheReadTokens > 0 {
+		dst.ImageCacheReadTokens = src.ImageCacheReadTokens
+	}
+	if src.AudioInputTokens > 0 {
+		dst.AudioInputTokens = src.AudioInputTokens
+	}
+	if src.AudioCacheReadTokens > 0 {
+		dst.AudioCacheReadTokens = src.AudioCacheReadTokens
+	}
 	if src.ImageOutputTokens > 0 {
 		dst.ImageOutputTokens = src.ImageOutputTokens
+	}
+	if src.AudioOutputTokens > 0 {
+		dst.AudioOutputTokens = src.AudioOutputTokens
 	}
 }
 
@@ -1212,12 +1252,35 @@ func finalizeRelayTurnUsage(state *relayState) Usage {
 	turnUsage := state.turnUsage
 	state.usage.InputTokens += turnUsage.InputTokens
 	state.usage.ImageInputTokens += turnUsage.ImageInputTokens
+	state.usage.ImageCacheReadTokens += turnUsage.ImageCacheReadTokens
+	state.usage.AudioInputTokens += turnUsage.AudioInputTokens
+	state.usage.AudioCacheReadTokens += turnUsage.AudioCacheReadTokens
 	state.usage.OutputTokens += turnUsage.OutputTokens
+	state.usage.AudioOutputTokens += turnUsage.AudioOutputTokens
 	state.usage.CacheCreationInputTokens += turnUsage.CacheCreationInputTokens
 	state.usage.CacheReadInputTokens += turnUsage.CacheReadInputTokens
 	state.usage.ImageOutputTokens += turnUsage.ImageOutputTokens
 	state.turnUsage = Usage{}
 	return turnUsage
+}
+
+func openAIFirstPositiveInt(values ...gjson.Result) int {
+	for _, val := range values {
+		if n := int(val.Int()); n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+func openAICachedModalityTokensFromUsage(value gjson.Result, field string) int {
+	for _, path := range []string{"input_tokens_details.cached_tokens_details", "prompt_tokens_details.cached_tokens_details"} {
+		details := value.Get(path)
+		if details.IsObject() {
+			return max(int(details.Get(field).Int()), 0)
+		}
+	}
+	return 0
 }
 
 func parseUsageIntField(value gjson.Result, required bool) (int, bool) {

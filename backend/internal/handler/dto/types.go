@@ -675,10 +675,16 @@ type UsageLog struct {
 	ImageSize          *string        `json:"image_size"`
 	ImageInputSize     *string        `json:"image_input_size"`
 	ImageOutputSize    *string        `json:"image_output_size"`
-	ImageInputTokens   int            `json:"image_input_tokens"`
-	ImageInputCost     float64        `json:"image_input_cost"`
-	ImageOutputTokens  int            `json:"image_output_tokens"`
-	ImageOutputCost    float64        `json:"image_output_cost"`
+	ImageInputTokens     int            `json:"image_input_tokens"`
+	ImageInputCost       float64        `json:"image_input_cost"`
+	ImageCacheReadTokens int            `json:"image_cache_read_tokens"`
+	ImageCacheReadCost   float64        `json:"image_cache_read_cost"`
+	ImageOutputTokens    int            `json:"image_output_tokens"`
+	ImageOutputCost      float64        `json:"image_output_cost"`
+	AudioInputTokens     int            `json:"audio_input_tokens"`
+	AudioInputCost       float64        `json:"audio_input_cost"`
+	AudioOutputTokens    int            `json:"audio_output_tokens"`
+	AudioOutputCost      float64        `json:"audio_output_cost"`
 	ImageSizeSource    *string        `json:"image_size_source"`
 	ImageSizeBreakdown map[string]int `json:"image_size_breakdown"`
 	MediaType          *string        `json:"media_type"`

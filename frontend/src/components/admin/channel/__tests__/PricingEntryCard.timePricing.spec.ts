@@ -27,6 +27,9 @@ function createEntry(billingMode: PricingFormEntry['billing_mode'] = 'token'): P
     reasoning_effort_multipliers: null,
     image_input_price: null,
     image_output_price: null,
+    image_cache_read_price: null,
+    audio_input_price: null,
+    audio_output_price: null,
     per_request_price: null,
     intervals: [],
     time_pricing: {

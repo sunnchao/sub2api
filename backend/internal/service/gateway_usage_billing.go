@@ -978,6 +978,8 @@ func isCacheStorageOnlyResult(result *ForwardResult) bool {
 	u := result.Usage
 	return result.CacheStorageTokenHours > 0 && u.InputTokens == 0 && u.OutputTokens == 0 &&
 		u.CacheCreationInputTokens == 0 && u.CacheReadInputTokens == 0 && u.ImageOutputTokens == 0 &&
+		u.ImageInputTokens == 0 && u.ImageCacheReadTokens == 0 &&
+		u.AudioInputTokens == 0 && u.AudioCacheReadTokens == 0 && u.AudioOutputTokens == 0 &&
 		result.ImageCount == 0 && result.AudioUsage == nil && result.SearchCount == 0
 }
 
@@ -1217,9 +1219,14 @@ func (s *GatewayService) calculateImageCost(
 	}
 	if resolved != nil && resolved.Source == PricingSourceChannel {
 		tokens := UsageTokens{
-			InputTokens:       result.Usage.InputTokens,
-			OutputTokens:      result.Usage.OutputTokens,
-			ImageOutputTokens: result.Usage.ImageOutputTokens,
+			InputTokens:          result.Usage.InputTokens,
+			ImageInputTokens:     result.Usage.ImageInputTokens,
+			ImageCacheReadTokens: result.Usage.ImageCacheReadTokens,
+			AudioInputTokens:     result.Usage.AudioInputTokens,
+			AudioCacheReadTokens: result.Usage.AudioCacheReadTokens,
+			OutputTokens:         result.Usage.OutputTokens,
+			ImageOutputTokens:    result.Usage.ImageOutputTokens,
+			AudioOutputTokens:    result.Usage.AudioOutputTokens,
 		}
 		switch {
 		case resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage:
@@ -1279,12 +1286,17 @@ func (usage ClaudeUsage) billingUsageTokens() UsageTokens {
 	}
 	tokens := UsageTokens{
 		InputTokens:           usage.InputTokens,
+		ImageInputTokens:      usage.ImageInputTokens,
+		ImageCacheReadTokens:  usage.ImageCacheReadTokens,
+		AudioInputTokens:      usage.AudioInputTokens,
+		AudioCacheReadTokens:  usage.AudioCacheReadTokens,
 		OutputTokens:          usage.OutputTokens,
 		CacheCreationTokens:   creationTokens,
 		CacheReadTokens:       usage.CacheReadInputTokens,
 		CacheCreation5mTokens: usage.CacheCreation5mTokens,
 		CacheCreation1hTokens: usage.CacheCreation1hTokens,
 		ImageOutputTokens:     usage.ImageOutputTokens,
+		AudioOutputTokens:     usage.AudioOutputTokens,
 	}
 	return tokens
 }
@@ -1377,7 +1389,11 @@ func (s *GatewayService) buildRecordUsageLog(
 		CacheReadTokens:          result.Usage.CacheReadInputTokens,
 		CacheCreation5mTokens:    result.Usage.CacheCreation5mTokens,
 		CacheCreation1hTokens:    result.Usage.CacheCreation1hTokens,
+		ImageInputTokens:         result.Usage.ImageInputTokens,
+		ImageCacheReadTokens:     result.Usage.ImageCacheReadTokens,
+		AudioInputTokens:         result.Usage.AudioInputTokens,
 		ImageOutputTokens:        result.Usage.ImageOutputTokens,
+		AudioOutputTokens:        result.Usage.AudioOutputTokens,
 		RateMultiplier:           multiplier,
 		AccountRateMultiplier:    &accountRateMultiplier,
 		BillingType:              billingType,
@@ -1406,10 +1422,14 @@ func (s *GatewayService) buildRecordUsageLog(
 	}
 	if cost != nil {
 		usageLog.InputCost = cost.InputCost
+		usageLog.ImageInputCost = cost.ImageInputCost
+		usageLog.AudioInputCost = cost.AudioInputCost
 		usageLog.OutputCost = cost.OutputCost
 		usageLog.ImageOutputCost = cost.ImageOutputCost
+		usageLog.AudioOutputCost = cost.AudioOutputCost
 		usageLog.CacheCreationCost = cost.CacheCreationCost
 		usageLog.CacheReadCost = cost.CacheReadCost
+		usageLog.ImageCacheReadCost = cost.ImageCacheReadCost
 		usageLog.TotalCost = cost.TotalCost
 		usageLog.ActualCost = cost.ActualCost
 		usageLog.LongContextBillingApplied = cost.LongContextBillingApplied

@@ -157,10 +157,16 @@ type UsageLog struct {
 	CacheCreation30mTokens int `gorm:"column:cache_creation_30m_tokens"`
 	CacheCreation12hTokens int `gorm:"column:cache_creation_12h_tokens"`
 
-	ImageInputTokens  int
-	ImageInputCost    float64
-	ImageOutputTokens int
-	ImageOutputCost   float64
+	ImageInputTokens     int
+	ImageInputCost       float64
+	ImageCacheReadTokens int
+	ImageCacheReadCost   float64
+	ImageOutputTokens    int
+	ImageOutputCost      float64
+	AudioInputTokens     int
+	AudioInputCost       float64
+	AudioOutputTokens    int
+	AudioOutputCost      float64
 
 	InputCost                 float64
 	OutputCost                float64

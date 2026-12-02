@@ -262,14 +262,10 @@ func (r *ModelPricingResolver) applyTokenOverrides(chPricing *ChannelModelPricin
 	resolved.Intervals = filterValidIntervals(chPricing.Intervals)
 }
 
-// applyChannelImagePriceOverrides 应用渠道图片输入/输出价，规则与其他 token 字段一致：
-//   - 渠道填写了（含 0）：覆盖目录价。图片输出价同时标记 ImageOutputPriceExplicit，
-//     显式 0 表示图片输出免费，computeTokenBreakdown 不再回退文本输出价。
-//   - 渠道留空（nil）：沿用目录价（LiteLLM 价格表或内置兜底价）。目录也没有图片价时，
-//     computeTokenBreakdown 分别回退文本输入/输出价。
-//
-// 此前留空会被归零，图片输出还被标成显式 0：只建了空价卡的图片模型，图片输出
-// 一律按 0 计费，图片输入按文本价计费。
+// applyChannelImagePriceOverrides 应用渠道多模态（图片输入/输出/缓存、音频输入/输出）价，规则与其他 token 字段一致：
+//   - 渠道填写了（含 0）：覆盖目录价。显式 0 表示该模态免费，computeTokenBreakdown 不再回退普通文本/缓存价。
+//   - 渠道留空（nil）：沿用目录价（LiteLLM 价格表或内置兜底价）。目录也没有独立价时，
+//     computeTokenBreakdown 分别回退文本输入/输出/缓存读取价。
 func applyChannelImagePriceOverrides(chPricing *ChannelModelPricing, pricing *ModelPricing) {
 	if chPricing == nil || pricing == nil {
 		return
@@ -280,7 +276,52 @@ func applyChannelImagePriceOverrides(chPricing *ChannelModelPricing, pricing *Mo
 	}
 	if chPricing.ImageInputPrice != nil {
 		pricing.ImageInputPricePerToken = *chPricing.ImageInputPrice
+		pricing.ImageInputPriceExplicit = true
 	}
+	if chPricing.ImageCacheReadPrice != nil {
+		pricing.ImageCacheReadPricePerToken = *chPricing.ImageCacheReadPrice
+		pricing.ImageCacheReadPriceExplicit = true
+	}
+	if chPricing.AudioInputPrice != nil {
+		pricing.AudioInputPricePerTokenPriority = overrideAudioTierPrice(
+			pricing.AudioInputPricePerToken, pricing.AudioInputPricePerTokenPriority,
+			pricing.InputPricePerToken, pricing.InputPricePerTokenPriority,
+			*chPricing.AudioInputPrice,
+		)
+		pricing.AudioInputPricePerToken = cloneFloat64Ptr(chPricing.AudioInputPrice)
+	}
+	if chPricing.AudioOutputPrice != nil {
+		pricing.AudioOutputPricePerTokenPriority = overrideAudioTierPrice(
+			pricing.AudioOutputPricePerToken, pricing.AudioOutputPricePerTokenPriority,
+			pricing.OutputPricePerToken, pricing.OutputPricePerTokenPriority,
+			*chPricing.AudioOutputPrice,
+		)
+		pricing.AudioOutputPricePerToken = cloneFloat64Ptr(chPricing.AudioOutputPrice)
+	}
+}
+
+func scaleFloat64Ptr(price *float64, multiplier float64) *float64 {
+	if price == nil {
+		return nil
+	}
+	scaled := *price * multiplier
+	return &scaled
+}
+
+func overrideAudioTierPrice(
+	baseAudio, baseAudioTier *float64,
+	baseText, baseTextTier float64,
+	channelAudio float64,
+) *float64 {
+	if baseAudio != nil && *baseAudio > 0 && baseAudioTier != nil && *baseAudioTier > 0 {
+		p := channelAudio * (*baseAudioTier / *baseAudio)
+		return &p
+	}
+	if baseText > 0 && baseTextTier > 0 {
+		p := channelAudio * (baseTextTier / baseText)
+		return &p
+	}
+	return nil
 }
 
 // applyRequestTierOverrides 应用按次/图片模式的渠道覆盖
@@ -332,6 +373,8 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 	if base != nil {
 		*pricing = *base
 	}
+	// 区间不携带多模态价，先应用渠道级覆盖，后续区间倍率可以按同口径缩放。
+	applyChannelImagePriceOverrides(chPricing, pricing)
 	applyMultiplier := func(value float64, multiplier *float64) float64 {
 		if multiplier == nil {
 			return value
@@ -341,16 +384,34 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 	if iv.InputPrice != nil {
 		pricing.InputPricePerTokenPriority = channelTierOverridePrice(pricing.InputPricePerToken, pricing.InputPricePerTokenPriority, *iv.InputPrice)
 		pricing.InputPricePerToken = *iv.InputPrice
+		if chPricing == nil || chPricing.AudioInputPrice == nil {
+			pricing.AudioInputPricePerToken = nil
+			pricing.AudioInputPricePerTokenPriority = nil
+		}
 	} else if iv.InputMultiplier != nil {
 		pricing.InputPricePerToken = applyMultiplier(pricing.InputPricePerToken, iv.InputMultiplier)
 		pricing.InputPricePerTokenPriority = applyMultiplier(pricing.InputPricePerTokenPriority, iv.InputMultiplier)
+		pricing.AudioInputPricePerToken = scaleFloat64Ptr(pricing.AudioInputPricePerToken, *iv.InputMultiplier)
+		pricing.AudioInputPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioInputPricePerTokenPriority, *iv.InputMultiplier)
+		if pricing.ImageInputPricePerToken > 0 {
+			pricing.ImageInputPricePerToken = applyMultiplier(pricing.ImageInputPricePerToken, iv.InputMultiplier)
+		}
 	}
 	if iv.OutputPrice != nil {
 		pricing.OutputPricePerTokenPriority = channelTierOverridePrice(pricing.OutputPricePerToken, pricing.OutputPricePerTokenPriority, *iv.OutputPrice)
 		pricing.OutputPricePerToken = *iv.OutputPrice
+		if chPricing == nil || chPricing.AudioOutputPrice == nil {
+			pricing.AudioOutputPricePerToken = nil
+			pricing.AudioOutputPricePerTokenPriority = nil
+		}
 	} else if iv.OutputMultiplier != nil {
 		pricing.OutputPricePerToken = applyMultiplier(pricing.OutputPricePerToken, iv.OutputMultiplier)
 		pricing.OutputPricePerTokenPriority = applyMultiplier(pricing.OutputPricePerTokenPriority, iv.OutputMultiplier)
+		pricing.AudioOutputPricePerToken = scaleFloat64Ptr(pricing.AudioOutputPricePerToken, *iv.OutputMultiplier)
+		pricing.AudioOutputPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioOutputPricePerTokenPriority, *iv.OutputMultiplier)
+		if pricing.ImageOutputPricePerToken > 0 {
+			pricing.ImageOutputPricePerToken = applyMultiplier(pricing.ImageOutputPricePerToken, iv.OutputMultiplier)
+		}
 	}
 	if iv.CacheWritePrice != nil {
 		pricing.CacheCreationPricePerTokenPriority = channelTierOverridePrice(pricing.CacheCreationPricePerToken, pricing.CacheCreationPricePerTokenPriority, *iv.CacheWritePrice)
@@ -382,12 +443,17 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 	if iv.CacheReadPrice != nil {
 		pricing.CacheReadPricePerTokenPriority = channelTierOverridePrice(pricing.CacheReadPricePerToken, pricing.CacheReadPricePerTokenPriority, *iv.CacheReadPrice)
 		pricing.CacheReadPricePerToken = *iv.CacheReadPrice
+		pricing.AudioCacheReadPricePerToken = nil
+		pricing.AudioCacheReadPricePerTokenPriority = nil
 	} else if iv.CacheReadMultiplier != nil {
 		pricing.CacheReadPricePerToken = applyMultiplier(pricing.CacheReadPricePerToken, iv.CacheReadMultiplier)
 		pricing.CacheReadPricePerTokenPriority = applyMultiplier(pricing.CacheReadPricePerTokenPriority, iv.CacheReadMultiplier)
+		pricing.AudioCacheReadPricePerToken = scaleFloat64Ptr(pricing.AudioCacheReadPricePerToken, *iv.CacheReadMultiplier)
+		pricing.AudioCacheReadPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioCacheReadPricePerTokenPriority, *iv.CacheReadMultiplier)
+		if pricing.ImageCacheReadPricePerToken > 0 {
+			pricing.ImageCacheReadPricePerToken = applyMultiplier(pricing.ImageCacheReadPricePerToken, iv.CacheReadMultiplier)
+		}
 	}
-	// 区间不携带图片价，沿用渠道级配置；渠道留空时保留基础价里的目录图片价。
-	applyChannelImagePriceOverrides(chPricing, pricing)
 	return pricing
 }
 
