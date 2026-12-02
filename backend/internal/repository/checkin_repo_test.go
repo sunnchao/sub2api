@@ -387,8 +387,9 @@ func TestCheckinRepoCalendarAndRecords(t *testing.T) {
 	settings := checkinSettingsFixture(0.1)
 	settings.Milestones = []service.CheckinMilestoneRule{{Days: 2, BonusAmount: 0.5}}
 
-	today := timezone.StartOfDay(timezone.Now())
-	first := today.AddDate(0, 0, -2)
+	// 固定在同一个月内的两天：若以「今天减 N 天」构造，月初 1–2 日会跨月，
+	// 日历查询只覆盖当月，断言必然失败。
+	first := time.Date(2026, time.March, 10, 0, 0, 0, 0, time.UTC)
 	for i, day := range []time.Time{first, first.AddDate(0, 0, 1)} {
 		bonus := 0.0
 		if i == 1 {
@@ -403,7 +404,7 @@ func TestCheckinRepoCalendarAndRecords(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	monthStart := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, today.Location())
+	monthStart := time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, first.Location())
 	days, err := repo.ListCheckinCalendar(context.Background(), 1, monthStart, monthStart.AddDate(0, 1, 0))
 	require.NoError(t, err)
 	require.Len(t, days, 2)
