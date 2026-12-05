@@ -603,6 +603,123 @@
                 </div>
               </div>
             </div>
+
+            <!-- Group Selling Pricing Rules -->
+            <div class="mt-4 border-t border-gray-200 pt-4 dark:border-dark-700 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {{ t('admin.channels.form.groupSellingPricingRules') }}
+                  </h4>
+                  <p class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                    {{ t('admin.channels.form.groupSellingRuleDesc') }}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  @click="addGroupSellingRule(sIdx)"
+                  class="rounded-lg border border-primary-300 px-3 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50 dark:border-primary-600 dark:text-primary-400 dark:hover:bg-primary-900/20 shrink-0 ml-3"
+                >
+                  + {{ t('admin.channels.form.addGroupSellingRule') }}
+                </button>
+              </div>
+
+              <p
+                v-if="section.group_selling_pricing_rules.length === 0"
+                class="text-xs italic text-gray-400 dark:text-gray-500"
+              >
+                {{ t('admin.channels.form.noGroupSellingRules') }}
+              </p>
+
+              <div
+                v-for="(rule, ruleIndex) in section.group_selling_pricing_rules"
+                :key="ruleIndex"
+                class="space-y-3 rounded-lg border border-primary-100 bg-primary-50/30 p-4 dark:border-primary-900/30 dark:bg-primary-900/10"
+              >
+                <div class="flex items-center justify-between">
+                  <input
+                    v-model="rule.name"
+                    :placeholder="t('admin.channels.form.groupSellingRuleName')"
+                    class="bg-transparent text-sm font-medium text-gray-700 placeholder-gray-400 outline-none dark:text-gray-300"
+                  />
+                  <button type="button" @click="removeGroupSellingRule(sIdx, ruleIndex)" class="text-xs text-red-500 hover:text-red-700">
+                    {{ t('common.delete') }}
+                  </button>
+                </div>
+
+                <div>
+                  <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.channels.form.groupSellingRuleGroups') }}</label>
+                  <div class="mt-1 flex flex-wrap gap-1">
+                    <label
+                      v-for="gid in section.group_ids"
+                      :key="gid"
+                      class="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors"
+                      :class="rule.group_ids.includes(gid)
+                        ? 'border-primary-300 bg-primary-50 dark:border-primary-700 dark:bg-primary-900/20'
+                        : 'border-gray-200 hover:bg-gray-50 dark:border-dark-600 dark:hover:bg-dark-700'"
+                    >
+                      <input type="checkbox" :checked="rule.group_ids.includes(gid)" class="h-3 w-3 rounded border-gray-300 text-primary-600 focus:ring-primary-500" @change="rule.group_ids.includes(gid) ? rule.group_ids.splice(rule.group_ids.indexOf(gid), 1) : rule.group_ids.push(gid)" />
+                      <span :class="['font-medium', platformTextClass(section.platform)]">{{ getGroupNameById(gid) }}</span>
+                    </label>
+                  </div>
+                  <p v-if="section.group_ids.length === 0" class="mt-1 text-xs text-gray-400">
+                    {{ t('admin.channels.form.noGroupsInChannel') }}
+                  </p>
+                </div>
+
+                <!-- Pricing mode toggle -->
+                <div class="flex items-center gap-4">
+                  <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.channels.form.groupSellingRuleMode') }}:</span>
+                  <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs">
+                    <input type="radio" :name="`gsr-mode-${sIdx}-${ruleIndex}`" :value="null" v-model="rule.rate_multiplier" class="text-primary-600" />
+                    {{ t('admin.channels.form.groupSellingRuleModePricing') }}
+                  </label>
+                  <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs">
+                    <input type="radio" :name="`gsr-mode-${sIdx}-${ruleIndex}`" value="1" v-model="rule.rate_multiplier" class="text-primary-600" @click.prevent="rule.rate_multiplier = rule.rate_multiplier === null ? '1' : rule.rate_multiplier" />
+                    {{ t('admin.channels.form.groupSellingRuleModeMultiplier') }}
+                  </label>
+                </div>
+
+                <!-- Rate multiplier input -->
+                <div v-if="rule.rate_multiplier !== null">
+                  <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.channels.form.groupSellingRuleMultiplier') }}</label>
+                  <input
+                    v-model="rule.rate_multiplier"
+                    type="number"
+                    step="0.01"
+                    min="0.001"
+                    class="input mt-1 w-40 text-sm"
+                    placeholder="1.0"
+                  />
+                  <p class="mt-1 text-xs text-gray-400">{{ t('admin.channels.form.groupSellingRuleMultiplierHint') }}</p>
+                </div>
+
+                <!-- Explicit per-model pricing entries -->
+                <div v-else>
+                  <div class="mb-1 flex items-center justify-between">
+                    <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.channels.form.groupSellingRulePricing') }}</label>
+                    <button type="button" @click="addGroupSellingRulePricingEntry(sIdx, ruleIndex)" class="text-xs text-primary-600 hover:text-primary-700">
+                      + {{ t('common.add') }}
+                    </button>
+                  </div>
+                  <div v-if="rule.pricing.length === 0" class="rounded border border-dashed border-gray-300 p-2 text-center text-xs text-gray-400 dark:border-dark-500">
+                    {{ t('admin.channels.form.noPricingRules') }}
+                  </div>
+                  <div v-else class="space-y-2">
+                    <PricingEntryCard
+                      v-for="(entry, pIdx) in rule.pricing"
+                      :key="pIdx"
+                      :entry="entry"
+                      :platform="section.platform"
+                      enable-tier-multipliers
+                      enable-time-pricing
+                      @update="rule.pricing.splice(pIdx, 1, $event)"
+                      @remove="removeGroupSellingRulePricingEntry(sIdx, ruleIndex, pIdx)"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </form>
       </div>
@@ -649,7 +766,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { adminAPI } from '@/api/admin'
-import type { Channel, ChannelModelPricing, CreateChannelRequest, UpdateChannelRequest, AccountStatsPricingRule } from '@/api/admin/channels'
+import type { Channel, ChannelModelPricing, CreateChannelRequest, UpdateChannelRequest, AccountStatsPricingRule, GroupSellingPricingRule } from '@/api/admin/channels'
 import type { PricingFormEntry } from '@/components/admin/channel/types'
 import { apiIntervalsToForm, apiTimePricingToForm, createDefaultTimePricingForm, findModelConflict, formIntervalsToAPI, formReasoningEffortMultipliersToAPI, formTimePricingToAPI, isValidPositiveMultiplier, mTokToPerToken, perTokenToMTok, validateIntervals, validateReasoningEffortMultipliers, validateTimePricing } from '@/components/admin/channel/types'
 import type { AdminGroup, GroupPlatform } from '@/types'
@@ -708,6 +825,14 @@ interface FormPricingRule {
   pricing: PricingFormEntry[]
 }
 
+// ── Form-level group selling pricing rule ──
+interface FormGroupSellingRule {
+  name: string
+  group_ids: number[]
+  rate_multiplier: string | null  // null = use pricing entries
+  pricing: PricingFormEntry[]
+}
+
 // ── Platform Section type ──
 interface PlatformSection {
   platform: GroupPlatform
@@ -720,6 +845,7 @@ interface PlatformSection {
   codex_image_generation_bridge: boolean
   bedrock_cc_compat: boolean
   account_stats_pricing_rules: FormPricingRule[]
+  group_selling_pricing_rules: FormGroupSellingRule[]
 }
 
 // ── Table columns ──
@@ -822,6 +948,7 @@ function addPlatformSection(platform: GroupPlatform) {
     codex_image_generation_bridge: false,
     bedrock_cc_compat: false,
     account_stats_pricing_rules: [],
+    group_selling_pricing_rules: [],
   })
 }
 
@@ -1043,6 +1170,46 @@ function removeRulePricingEntry(sectionIdx: number, ruleIndex: number, pricingIn
   form.platforms[sectionIdx].account_stats_pricing_rules[ruleIndex].pricing.splice(pricingIndex, 1)
 }
 
+function addGroupSellingRule(sectionIdx: number) {
+  form.platforms[sectionIdx].group_selling_pricing_rules.push({
+    name: '',
+    group_ids: [],
+    rate_multiplier: null,
+    pricing: [],
+  })
+}
+
+function removeGroupSellingRule(sectionIdx: number, ruleIndex: number) {
+  form.platforms[sectionIdx].group_selling_pricing_rules.splice(ruleIndex, 1)
+}
+
+function addGroupSellingRulePricingEntry(sectionIdx: number, ruleIndex: number) {
+  form.platforms[sectionIdx].group_selling_pricing_rules[ruleIndex].pricing.push({
+    models: [],
+    billing_mode: 'token',
+    input_price: null,
+    output_price: null,
+    cache_write_price: null,
+    cache_read_price: null,
+    fast_multiplier: null,
+    flex_multiplier: null,
+    ultrafast_multiplier: null,
+    reasoning_effort_multipliers: null,
+    image_input_price: null,
+    image_output_price: null,
+    image_cache_read_price: null,
+    audio_input_price: null,
+    audio_output_price: null,
+    per_request_price: null,
+    intervals: [],
+    time_pricing: createDefaultTimePricingForm(),
+  } as PricingFormEntry)
+}
+
+function removeGroupSellingRulePricingEntry(sectionIdx: number, ruleIndex: number, pricingIndex: number) {
+  form.platforms[sectionIdx].group_selling_pricing_rules[ruleIndex].pricing.splice(pricingIndex, 1)
+}
+
 function getGroupNameById(groupId: number): string {
   const group = allGroups.value.find(g => g.id === groupId)
   return group ? group.name : `#${groupId}`
@@ -1157,6 +1324,94 @@ function accountStatsRulesToAPI(): AccountStatsPricingRule[] {
     }
   }
   return rules
+}
+
+function groupSellingRulesToAPI(): GroupSellingPricingRule[] {
+  const rules: GroupSellingPricingRule[] = []
+  for (const section of form.platforms) {
+    if (!section.enabled) continue
+    for (const rule of section.group_selling_pricing_rules) {
+      const rateMultiplier = rule.rate_multiplier !== null && rule.rate_multiplier !== ''
+        ? Number(rule.rate_multiplier) : null
+      rules.push({
+        name: rule.name,
+        group_ids: rule.group_ids,
+        rate_multiplier: rateMultiplier && isFinite(rateMultiplier) && rateMultiplier > 0 ? rateMultiplier : null,
+        pricing: rateMultiplier
+          ? []
+          : rule.pricing
+              .filter(p => p.models.length > 0)
+              .map(p => ({
+                platform: section.platform,
+                models: p.models,
+                billing_mode: p.billing_mode,
+                input_price: mTokToPerToken(p.input_price),
+                output_price: mTokToPerToken(p.output_price),
+                cache_write_price: mTokToPerToken(p.cache_write_price),
+                cache_write_1h_price: mTokToPerToken(p.cache_write_1h_price),
+                cache_write_12h_price: mTokToPerToken(p.cache_write_12h_price),
+                cache_read_price: mTokToPerToken(p.cache_read_price),
+                reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(p.reasoning_effort_multipliers),
+                image_input_price: mTokToPerToken(p.image_input_price),
+                image_output_price: mTokToPerToken(p.image_output_price),
+                image_cache_read_price: mTokToPerToken(p.image_cache_read_price ?? null),
+                audio_input_price: mTokToPerToken(p.audio_input_price ?? null),
+                audio_output_price: mTokToPerToken(p.audio_output_price ?? null),
+                per_request_price: p.per_request_price != null && p.per_request_price !== '' ? Number(p.per_request_price) : null,
+                intervals: formIntervalsToAPI(p.intervals || []),
+                time_pricing: formTimePricingToAPI(p.time_pricing),
+              })),
+      })
+    }
+  }
+  return rules
+}
+
+function distributeGroupSellingRulesToPlatforms(apiRules: GroupSellingPricingRule[]) {
+  const groupPlatformMap = new Map<number, string>()
+  for (const g of allGroups.value) {
+    groupPlatformMap.set(g.id, g.platform)
+  }
+  for (const apiRule of apiRules) {
+    const platforms = new Set<string>()
+    for (const gid of apiRule.group_ids || []) {
+      const p = groupPlatformMap.get(gid)
+      if (p && p !== 'composite') platforms.add(p)
+    }
+    if (platforms.size === 0 && apiRule.pricing?.length > 0) {
+      const p = apiRule.pricing[0].platform
+      if (p) platforms.add(p)
+    }
+    const targetPlatform = platforms.size >= 1 ? [...platforms][0] : null
+    if (!targetPlatform) continue
+    const section = form.platforms.find(s => s.platform === targetPlatform)
+    if (!section) continue
+    const formRule: FormGroupSellingRule = {
+      name: apiRule.name || '',
+      group_ids: [...(apiRule.group_ids || [])],
+      rate_multiplier: apiRule.rate_multiplier != null ? String(apiRule.rate_multiplier) : null,
+      pricing: (apiRule.pricing || []).map(p => ({
+        models: [...(p.models || [])],
+        billing_mode: p.billing_mode,
+        input_price: perTokenToMTok(p.input_price),
+        output_price: perTokenToMTok(p.output_price),
+        cache_write_price: perTokenToMTok(p.cache_write_price),
+        cache_write_1h_price: perTokenToMTok(p.cache_write_1h_price),
+        cache_write_12h_price: perTokenToMTok(p.cache_write_12h_price),
+        cache_read_price: perTokenToMTok(p.cache_read_price),
+        reasoning_effort_multipliers: p.reasoning_effort_multipliers ? { ...p.reasoning_effort_multipliers } : null,
+        image_input_price: perTokenToMTok(p.image_input_price),
+        image_output_price: perTokenToMTok(p.image_output_price),
+        image_cache_read_price: perTokenToMTok(p.image_cache_read_price ?? null),
+        audio_input_price: perTokenToMTok(p.audio_input_price ?? null),
+        audio_output_price: perTokenToMTok(p.audio_output_price ?? null),
+        per_request_price: p.per_request_price,
+        intervals: apiIntervalsToForm(p.intervals || []),
+        time_pricing: apiTimePricingToForm(p.time_pricing),
+      } as PricingFormEntry)),
+    }
+    section.group_selling_pricing_rules.push(formRule)
+  }
 }
 
 // ── Form ↔ API conversion ──
@@ -1324,6 +1579,7 @@ function apiToForm(channel: Channel): PlatformSection[] {
       codex_image_generation_bridge: codexImageGenerationBridgeEnabled,
       bedrock_cc_compat: bedrockCCCompatEnabled,
       account_stats_pricing_rules: [],
+      group_selling_pricing_rules: [],
     })
   }
 
@@ -1446,6 +1702,7 @@ async function openEditDialog(channel: Channel) {
 
   // Distribute channel-level rules into per-platform sections
   distributeRulesToPlatforms(channel.account_stats_pricing_rules || [])
+  distributeGroupSellingRulesToPlatforms(channel.group_selling_pricing_rules || [])
 
   // Populate ruleAccountNameCache for existing rule accounts
   await populateRuleAccountNameCache()
@@ -1597,7 +1854,11 @@ async function handleSubmit() {
 
   // 校验 per_request/image 模式必须有价格 (只校验启用的平台)
   for (const section of form.platforms.filter(s => s.enabled)) {
-    for (const entry of section.model_pricing) {
+    const entries = [
+      ...section.model_pricing,
+      ...section.group_selling_pricing_rules.flatMap(rule => rule.pricing),
+    ]
+    for (const entry of entries) {
       if (entry.models.length === 0) continue
       if ((entry.billing_mode === 'per_request' || entry.billing_mode === 'image') &&
           (entry.per_request_price == null || entry.per_request_price === '') &&
@@ -1613,6 +1874,7 @@ async function handleSubmit() {
     const entries = [
       ...section.model_pricing,
       ...section.account_stats_pricing_rules.flatMap(rule => rule.pricing),
+      ...section.group_selling_pricing_rules.flatMap(rule => rule.pricing),
     ]
     for (const entry of entries) {
       const error = validateReasoningEffortMultipliers(entry.reasoning_effort_multipliers, t)
@@ -1627,7 +1889,19 @@ async function handleSubmit() {
 
   // 校验区间合法性（范围、重叠等）
   for (const section of form.platforms.filter(s => s.enabled)) {
-    for (const entry of section.model_pricing) {
+    for (const rule of section.group_selling_pricing_rules) {
+      if (rule.rate_multiplier === null) continue
+      const multiplier = Number(rule.rate_multiplier)
+      if (isFinite(multiplier) && multiplier > 0) continue
+      appStore.showError(t('admin.channels.form.multiplierPositive'))
+      activeTab.value = section.platform
+      return
+    }
+    const entries = [
+      ...section.model_pricing,
+      ...section.group_selling_pricing_rules.flatMap(rule => rule.pricing),
+    ]
+    for (const entry of entries) {
       if (!isValidPositiveMultiplier(entry.fast_multiplier) ||
           !isValidPositiveMultiplier(entry.flex_multiplier) ||
           !isValidPositiveMultiplier(entry.ultrafast_multiplier)) {
@@ -1651,7 +1925,11 @@ async function handleSubmit() {
 
   // 校验时间段定价，并切换到对应平台便于修正
   for (const section of form.platforms.filter(s => s.enabled)) {
-    for (const entry of section.model_pricing) {
+    const entries = [
+      ...section.model_pricing,
+      ...section.group_selling_pricing_rules.flatMap(rule => rule.pricing),
+    ]
+    for (const entry of entries) {
       const timePricingError = validateTimePricing(entry.time_pricing, t)
       if (timePricingError) {
         const platformLabel = t('admin.groups.platforms.' + section.platform, catalogPlatformLabel(section.platform))
@@ -1679,7 +1957,8 @@ async function handleSubmit() {
         restrict_models: form.restrict_models,
         features_config,
         apply_pricing_to_account_stats: form.apply_pricing_to_account_stats,
-        account_stats_pricing_rules: accountStatsRulesToAPI()
+        account_stats_pricing_rules: accountStatsRulesToAPI(),
+        group_selling_pricing_rules: groupSellingRulesToAPI()
       }
       await adminAPI.channels.update(editingChannel.value.id, req)
       appStore.showSuccess(t('admin.channels.updateSuccess', 'Channel updated'))
@@ -1694,7 +1973,8 @@ async function handleSubmit() {
         restrict_models: form.restrict_models,
         features_config,
         apply_pricing_to_account_stats: form.apply_pricing_to_account_stats,
-        account_stats_pricing_rules: accountStatsRulesToAPI()
+        account_stats_pricing_rules: accountStatsRulesToAPI(),
+        group_selling_pricing_rules: groupSellingRulesToAPI()
       }
       await adminAPI.channels.create(req)
       appStore.showSuccess(t('admin.channels.createSuccess', 'Channel created'))

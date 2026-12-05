@@ -54,6 +54,31 @@ describe('interval multiplier conversion', () => {
     expect(validateIntervals([makeInterval({ cache_write_12h_price: -1 })], 'token', t)).toContain('negativePrice')
   })
 
+  it('round-trips interval image and audio prices', () => {
+    const form = [makeInterval({
+      image_input_price: '8',
+      image_output_price: 30,
+      image_cache_read_price: '2',
+      audio_input_price: '40',
+      audio_output_price: '50',
+    })]
+    const serialized = formIntervalsToAPI(form)
+    expect(serialized[0]).toMatchObject({
+      image_input_price: 0.000008,
+      image_output_price: 0.00003,
+      image_cache_read_price: 0.000002,
+      audio_input_price: 0.00004,
+      audio_output_price: 0.00005,
+    })
+    expect(apiIntervalsToForm(serialized)[0]).toMatchObject({
+      image_input_price: 8,
+      image_output_price: 30,
+      image_cache_read_price: 2,
+      audio_input_price: 40,
+      audio_output_price: 50,
+    })
+  })
+
   it('preserves component multipliers without MTok conversion', () => {
     const form = apiIntervalsToForm([{
       min_tokens: 272000,

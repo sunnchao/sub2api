@@ -1212,6 +1212,28 @@ func (r *accountRepository) ListAllWithFilters(ctx context.Context, platform, ac
 	return r.accountsToService(ctx, accounts)
 }
 
+// ListAllWithFiltersOrdered returns every account matching the SQL filters in
+// the same order as ListWithFilters. The admin model filter needs the full
+// candidate set before it can compute the page, because static model support
+// depends on Go-side platform/account rules that SQL cannot express.
+func (r *accountRepository) ListAllWithFiltersOrdered(
+	ctx context.Context,
+	params pagination.PaginationParams,
+	platform, accountType, status, search string,
+	groupID int64,
+	privacyMode string,
+) ([]service.Account, error) {
+	query := r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode)
+	for _, order := range accountListOrder(params) {
+		query = query.Order(order)
+	}
+	accounts, err := query.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return r.accountsToService(ctx, accounts)
+}
+
 func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platformFilter string, groupIDFilter *int64) ([]service.Account, error) {
 	if r == nil || r.client == nil {
 		return []service.Account{}, nil

@@ -32,6 +32,11 @@ export interface UserPricingInterval {
   cache_write_1h_price?: number | null
   cache_write_12h_price?: number | null
   cache_read_price: number | null
+  image_input_price?: number | null
+  image_output_price?: number | null
+  image_cache_read_price?: number | null
+  audio_input_price?: number | null
+  audio_output_price?: number | null
   input_multiplier?: number | null
   output_multiplier?: number | null
   cache_write_multiplier?: number | null

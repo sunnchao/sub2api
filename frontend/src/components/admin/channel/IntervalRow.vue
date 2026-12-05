@@ -44,6 +44,31 @@
           <input :value="interval.cache_read_price" @input="emitField('cache_read_price', ($event.target as HTMLInputElement).value)"
             type="number" step="any" min="0" class="input mt-0.5 text-xs" />
         </div>
+        <div>
+          <label class="text-xs text-gray-400">{{ t('admin.channels.form.imageInputPrice') }} <span class="text-gray-300">$/M</span></label>
+          <input :value="interval.image_input_price" @input="emitField('image_input_price', ($event.target as HTMLInputElement).value)"
+            type="number" step="any" min="0" class="input mt-0.5 text-xs" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">{{ t('admin.channels.form.imageTokenPrice') }} <span class="text-gray-300">$/M</span></label>
+          <input :value="interval.image_output_price" @input="emitField('image_output_price', ($event.target as HTMLInputElement).value)"
+            type="number" step="any" min="0" class="input mt-0.5 text-xs" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">{{ t('admin.channels.form.imageCacheReadPrice') }} <span class="text-gray-300">$/M</span></label>
+          <input :value="interval.image_cache_read_price" @input="emitField('image_cache_read_price', ($event.target as HTMLInputElement).value)"
+            type="number" step="any" min="0" class="input mt-0.5 text-xs" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">{{ t('admin.channels.form.audioInputPrice') }} <span class="text-gray-300">$/M</span></label>
+          <input :value="interval.audio_input_price" @input="emitField('audio_input_price', ($event.target as HTMLInputElement).value)"
+            type="number" step="any" min="0" class="input mt-0.5 text-xs" />
+        </div>
+        <div>
+          <label class="text-xs text-gray-400">{{ t('admin.channels.form.audioOutputPrice') }} <span class="text-gray-300">$/M</span></label>
+          <input :value="interval.audio_output_price" @input="emitField('audio_output_price', ($event.target as HTMLInputElement).value)"
+            type="number" step="any" min="0" class="input mt-0.5 text-xs" />
+        </div>
         <template v-if="enableMultipliers">
           <div>
             <label class="text-xs text-gray-400">{{ t('admin.channels.form.inputMultiplier') }}</label>
@@ -131,6 +156,11 @@ const isEmpty = computed(() => {
     (iv.cache_write_1h_price == null || iv.cache_write_1h_price === '') &&
     (iv.cache_write_12h_price == null || iv.cache_write_12h_price === '') &&
     (iv.cache_read_price == null || iv.cache_read_price === '') &&
+    (iv.image_input_price == null || iv.image_input_price === '') &&
+    (iv.image_output_price == null || iv.image_output_price === '') &&
+    (iv.image_cache_read_price == null || iv.image_cache_read_price === '') &&
+    (iv.audio_input_price == null || iv.audio_input_price === '') &&
+    (iv.audio_output_price == null || iv.audio_output_price === '') &&
     (iv.input_multiplier == null || iv.input_multiplier === '') &&
     (iv.output_multiplier == null || iv.output_multiplier === '') &&
     (iv.cache_write_multiplier == null || iv.cache_write_multiplier === '') &&

@@ -240,6 +240,19 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 				}
 				return basePrice
 			}
+			// Interval text prices replace the tier's text price without
+			// rescaling multimodal prices. Multimodal prices scale only when
+			// the corresponding text price is absent, matching the billing
+			// resolver. Explicit interval multimodal prices always win.
+			pickIntervalMultimodalPrice := func(ivPrice, basePrice, textPrice, mult *float64) *float64 {
+				if ivPrice != nil {
+					return ivPrice
+				}
+				if textPrice == nil && mult != nil {
+					return scaleFloat64Ptr(basePrice, *mult)
+				}
+				return basePrice
+			}
 			p = &ChannelModelPricing{
 				InputPrice:          pickIntervalPrice(iv.InputPrice, pricing.InputPrice, iv.InputMultiplier),
 				OutputPrice:         pickIntervalPrice(iv.OutputPrice, pricing.OutputPrice, iv.OutputMultiplier),
@@ -248,22 +261,11 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 				CacheWrite12hPrice:  pickIntervalPrice(iv.CacheWrite12hPrice, pricing.CacheWrite12hPrice, iv.CacheWriteMultiplier),
 				CacheReadPrice:      pickIntervalPrice(iv.CacheReadPrice, pricing.CacheReadPrice, iv.CacheReadMultiplier),
 				PerRequestPrice:     iv.PerRequestPrice,
-				ImageInputPrice:     pricing.ImageInputPrice,
-				ImageOutputPrice:    pricing.ImageOutputPrice,
-				ImageCacheReadPrice: pricing.ImageCacheReadPrice,
-				AudioInputPrice:     pricing.AudioInputPrice,
-				AudioOutputPrice:    pricing.AudioOutputPrice,
-			}
-			if iv.InputPrice == nil && iv.InputMultiplier != nil {
-				p.ImageInputPrice = scaleFloat64Ptr(pricing.ImageInputPrice, *iv.InputMultiplier)
-				p.AudioInputPrice = scaleFloat64Ptr(pricing.AudioInputPrice, *iv.InputMultiplier)
-			}
-			if iv.OutputPrice == nil && iv.OutputMultiplier != nil {
-				p.ImageOutputPrice = scaleFloat64Ptr(pricing.ImageOutputPrice, *iv.OutputMultiplier)
-				p.AudioOutputPrice = scaleFloat64Ptr(pricing.AudioOutputPrice, *iv.OutputMultiplier)
-			}
-			if iv.CacheReadPrice == nil && iv.CacheReadMultiplier != nil {
-				p.ImageCacheReadPrice = scaleFloat64Ptr(pricing.ImageCacheReadPrice, *iv.CacheReadMultiplier)
+				ImageInputPrice:     pickIntervalMultimodalPrice(iv.ImageInputPrice, pricing.ImageInputPrice, iv.InputPrice, iv.InputMultiplier),
+				ImageOutputPrice:    pickIntervalMultimodalPrice(iv.ImageOutputPrice, pricing.ImageOutputPrice, iv.OutputPrice, iv.OutputMultiplier),
+				ImageCacheReadPrice: pickIntervalMultimodalPrice(iv.ImageCacheReadPrice, pricing.ImageCacheReadPrice, iv.CacheReadPrice, iv.CacheReadMultiplier),
+				AudioInputPrice:     pickIntervalMultimodalPrice(iv.AudioInputPrice, pricing.AudioInputPrice, iv.InputPrice, iv.InputMultiplier),
+				AudioOutputPrice:    pickIntervalMultimodalPrice(iv.AudioOutputPrice, pricing.AudioOutputPrice, iv.OutputPrice, iv.OutputMultiplier),
 			}
 		}
 	}

@@ -831,6 +831,44 @@ func TestApplyTokenOverrides_IntervalExplicitImageOutputPrice(t *testing.T) {
 	require.InDelta(t, 50e-6, pricing.ImageOutputPricePerToken, 1e-12)
 }
 
+func TestApplyTokenOverrides_IntervalMultimodalPricesOverrideChannel(t *testing.T) {
+	r := withCatalogImagePrices(newResolverWithChannel(t, []ChannelModelPricing{{
+		Platform:         "anthropic",
+		Models:           []string{"claude-sonnet-4"},
+		BillingMode:      BillingModeToken,
+		ImageInputPrice:  testPtrFloat64(9e-6),
+		ImageOutputPrice: testPtrFloat64(31e-6),
+		AudioInputPrice:  testPtrFloat64(41e-6),
+		AudioOutputPrice: testPtrFloat64(42e-6),
+		Intervals: []PricingInterval{{
+			MinTokens: 0, MaxTokens: testPtrInt(100000),
+			InputPrice:          testPtrFloat64(3e-6),
+			OutputPrice:         testPtrFloat64(15e-6),
+			ImageInputPrice:     testPtrFloat64(11e-6),
+			ImageOutputPrice:    testPtrFloat64(33e-6),
+			ImageCacheReadPrice: testPtrFloat64(12e-6),
+			AudioInputPrice:     testPtrFloat64(44e-6),
+			AudioOutputPrice:    testPtrFloat64(45e-6),
+		}},
+	}}))
+	resolved := r.Resolve(context.Background(), PricingInput{
+		Model:   "claude-sonnet-4",
+		GroupID: groupIDPtr(),
+	})
+
+	pricing := r.GetIntervalPricing(resolved, 50000)
+	require.True(t, pricing.ImageInputPriceExplicit)
+	require.True(t, pricing.ImageOutputPriceExplicit)
+	require.True(t, pricing.ImageCacheReadPriceExplicit)
+	require.InDelta(t, 11e-6, pricing.ImageInputPricePerToken, 1e-12)
+	require.InDelta(t, 33e-6, pricing.ImageOutputPricePerToken, 1e-12)
+	require.InDelta(t, 12e-6, pricing.ImageCacheReadPricePerToken, 1e-12)
+	require.NotNil(t, pricing.AudioInputPricePerToken)
+	require.NotNil(t, pricing.AudioOutputPricePerToken)
+	require.InDelta(t, 44e-6, *pricing.AudioInputPricePerToken, 1e-12)
+	require.InDelta(t, 45e-6, *pricing.AudioOutputPricePerToken, 1e-12)
+}
+
 func TestCalculateCostUnified_EmptyChannelEntryBillsCatalogImagePrices(t *testing.T) {
 	// 常见配置：图片模型只建了空价卡（token 模式、价格全留空）。图片输出此前按 0 计费。
 	r := withCatalogImagePrices(newResolverWithChannel(t, []ChannelModelPricing{{
@@ -928,6 +966,86 @@ func TestResolve_GroupPricingOverridesChannel(t *testing.T) {
 	require.Equal(t, PricingSourceGroup, resolved.Source)
 	require.InDelta(t, 1e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
 	require.InDelta(t, 2e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
+}
+
+func TestResolve_GroupSellingMultiplierScalesCatalogFallback(t *testing.T) {
+	for _, withEmptyChannelEntry := range []bool{true, false} {
+		name := "without channel price entry"
+		if withEmptyChannelEntry {
+			name = "with empty channel price entry"
+		}
+		t.Run(name, func(t *testing.T) {
+			groupID := int64(100)
+			var modelPricing []ChannelModelPricing
+			if withEmptyChannelEntry {
+				modelPricing = []ChannelModelPricing{{
+					Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+				}}
+			}
+			repo := &mockChannelRepository{
+				listAllFn: func(context.Context) ([]Channel, error) {
+					return []Channel{{
+						ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+						ModelPricing: modelPricing,
+						GroupSellingPricingRules: []GroupSellingPricingRule{{
+							GroupIDs: []int64{groupID}, RateMultiplier: testPtrFloat64(2),
+						}},
+					}}, nil
+				},
+				getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+					return map[int64]string{groupID: PlatformAnthropic}, nil
+				},
+			}
+			channelService := NewChannelService(repo, nil, nil, nil, nil)
+			billingService := newTestBillingServiceForResolver()
+			resolver := NewModelPricingResolver(channelService, billingService)
+
+			resolved := resolver.Resolve(context.Background(), PricingInput{
+				Model: "claude-sonnet-4", GroupID: &groupID,
+			})
+
+			require.NotNil(t, resolved.BasePricing)
+			require.InDelta(t, 6e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
+			require.InDelta(t, 30e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
+		})
+	}
+}
+
+func TestResolve_GroupSellingMultiplierScalesConfiguredPricesOnce(t *testing.T) {
+	groupID := int64(101)
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{{
+					Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+					InputPrice: testPtrFloat64(3e-6), OutputPrice: testPtrFloat64(15e-6),
+					ImageInputPrice: testPtrFloat64(5e-6),
+					Intervals: []PricingInterval{{
+						MinTokens: 0, MaxTokens: testPtrInt(100000),
+						InputMultiplier: testPtrFloat64(2), ImageInputPrice: testPtrFloat64(9e-6),
+					}},
+				}},
+				GroupSellingPricingRules: []GroupSellingPricingRule{{
+					GroupIDs: []int64{groupID}, RateMultiplier: testPtrFloat64(2),
+				}},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformAnthropic}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	billingService := newTestBillingServiceForResolver()
+	resolver := NewModelPricingResolver(channelService, billingService)
+	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "claude-sonnet-4", GroupID: &groupID})
+
+	require.InDelta(t, 6e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
+	require.InDelta(t, 30e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
+	require.InDelta(t, 10e-6, resolved.BasePricing.ImageInputPricePerToken, 1e-12)
+	interval := resolver.GetIntervalPricing(resolved, 50000)
+	require.InDelta(t, 12e-6, interval.InputPricePerToken, 1e-12)
+	require.InDelta(t, 18e-6, interval.ImageInputPricePerToken, 1e-12)
 }
 
 func TestResolve_GroupLongContextUsesPresetNotCustomIntervals(t *testing.T) {

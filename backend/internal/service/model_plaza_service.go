@@ -342,6 +342,25 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 		pricing.ReasoningEffortMultipliers = groupPricing.ReasoningEffortMultipliers
 		m.Pricing = &pricing
 	}
+	if s.resolver != nil && s.resolver.channelService != nil {
+		groupID := g.ID
+		rule := s.resolver.channelService.GetGroupSellingPricingRule(ctx, groupID)
+		if rule != nil && (rule.RateMultiplier != nil || findMatchingChannelModelPricing(rule.Pricing, m.Name) != nil) {
+			resolved := s.resolver.Resolve(ctx, PricingInput{
+				Model: m.Name, GroupID: &groupID, Group: g, Platform: m.Platform,
+			})
+			if resolved != nil {
+				pricingModel = m.Name
+				if resolved.channelPricing != nil {
+					pricing := resolved.channelPricing.Clone()
+					m.Pricing = &pricing
+					if resolved.Mode != BillingModeToken {
+						return
+					}
+				}
+			}
+		}
+	}
 	if s.billingService != nil && s.resolver != nil {
 		sched, err := s.billingService.ResolveContextPricingSchedule(ctx, s.resolver, ContextPricingScheduleInput{
 			Model:    pricingModel,

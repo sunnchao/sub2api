@@ -70,6 +70,8 @@ type Channel struct {
 	// 账号统计定价
 	ApplyPricingToAccountStats bool                      // 是否应用渠道模型定价到账号统计
 	AccountStatsPricingRules   []AccountStatsPricingRule // 自定义账号统计定价规则（按 SortOrder 排序，先命中为准）
+	// 分组售价规则（渠道内按分组覆盖售价；优先级低于 Group.ModelPricing，高于全局 ModelPricing）
+	GroupSellingPricingRules []GroupSellingPricingRule
 }
 
 // AccountStatsPricingRule 账号统计定价规则
@@ -85,6 +87,26 @@ type AccountStatsPricingRule struct {
 	Pricing    []ChannelModelPricing // 规则内的模型定价（复用现有定价结构）
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+}
+
+// GroupSellingPricingRule 分组售价规则
+// 在渠道内为特定分组配置独立售价，支持"一键倍率"模式和"逐模型定价"模式：
+// - RateMultiplier 不为 nil：将渠道全局模型定价乘以该倍率作为实收价。
+// - RateMultiplier 为 nil：使用 Pricing 中的逐模型定价条目（与 ModelPricing 同结构）。
+// 多条规则按 SortOrder 排序，先命中为准。
+type GroupSellingPricingRule struct {
+	ID        int64
+	ChannelID int64
+	Name      string
+	GroupIDs  []int64
+	SortOrder int
+	// 一键倍率模式：非 nil 时对命中渠道定价的所有价格字段乘以该系数。
+	// nil 表示使用 Pricing 中的逐模型显式定价。
+	RateMultiplier *float64
+	// 逐模型显式定价（仅 RateMultiplier == nil 时生效）。
+	Pricing   []ChannelModelPricing
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // ChannelModelPricing 渠道模型定价条目
@@ -155,6 +177,11 @@ type PricingInterval struct {
 	CacheWrite1hPrice    *float64  `json:"cache_write_1h_price"`
 	CacheWrite12hPrice   *float64  `json:"cache_write_12h_price"`
 	CacheReadPrice       *float64  `json:"cache_read_price"`
+	ImageInputPrice      *float64  `json:"image_input_price"`
+	ImageOutputPrice     *float64  `json:"image_output_price"`
+	ImageCacheReadPrice  *float64  `json:"image_cache_read_price"`
+	AudioInputPrice      *float64  `json:"audio_input_price"`
+	AudioOutputPrice     *float64  `json:"audio_output_price"`
 	InputMultiplier      *float64  `json:"input_multiplier"`
 	OutputMultiplier     *float64  `json:"output_multiplier"`
 	CacheWriteMultiplier *float64  `json:"cache_write_multiplier"`
@@ -300,6 +327,22 @@ func (c *Channel) Clone() *Channel {
 			}
 		}
 	}
+	if c.GroupSellingPricingRules != nil {
+		cp.GroupSellingPricingRules = make([]GroupSellingPricingRule, len(c.GroupSellingPricingRules))
+		for i, rule := range c.GroupSellingPricingRules {
+			cp.GroupSellingPricingRules[i] = rule
+			if rule.GroupIDs != nil {
+				cp.GroupSellingPricingRules[i].GroupIDs = make([]int64, len(rule.GroupIDs))
+				copy(cp.GroupSellingPricingRules[i].GroupIDs, rule.GroupIDs)
+			}
+			if rule.Pricing != nil {
+				cp.GroupSellingPricingRules[i].Pricing = make([]ChannelModelPricing, len(rule.Pricing))
+				for j := range rule.Pricing {
+					cp.GroupSellingPricingRules[i].Pricing[j] = rule.Pricing[j].Clone()
+				}
+			}
+		}
+	}
 	return &cp
 }
 
@@ -417,6 +460,11 @@ func validateIntervalPrices(iv *PricingInterval, idx int) error {
 		{"cache_write_1h_price", iv.CacheWrite1hPrice},
 		{"cache_write_12h_price", iv.CacheWrite12hPrice},
 		{"cache_read_price", iv.CacheReadPrice},
+		{"image_input_price", iv.ImageInputPrice},
+		{"image_output_price", iv.ImageOutputPrice},
+		{"image_cache_read_price", iv.ImageCacheReadPrice},
+		{"audio_input_price", iv.AudioInputPrice},
+		{"audio_output_price", iv.AudioOutputPrice},
 		{"per_request_price", iv.PerRequestPrice},
 	}
 	for _, p := range prices {

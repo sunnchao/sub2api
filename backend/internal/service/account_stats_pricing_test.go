@@ -897,6 +897,55 @@ func TestResolveAccountStatsCost_HitsCustomRule(t *testing.T) {
 	require.InDelta(t, 2.0, *result, 1e-12)
 }
 
+func TestCalculateTokenStatsCost_IntervalMultimodalPrices(t *testing.T) {
+	pricing := &ChannelModelPricing{
+		BillingMode:         BillingModeToken,
+		InputPrice:          testPtrFloat64(1e-6),
+		OutputPrice:         testPtrFloat64(2e-6),
+		CacheReadPrice:      testPtrFloat64(3e-6),
+		ImageInputPrice:     testPtrFloat64(9e-6),
+		ImageOutputPrice:    testPtrFloat64(10e-6),
+		ImageCacheReadPrice: testPtrFloat64(11e-6),
+		AudioInputPrice:     testPtrFloat64(12e-6),
+		AudioOutputPrice:    testPtrFloat64(13e-6),
+		Intervals: []PricingInterval{{
+			MinTokens:  0,
+			InputPrice: testPtrFloat64(4e-6), OutputPrice: testPtrFloat64(5e-6), CacheReadPrice: testPtrFloat64(6e-6),
+			ImageInputPrice: testPtrFloat64(21e-6), ImageOutputPrice: testPtrFloat64(22e-6),
+			ImageCacheReadPrice: testPtrFloat64(23e-6), AudioInputPrice: testPtrFloat64(24e-6), AudioOutputPrice: testPtrFloat64(25e-6),
+		}},
+	}
+	tokens := UsageTokens{
+		InputTokens: 200, ImageInputTokens: 100, AudioInputTokens: 100,
+		OutputTokens: 200, ImageOutputTokens: 100, AudioOutputTokens: 100,
+		CacheReadTokens: 200, ImageCacheReadTokens: 100,
+	}
+
+	cost := calculateTokenStatsCost(pricing, tokens)
+	require.NotNil(t, cost)
+	want := 100*21e-6 + 100*24e-6 + 100*22e-6 + 100*25e-6 + 100*6e-6 + 100*23e-6
+	require.InDelta(t, want, *cost, 1e-12)
+}
+
+func TestCalculateTokenStatsCost_IntervalMultiplierDoesNotRescaleMultimodalWhenTextPriceIsSet(t *testing.T) {
+	pricing := &ChannelModelPricing{
+		BillingMode:     BillingModeToken,
+		InputPrice:      testPtrFloat64(1e-6),
+		ImageInputPrice: testPtrFloat64(9e-6),
+		Intervals: []PricingInterval{{
+			MinTokens: 0, InputPrice: testPtrFloat64(2e-6), InputMultiplier: testPtrFloat64(3),
+		}},
+	}
+	cost := calculateTokenStatsCost(pricing, UsageTokens{InputTokens: 100, ImageInputTokens: 100})
+	require.NotNil(t, cost)
+	require.InDelta(t, 9e-4, *cost, 1e-12)
+
+	pricing.Intervals[0].InputPrice = nil
+	cost = calculateTokenStatsCost(pricing, UsageTokens{InputTokens: 100, ImageInputTokens: 100})
+	require.NotNil(t, cost)
+	require.InDelta(t, 27e-4, *cost, 1e-12)
+}
+
 func TestResolveAccountStatsCost_ApplyPricingToAccountStats_UsesTotalCost(t *testing.T) {
 	channel := &Channel{
 		ID:                         1,

@@ -103,6 +103,42 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 		return resolved
 	}
 
+	// Check channel-level per-group selling price rules (between Group.ModelPricing and global Channel.ModelPricing).
+	if input.GroupID != nil && r.channelService != nil {
+		if rule := r.channelService.GetGroupSellingPricingRule(ctx, *input.GroupID); rule != nil {
+			if rule.RateMultiplier != nil {
+				// 一键倍率模式先解析渠道价或目录回退价，再缩放最终实收价。
+				baseCh := r.lookupChannelPricingNormalized(ctx, *input.GroupID, input.Model)
+				var resolved *ResolvedPricing
+				if baseCh != nil {
+					resolved = r.resolveConfiguredPricing(baseCh, input.Model, provider, PricingSourceChannel)
+				} else {
+					basePricing, _ := r.resolveBasePricing(input.Model, provider)
+					resolved = &ResolvedPricing{
+						Mode:                   BillingModeToken,
+						BasePricing:            basePricing,
+						Source:                 PricingSourceChannel,
+						SupportsCacheBreakdown: basePricing != nil && basePricing.SupportsCacheBreakdown,
+					}
+				}
+				scaleResolvedPricing(resolved, *rule.RateMultiplier)
+				resolved.Source = PricingSourceChannel
+				resolved.longContextPricingEnabled = longContextPricingEnabled
+				return resolved
+			} else if len(rule.Pricing) > 0 {
+				// 逐模型显式定价模式。
+				rulePricing := lookupNormalizedChannelPricing(input.Model, func(name string) *ChannelModelPricing {
+					return findMatchingChannelModelPricing(rule.Pricing, name)
+				})
+				if rulePricing != nil {
+					resolved := r.resolveConfiguredPricing(rulePricing, input.Model, provider, PricingSourceChannel)
+					resolved.longContextPricingEnabled = longContextPricingEnabled
+					return resolved
+				}
+			}
+		}
+	}
+
 	var chPricing *ChannelModelPricing
 	if input.GroupID != nil && r.channelService != nil {
 		chPricing = r.lookupChannelPricingNormalized(ctx, *input.GroupID, input.Model)
@@ -333,6 +369,109 @@ func scaleFloat64Ptr(price *float64, multiplier float64) *float64 {
 	return &scaled
 }
 
+// scaleChannelModelPricing 返回一个所有价格字段乘以 multiplier 的新 ChannelModelPricing 克隆。
+// 用于"一键倍率"模式的分组售价规则：管理员只需填写一个系数即可覆盖该分组的所有价格。
+func scaleChannelModelPricing(p *ChannelModelPricing, multiplier float64) ChannelModelPricing {
+	scaled := p.Clone()
+	scale := func(ptr **float64) {
+		if *ptr != nil {
+			v := **ptr * multiplier
+			*ptr = &v
+		}
+	}
+	scale(&scaled.InputPrice)
+	scale(&scaled.OutputPrice)
+	scale(&scaled.CacheWritePrice)
+	scale(&scaled.CacheWrite1hPrice)
+	scale(&scaled.CacheWrite12hPrice)
+	scale(&scaled.CacheReadPrice)
+	scale(&scaled.ImageInputPrice)
+	scale(&scaled.ImageOutputPrice)
+	scale(&scaled.ImageCacheReadPrice)
+	scale(&scaled.AudioInputPrice)
+	scale(&scaled.AudioOutputPrice)
+	scale(&scaled.PerRequestPrice)
+	for i := range scaled.Intervals {
+		iv := &scaled.Intervals[i]
+		scale(&iv.InputPrice)
+		scale(&iv.OutputPrice)
+		scale(&iv.CacheWritePrice)
+		scale(&iv.CacheWrite1hPrice)
+		scale(&iv.CacheWrite12hPrice)
+		scale(&iv.CacheReadPrice)
+		scale(&iv.ImageInputPrice)
+		scale(&iv.ImageOutputPrice)
+		scale(&iv.ImageCacheReadPrice)
+		scale(&iv.AudioInputPrice)
+		scale(&iv.AudioOutputPrice)
+		scale(&iv.PerRequestPrice)
+	}
+	return scaled
+}
+
+func scaleResolvedPricing(resolved *ResolvedPricing, multiplier float64) {
+	if resolved == nil {
+		return
+	}
+	if resolved.BasePricing != nil {
+		pricing := *resolved.BasePricing
+		pricing.InputPricePerToken *= multiplier
+		pricing.InputPricePerTokenPriority *= multiplier
+		pricing.ImageInputPricePerToken *= multiplier
+		pricing.ImageCacheReadPricePerToken *= multiplier
+		pricing.OutputPricePerToken *= multiplier
+		pricing.OutputPricePerTokenPriority *= multiplier
+		pricing.CacheCreationPricePerToken *= multiplier
+		pricing.CacheCreationPricePerTokenPriority *= multiplier
+		pricing.CacheReadPricePerToken *= multiplier
+		pricing.CacheReadPricePerTokenPriority *= multiplier
+		pricing.CacheCreation5mPrice *= multiplier
+		pricing.CacheCreation1hPrice *= multiplier
+		pricing.ImageOutputPricePerToken *= multiplier
+		pricing.CacheCreation12hPricePerToken = scaleFloat64Ptr(pricing.CacheCreation12hPricePerToken, multiplier)
+		pricing.AudioInputPricePerToken = scaleFloat64Ptr(pricing.AudioInputPricePerToken, multiplier)
+		pricing.AudioInputPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioInputPricePerTokenPriority, multiplier)
+		pricing.AudioOutputPricePerToken = scaleFloat64Ptr(pricing.AudioOutputPricePerToken, multiplier)
+		pricing.AudioOutputPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioOutputPricePerTokenPriority, multiplier)
+		pricing.AudioCacheReadPricePerToken = scaleFloat64Ptr(pricing.AudioCacheReadPricePerToken, multiplier)
+		pricing.AudioCacheReadPricePerTokenPriority = scaleFloat64Ptr(pricing.AudioCacheReadPricePerTokenPriority, multiplier)
+		resolved.BasePricing = &pricing
+	}
+	if resolved.Intervals != nil {
+		resolved.Intervals = scaleChannelModelPricing(&ChannelModelPricing{Intervals: resolved.Intervals}, multiplier).Intervals
+	}
+	if resolved.RequestTiers != nil {
+		resolved.RequestTiers = scaleChannelModelPricing(&ChannelModelPricing{Intervals: resolved.RequestTiers}, multiplier).Intervals
+	}
+	resolved.DefaultPerRequestPrice *= multiplier
+	if resolved.channelPricing != nil {
+		scaled := scaleChannelModelPricing(resolved.channelPricing, multiplier)
+		resolved.channelPricing = &scaled
+	}
+}
+
+// findMatchingChannelModelPricing 在 pricing 切片中查找包含 modelLower 的条目（大小写不敏感精确匹配，支持通配符）。
+// 语义与 channelCache 中的 pricingByGroupModel 一致。
+func findMatchingChannelModelPricing(pricing []ChannelModelPricing, model string) *ChannelModelPricing {
+	modelLower := strings.ToLower(strings.TrimSpace(model))
+	var wildcard *ChannelModelPricing
+	for i := range pricing {
+		p := &pricing[i]
+		for _, m := range p.Models {
+			mLower := strings.ToLower(strings.TrimSpace(m))
+			if mLower == modelLower {
+				cp := p.Clone()
+				return &cp
+			}
+			if strings.HasSuffix(mLower, "*") && strings.HasPrefix(modelLower, strings.TrimSuffix(mLower, "*")) && wildcard == nil {
+				cp := p.Clone()
+				wildcard = &cp
+			}
+		}
+	}
+	return wildcard
+}
+
 func overrideAudioTierPrice(
 	baseAudio, baseAudioTier *float64,
 	baseText, baseTextTier float64,
@@ -364,6 +503,8 @@ func filterValidIntervals(intervals []PricingInterval) []PricingInterval {
 	for _, iv := range intervals {
 		if iv.InputPrice != nil || iv.OutputPrice != nil ||
 			iv.CacheWritePrice != nil || iv.CacheWrite1hPrice != nil || iv.CacheWrite12hPrice != nil || iv.CacheReadPrice != nil ||
+			iv.ImageInputPrice != nil || iv.ImageOutputPrice != nil || iv.ImageCacheReadPrice != nil ||
+			iv.AudioInputPrice != nil || iv.AudioOutputPrice != nil ||
 			iv.PerRequestPrice != nil || iv.InputMultiplier != nil ||
 			iv.OutputMultiplier != nil || iv.CacheWriteMultiplier != nil ||
 			iv.CacheReadMultiplier != nil {
@@ -398,7 +539,8 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 	if base != nil {
 		*pricing = *base
 	}
-	// 区间不携带多模态价，先应用渠道级覆盖，后续区间倍率可以按同口径缩放。
+	// First apply channel/catalog multimodal prices. Interval multipliers scale
+	// them, then interval absolute prices take precedence below.
 	applyChannelImagePriceOverrides(chPricing, pricing)
 	applyMultiplier := func(value float64, multiplier *float64) float64 {
 		if multiplier == nil {
@@ -478,6 +620,36 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 		if pricing.ImageCacheReadPricePerToken > 0 {
 			pricing.ImageCacheReadPricePerToken = applyMultiplier(pricing.ImageCacheReadPricePerToken, iv.CacheReadMultiplier)
 		}
+	}
+	if iv.ImageInputPrice != nil {
+		pricing.ImageInputPricePerToken = *iv.ImageInputPrice
+		pricing.ImageInputPriceExplicit = true
+	}
+	if iv.ImageOutputPrice != nil {
+		pricing.ImageOutputPricePerToken = *iv.ImageOutputPrice
+		pricing.ImageOutputPriceExplicit = true
+	}
+	if iv.ImageCacheReadPrice != nil {
+		pricing.ImageCacheReadPricePerToken = *iv.ImageCacheReadPrice
+		pricing.ImageCacheReadPriceExplicit = true
+	}
+	if iv.AudioInputPrice != nil {
+		priority := overrideAudioTierPrice(
+			pricing.AudioInputPricePerToken, pricing.AudioInputPricePerTokenPriority,
+			pricing.InputPricePerToken, pricing.InputPricePerTokenPriority,
+			*iv.AudioInputPrice,
+		)
+		pricing.AudioInputPricePerToken = cloneFloat64Ptr(iv.AudioInputPrice)
+		pricing.AudioInputPricePerTokenPriority = priority
+	}
+	if iv.AudioOutputPrice != nil {
+		priority := overrideAudioTierPrice(
+			pricing.AudioOutputPricePerToken, pricing.AudioOutputPricePerTokenPriority,
+			pricing.OutputPricePerToken, pricing.OutputPricePerTokenPriority,
+			*iv.AudioOutputPrice,
+		)
+		pricing.AudioOutputPricePerToken = cloneFloat64Ptr(iv.AudioOutputPrice)
+		pricing.AudioOutputPricePerTokenPriority = priority
 	}
 	return pricing
 }

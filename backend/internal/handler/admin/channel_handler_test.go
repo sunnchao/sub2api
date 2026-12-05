@@ -366,17 +366,22 @@ func TestPricingRequestToService_WithIntervals(t *testing.T) {
 			BillingMode: "per_request",
 			Intervals: []pricingIntervalRequest{
 				{
-					MinTokens:          0,
-					MaxTokens:          intPtr(2000),
-					TierLabel:          "small",
-					InputPrice:         float64Ptr(0.01),
-					OutputPrice:        float64Ptr(0.02),
-					CacheWritePrice:    float64Ptr(0.003),
-					CacheWrite1hPrice:  float64Ptr(0.006),
-					CacheWrite12hPrice: float64Ptr(0),
-					CacheReadPrice:     float64Ptr(0.001),
-					PerRequestPrice:    float64Ptr(0.1),
-					SortOrder:          1,
+					MinTokens:           0,
+					MaxTokens:           intPtr(2000),
+					TierLabel:           "small",
+					InputPrice:          float64Ptr(0.01),
+					OutputPrice:         float64Ptr(0.02),
+					CacheWritePrice:     float64Ptr(0.003),
+					CacheWrite1hPrice:   float64Ptr(0.006),
+					CacheWrite12hPrice:  float64Ptr(0),
+					CacheReadPrice:      float64Ptr(0.001),
+					ImageInputPrice:     float64Ptr(0.004),
+					ImageOutputPrice:    float64Ptr(0.005),
+					ImageCacheReadPrice: float64Ptr(0.0005),
+					AudioInputPrice:     float64Ptr(0.006),
+					AudioOutputPrice:    float64Ptr(0.007),
+					PerRequestPrice:     float64Ptr(0.1),
+					SortOrder:           1,
 				},
 				{
 					MinTokens: 2000,
@@ -402,8 +407,20 @@ func TestPricingRequestToService_WithIntervals(t *testing.T) {
 	require.Equal(t, float64Ptr(0.006), iv0.CacheWrite1hPrice)
 	require.Equal(t, float64Ptr(0), iv0.CacheWrite12hPrice)
 	require.Equal(t, float64Ptr(0.001), iv0.CacheReadPrice)
+	require.Equal(t, float64Ptr(0.004), iv0.ImageInputPrice)
+	require.Equal(t, float64Ptr(0.005), iv0.ImageOutputPrice)
+	require.Equal(t, float64Ptr(0.0005), iv0.ImageCacheReadPrice)
+	require.Equal(t, float64Ptr(0.006), iv0.AudioInputPrice)
+	require.Equal(t, float64Ptr(0.007), iv0.AudioOutputPrice)
 	require.Equal(t, float64Ptr(0.1), iv0.PerRequestPrice)
 	require.Equal(t, 1, iv0.SortOrder)
+
+	response := intervalToResponse(iv0)
+	require.Equal(t, float64Ptr(0.004), response.ImageInputPrice)
+	require.Equal(t, float64Ptr(0.005), response.ImageOutputPrice)
+	require.Equal(t, float64Ptr(0.0005), response.ImageCacheReadPrice)
+	require.Equal(t, float64Ptr(0.006), response.AudioInputPrice)
+	require.Equal(t, float64Ptr(0.007), response.AudioOutputPrice)
 
 	iv1 := result[0].Intervals[1]
 	require.Equal(t, 2000, iv1.MinTokens)
