@@ -2474,6 +2474,15 @@ func TestValidatePricingBillingMode(t *testing.T) {
 			}},
 		},
 		{
+			name: "multimodal interval price - valid",
+			pricing: []ChannelModelPricing{{
+				BillingMode: BillingModeToken,
+				Intervals: []PricingInterval{{
+					MinTokens: 0, MaxTokens: testPtrInt(1000), ImageInputPrice: testPtrFloat64(0.01),
+				}},
+			}},
+		},
+		{
 			name:    "per_request no price no intervals - invalid",
 			pricing: []ChannelModelPricing{{BillingMode: BillingModePerRequest}},
 			wantErr: true,
@@ -2521,6 +2530,34 @@ func TestValidatePricingBillingMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateGroupSellingPricingRules(t *testing.T) {
+	validIntervalRule := GroupSellingPricingRule{
+		GroupIDs: []int64{10},
+		Pricing: []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{"gpt-image-2"}, BillingMode: BillingModeToken,
+			Intervals: []PricingInterval{{
+				MinTokens: 0, MaxTokens: testPtrInt(1000), ImageInputPrice: testPtrFloat64(0.01),
+			}},
+		}},
+	}
+	require.NoError(t, validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10}, RateMultiplier: testPtrFloat64(1.5),
+	}}))
+	require.NoError(t, validateGroupSellingPricingRules([]GroupSellingPricingRule{validIntervalRule}))
+	require.Equal(t, "INVALID_GROUP_SELLING_MULTIPLIER", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10}, RateMultiplier: testPtrFloat64(0),
+	}})).Reason)
+	require.Equal(t, "GROUP_SELLING_RULE_MULTIPLE_MODES", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10}, RateMultiplier: testPtrFloat64(1), Pricing: validIntervalRule.Pricing,
+	}})).Reason)
+	invalidIntervals := validIntervalRule
+	invalidIntervals.Pricing = []ChannelModelPricing{{
+		Platform: PlatformOpenAI, Models: []string{"gpt-image-2"}, BillingMode: BillingModeToken,
+		Intervals: []PricingInterval{{MinTokens: 0, MaxTokens: testPtrInt(1000)}},
+	}}
+	require.Equal(t, "INTERVAL_MISSING_PRICE", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{invalidIntervals})).Reason)
 }
 
 func validTimePricingForTest() *ChannelTimePricing {

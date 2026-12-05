@@ -96,8 +96,14 @@ const AccountBulkActionsBarStub = {
 }
 
 const AccountTableFiltersStub = {
-  emits: ['change'],
-  template: '<button data-test="change-filter" @click="$emit(\'change\')">change filter</button>'
+  props: ['filters'],
+  emits: ['change', 'update:filters'],
+  template: `
+    <div>
+      <button data-test="change-filter" @click="$emit('change')">change filter</button>
+      <button data-test="set-model-filter" @click="$emit('update:filters', { ...filters, model: 'gpt-5.4' })">set model</button>
+    </div>
+  `
 }
 
 const mountView = () => mount(AccountsView, {
@@ -263,5 +269,28 @@ describe('admin AccountsView select all filtered results', () => {
     expect(wrapper.get('[data-test="selected-count"]').text()).toBe('20')
     expect(wrapper.get('[data-test="all-results-selected"]').text()).toBe('false')
     expect(showError).toHaveBeenCalledWith('admin.accounts.bulkActions.selectAllFailed')
+  })
+
+  it('passes the model filter when selecting all results', async () => {
+    const allAccounts = makeAccounts(3)
+    listAccounts.mockResolvedValue({
+      items: allAccounts,
+      total: 3,
+      page: 1,
+      page_size: 20,
+      pages: 1
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.get('[data-test="set-model-filter"]').trigger('click')
+    await wrapper.get('[data-test="select-all-results"]').trigger('click')
+    await flushPromises()
+
+    expect(listAccounts).toHaveBeenLastCalledWith(1, 1000, expect.objectContaining({
+      model: 'gpt-5.4',
+      lite: '1'
+    }))
   })
 })

@@ -27,3 +27,28 @@ describe('pricing interval token bounds', () => {
     expect(wrapper.emitted('update')?.[1]?.[0]).toMatchObject({ max_tokens: max })
   })
 })
+
+describe('pricing interval multimodal prices', () => {
+  it('renders and emits image and audio prices', async () => {
+    const withPrices: IntervalFormEntry = {
+      ...interval,
+      image_input_price: 8, image_output_price: 30, image_cache_read_price: 2,
+      audio_input_price: 40, audio_output_price: 50,
+    }
+    const wrapper = mount(IntervalRow, { props: { interval: withPrices, mode: 'token' } })
+    const inputFor = (label: string) => {
+      const labelEl = wrapper.findAll('label').find(item => item.text().includes(label))
+      expect(labelEl, `missing ${label}`).toBeTruthy()
+      return labelEl!.element.parentElement!.querySelector('input') as HTMLInputElement
+    }
+
+    expect(inputFor('admin.channels.form.imageInputPrice').value).toBe('8')
+    expect(inputFor('admin.channels.form.imageTokenPrice').value).toBe('30')
+    expect(inputFor('admin.channels.form.imageCacheReadPrice').value).toBe('2')
+    expect(inputFor('admin.channels.form.audioInputPrice').value).toBe('40')
+    expect(inputFor('admin.channels.form.audioOutputPrice').value).toBe('50')
+
+    await wrapper.findAll('input[type="number"]')[7].setValue('9')
+    expect(wrapper.emitted('update')?.[0]?.[0]).toMatchObject({ image_input_price: '9' })
+  })
+})

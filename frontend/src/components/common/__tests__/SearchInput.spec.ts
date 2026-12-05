@@ -5,8 +5,11 @@ import SearchInput from '../SearchInput.vue'
 enableAutoUnmount(afterEach)
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
-function mountInput() {
-  return mount(SearchInput, { props: { modelValue: '', debounceMs: 300 }, global: { stubs: { Icon: true } } })
+function mountInput(props: Record<string, unknown> = {}) {
+  return mount(SearchInput, {
+    props: { modelValue: '', debounceMs: 300, ...props },
+    global: { stubs: { Icon: true } }
+  })
 }
 
 describe('SearchInput composition', () => {
@@ -45,5 +48,28 @@ describe('SearchInput composition', () => {
     expect(wrapper.get('input').element.value).toBe('restored')
     await vi.advanceTimersByTimeAsync(500)
     expect(wrapper.emitted('search')).toBeUndefined()
+  })
+
+  it('clears immediately, cancels pending debounce, and emits one empty search', async () => {
+    const wrapper = mountInput({ modelValue: 'gpt', clearable: true, clearLabel: 'Clear search' })
+    const input = wrapper.get('input')
+    await input.setValue('gpt-5')
+    await vi.advanceTimersByTimeAsync(100)
+
+    await wrapper.get('button[aria-label="Clear search"]').trigger('click')
+
+    expect(wrapper.emitted('update:modelValue')).toEqual([['gpt-5'], ['']])
+    expect(wrapper.emitted('search')).toEqual([['']])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(wrapper.emitted('search')).toEqual([['']])
+  })
+
+  it('does not render a clear button unless clearable and non-empty', async () => {
+    const wrapper = mountInput()
+    expect(wrapper.find('button').exists()).toBe(false)
+    await wrapper.setProps({ clearable: true })
+    expect(wrapper.find('button').exists()).toBe(false)
+    await wrapper.setProps({ modelValue: 'gpt' })
+    expect(wrapper.find('button').exists()).toBe(true)
   })
 })

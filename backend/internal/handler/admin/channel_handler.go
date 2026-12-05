@@ -44,7 +44,8 @@ type createChannelRequest struct {
 	Features                   string                           `json:"features"`
 	FeaturesConfig             map[string]any                   `json:"features_config"`
 	ApplyPricingToAccountStats bool                             `json:"apply_pricing_to_account_stats"`
-	AccountStatsPricingRules   []accountStatsPricingRuleRequest `json:"account_stats_pricing_rules"`
+	AccountStatsPricingRules   []accountStatsPricingRuleRequest  `json:"account_stats_pricing_rules"`
+	GroupSellingPricingRules   []groupSellingPricingRuleRequest  `json:"group_selling_pricing_rules"`
 }
 
 type updateChannelRequest struct {
@@ -60,12 +61,14 @@ type updateChannelRequest struct {
 	FeaturesConfig             map[string]any                    `json:"features_config"`
 	ApplyPricingToAccountStats *bool                             `json:"apply_pricing_to_account_stats"`
 	AccountStatsPricingRules   *[]accountStatsPricingRuleRequest `json:"account_stats_pricing_rules"`
+	GroupSellingPricingRules   *[]groupSellingPricingRuleRequest `json:"group_selling_pricing_rules"`
 }
 
 type channelModelPricingRequest struct {
 	Platform                   string                     `json:"platform" binding:"omitempty,max=50"`
 	Models                     []string                   `json:"models" binding:"required,min=1,max=100"`
 	BillingMode                string                     `json:"billing_mode" binding:"omitempty,oneof=token per_request image"`
+	RateMultiplier             *float64                   `json:"rate_multiplier" binding:"omitempty,gt=0"`
 	InputPrice                 *float64                   `json:"input_price" binding:"omitempty,min=0"`
 	OutputPrice                *float64                   `json:"output_price" binding:"omitempty,min=0"`
 	CacheWritePrice            *float64                   `json:"cache_write_price" binding:"omitempty,min=0"`
@@ -115,6 +118,11 @@ type pricingIntervalRequest struct {
 	CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
 	CacheWrite12hPrice   *float64 `json:"cache_write_12h_price"`
 	CacheReadPrice       *float64 `json:"cache_read_price"`
+	ImageInputPrice      *float64 `json:"image_input_price" binding:"omitempty,min=0"`
+	ImageOutputPrice     *float64 `json:"image_output_price" binding:"omitempty,min=0"`
+	ImageCacheReadPrice  *float64 `json:"image_cache_read_price" binding:"omitempty,min=0"`
+	AudioInputPrice      *float64 `json:"audio_input_price" binding:"omitempty,min=0"`
+	AudioOutputPrice     *float64 `json:"audio_output_price" binding:"omitempty,min=0"`
 	InputMultiplier      *float64 `json:"input_multiplier" binding:"omitempty,gt=0"`
 	OutputMultiplier     *float64 `json:"output_multiplier" binding:"omitempty,gt=0"`
 	CacheWriteMultiplier *float64 `json:"cache_write_multiplier" binding:"omitempty,gt=0"`
@@ -130,6 +138,13 @@ type accountStatsPricingRuleRequest struct {
 	Pricing    []channelModelPricingRequest `json:"pricing"`
 }
 
+type groupSellingPricingRuleRequest struct {
+	Name           string                       `json:"name"`
+	GroupIDs       []int64                      `json:"group_ids"`
+	RateMultiplier *float64                     `json:"rate_multiplier" binding:"omitempty,gt=0"`
+	Pricing        []channelModelPricingRequest `json:"pricing"`
+}
+
 type channelResponse struct {
 	ID                         int64                             `json:"id"`
 	Name                       string                            `json:"name"`
@@ -143,7 +158,8 @@ type channelResponse struct {
 	ModelPricing               []channelModelPricingResponse     `json:"model_pricing"`
 	ModelMapping               map[string]map[string]string      `json:"model_mapping"`
 	ApplyPricingToAccountStats bool                              `json:"apply_pricing_to_account_stats"`
-	AccountStatsPricingRules   []accountStatsPricingRuleResponse `json:"account_stats_pricing_rules"`
+	AccountStatsPricingRules   []accountStatsPricingRuleResponse  `json:"account_stats_pricing_rules"`
+	GroupSellingPricingRules   []groupSellingPricingRuleResponse `json:"group_selling_pricing_rules"`
 	CreatedAt                  string                            `json:"created_at"`
 	UpdatedAt                  string                            `json:"updated_at"`
 }
@@ -153,6 +169,7 @@ type channelModelPricingResponse struct {
 	Platform                   string                      `json:"platform"`
 	Models                     []string                    `json:"models"`
 	BillingMode                string                      `json:"billing_mode"`
+	RateMultiplier             *float64                    `json:"rate_multiplier"`
 	InputPrice                 *float64                    `json:"input_price"`
 	OutputPrice                *float64                    `json:"output_price"`
 	CacheWritePrice            *float64                    `json:"cache_write_price"`
@@ -203,6 +220,11 @@ type pricingIntervalResponse struct {
 	CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
 	CacheWrite12hPrice   *float64 `json:"cache_write_12h_price"`
 	CacheReadPrice       *float64 `json:"cache_read_price"`
+	ImageInputPrice      *float64 `json:"image_input_price"`
+	ImageOutputPrice     *float64 `json:"image_output_price"`
+	ImageCacheReadPrice  *float64 `json:"image_cache_read_price"`
+	AudioInputPrice      *float64 `json:"audio_input_price"`
+	AudioOutputPrice     *float64 `json:"audio_output_price"`
 	InputMultiplier      *float64 `json:"input_multiplier"`
 	OutputMultiplier     *float64 `json:"output_multiplier"`
 	CacheWriteMultiplier *float64 `json:"cache_write_multiplier"`
@@ -217,6 +239,14 @@ type accountStatsPricingRuleResponse struct {
 	GroupIDs   []int64                       `json:"group_ids"`
 	AccountIDs []int64                       `json:"account_ids"`
 	Pricing    []channelModelPricingResponse `json:"pricing"`
+}
+
+type groupSellingPricingRuleResponse struct {
+	ID             int64                         `json:"id"`
+	Name           string                        `json:"name"`
+	GroupIDs       []int64                       `json:"group_ids"`
+	RateMultiplier *float64                      `json:"rate_multiplier"`
+	Pricing        []channelModelPricingResponse `json:"pricing"`
 }
 
 func channelToResponse(ch *service.Channel) *channelResponse {
@@ -271,6 +301,24 @@ func channelToResponse(ch *service.Channel) *channelResponse {
 		resp.AccountStatsPricingRules = append(resp.AccountStatsPricingRules, ruleResp)
 	}
 
+	resp.GroupSellingPricingRules = make([]groupSellingPricingRuleResponse, 0, len(ch.GroupSellingPricingRules))
+	for _, rule := range ch.GroupSellingPricingRules {
+		ruleResp := groupSellingPricingRuleResponse{
+			ID:             rule.ID,
+			Name:           rule.Name,
+			GroupIDs:       rule.GroupIDs,
+			RateMultiplier: rule.RateMultiplier,
+			Pricing:        make([]channelModelPricingResponse, 0, len(rule.Pricing)),
+		}
+		if ruleResp.GroupIDs == nil {
+			ruleResp.GroupIDs = []int64{}
+		}
+		for i := range rule.Pricing {
+			ruleResp.Pricing = append(ruleResp.Pricing, pricingToResponse(&rule.Pricing[i]))
+		}
+		resp.GroupSellingPricingRules = append(resp.GroupSellingPricingRules, ruleResp)
+	}
+
 	return resp
 }
 
@@ -296,6 +344,7 @@ func pricingToResponse(p *service.ChannelModelPricing) channelModelPricingRespon
 		Platform:                   platform,
 		Models:                     models,
 		BillingMode:                billingMode,
+		RateMultiplier:             p.RateMultiplier,
 		InputPrice:                 p.InputPrice,
 		OutputPrice:                p.OutputPrice,
 		CacheWritePrice:            p.CacheWritePrice,
@@ -353,6 +402,11 @@ func intervalToResponse(iv service.PricingInterval) pricingIntervalResponse {
 		CacheWrite1hPrice:    iv.CacheWrite1hPrice,
 		CacheWrite12hPrice:   iv.CacheWrite12hPrice,
 		CacheReadPrice:       iv.CacheReadPrice,
+		ImageInputPrice:      iv.ImageInputPrice,
+		ImageOutputPrice:     iv.ImageOutputPrice,
+		ImageCacheReadPrice:  iv.ImageCacheReadPrice,
+		AudioInputPrice:      iv.AudioInputPrice,
+		AudioOutputPrice:     iv.AudioOutputPrice,
 		InputMultiplier:      iv.InputMultiplier,
 		OutputMultiplier:     iv.OutputMultiplier,
 		CacheWriteMultiplier: iv.CacheWriteMultiplier,
@@ -389,6 +443,11 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 				CacheWrite1hPrice:    iv.CacheWrite1hPrice,
 				CacheWrite12hPrice:   iv.CacheWrite12hPrice,
 				CacheReadPrice:       iv.CacheReadPrice,
+				ImageInputPrice:      iv.ImageInputPrice,
+				ImageOutputPrice:     iv.ImageOutputPrice,
+				ImageCacheReadPrice:  iv.ImageCacheReadPrice,
+				AudioInputPrice:      iv.AudioInputPrice,
+				AudioOutputPrice:     iv.AudioOutputPrice,
 				InputMultiplier:      inputMultiplier,
 				OutputMultiplier:     outputMultiplier,
 				CacheWriteMultiplier: cacheWriteMultiplier,
@@ -398,7 +457,9 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 			})
 		}
 		var fastMultiplier, flexMultiplier, ultrafastMultiplier *float64
+		var rateMultiplier *float64
 		if allowChannelMultipliers {
+			rateMultiplier = r.RateMultiplier
 			fastMultiplier = r.FastMultiplier
 			flexMultiplier = r.FlexMultiplier
 			ultrafastMultiplier = r.UltrafastMultiplier
@@ -407,6 +468,7 @@ func pricingRequestToService(reqs []channelModelPricingRequest, allowChannelMult
 			Platform:                   platform,
 			Models:                     r.Models,
 			BillingMode:                billingMode,
+			RateMultiplier:             rateMultiplier,
 			InputPrice:                 r.InputPrice,
 			OutputPrice:                r.OutputPrice,
 			CacheWritePrice:            r.CacheWritePrice,
@@ -460,6 +522,15 @@ func accountStatsPricingRuleRequestToService(r accountStatsPricingRuleRequest) s
 		GroupIDs:   r.GroupIDs,
 		AccountIDs: r.AccountIDs,
 		Pricing:    pricingRequestToService(r.Pricing, false),
+	}
+}
+
+func groupSellingPricingRuleRequestToService(r groupSellingPricingRuleRequest) service.GroupSellingPricingRule {
+	return service.GroupSellingPricingRule{
+		Name:           r.Name,
+		GroupIDs:       r.GroupIDs,
+		RateMultiplier: r.RateMultiplier,
+		Pricing:        pricingRequestToService(r.Pricing, true),
 	}
 }
 
@@ -545,6 +616,23 @@ func (h *ChannelHandler) Create(c *gin.Context) {
 		statsRules = append(statsRules, rule)
 	}
 
+	var groupSellingRules []service.GroupSellingPricingRule
+	for i, r := range req.GroupSellingPricingRules {
+		if len(r.GroupIDs) == 0 {
+			response.ErrorFrom(c, infraerrors.BadRequest("GROUP_SELLING_RULE_EMPTY_SCOPE",
+				fmt.Sprintf("group selling pricing rule #%d must have at least one group", i+1)))
+			return
+		}
+		if r.RateMultiplier == nil && len(r.Pricing) == 0 {
+			response.ErrorFrom(c, infraerrors.BadRequest("GROUP_SELLING_RULE_EMPTY_PRICING",
+				fmt.Sprintf("group selling pricing rule #%d must have rate_multiplier or pricing entries", i+1)))
+			return
+		}
+		rule := groupSellingPricingRuleRequestToService(r)
+		rule.SortOrder = i
+		groupSellingRules = append(groupSellingRules, rule)
+	}
+
 	channel, err := h.channelService.Create(c.Request.Context(), &service.CreateChannelInput{
 		Name:                       req.Name,
 		Description:                req.Description,
@@ -557,6 +645,7 @@ func (h *ChannelHandler) Create(c *gin.Context) {
 		FeaturesConfig:             req.FeaturesConfig,
 		ApplyPricingToAccountStats: req.ApplyPricingToAccountStats,
 		AccountStatsPricingRules:   statsRules,
+		GroupSellingPricingRules:   groupSellingRules,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -620,6 +709,25 @@ func (h *ChannelHandler) Update(c *gin.Context) {
 			statsRules = append(statsRules, rule)
 		}
 		input.AccountStatsPricingRules = &statsRules
+	}
+	if req.GroupSellingPricingRules != nil {
+		groupSellingRules := make([]service.GroupSellingPricingRule, 0, len(*req.GroupSellingPricingRules))
+		for i, r := range *req.GroupSellingPricingRules {
+			if len(r.GroupIDs) == 0 {
+				response.ErrorFrom(c, infraerrors.BadRequest("GROUP_SELLING_RULE_EMPTY_SCOPE",
+					fmt.Sprintf("group selling pricing rule #%d must have at least one group", i+1)))
+				return
+			}
+			if r.RateMultiplier == nil && len(r.Pricing) == 0 {
+				response.ErrorFrom(c, infraerrors.BadRequest("GROUP_SELLING_RULE_EMPTY_PRICING",
+					fmt.Sprintf("group selling pricing rule #%d must have rate_multiplier or pricing entries", i+1)))
+				return
+			}
+			rule := groupSellingPricingRuleRequestToService(r)
+			rule.SortOrder = i
+			groupSellingRules = append(groupSellingRules, rule)
+		}
+		input.GroupSellingPricingRules = &groupSellingRules
 	}
 
 	channel, err := h.channelService.Update(c.Request.Context(), id, input)

@@ -231,6 +231,7 @@ func TestBulkUpdateAcceptsFilterTargetRequest(t *testing.T) {
 			"group":        "12",
 			"privacy_mode": "blocked",
 			"search":       "bulk-target",
+			"model":        "claude-opus",
 		},
 		"schedulable": true,
 	})
@@ -243,6 +244,9 @@ func TestBulkUpdateAcceptsFilterTargetRequest(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Equal(t, float64(0), resp["code"])
+	require.NotNil(t, adminSvc.lastBulkUpdateAccountInput)
+	require.NotNil(t, adminSvc.lastBulkUpdateAccountInput.Filters)
+	require.Equal(t, "claude-opus", adminSvc.lastBulkUpdateAccountInput.Filters.Model)
 }
 
 func TestBulkUpdateAcceptsDedicatedUpstreamBillingProbeSetting(t *testing.T) {

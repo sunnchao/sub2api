@@ -403,6 +403,61 @@ func TestListPlazaGroups_GroupModelFlatImagePriceWinsOverGroupImageTiers(t *test
 	require.Empty(t, p.Intervals, "模型级固定价不应被分组图片档位覆盖")
 }
 
+func TestListGroups_GroupSellingRequestPriceIsDisplayed(t *testing.T) {
+	const model = "gpt-image-2"
+	channels := []Channel{{
+		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{10},
+		ModelPricing: []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeImage,
+			PerRequestPrice: testPtrFloat64(0.2),
+		}},
+		GroupSellingPricingRules: []GroupSellingPricingRule{{
+			GroupIDs: []int64{10},
+			Pricing: []ChannelModelPricing{{
+				Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeImage,
+				PerRequestPrice: testPtrFloat64(0.1),
+			}},
+		}},
+	}}
+	groups := []Group{{ID: 10, Name: "g", Platform: PlatformOpenAI, RateMultiplier: 1}}
+	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformOpenAI}, nil)
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Len(t, out[0].Models, 1)
+	require.NotNil(t, out[0].Models[0].Pricing)
+	require.Equal(t, BillingModeImage, out[0].Models[0].Pricing.BillingMode)
+	require.NotNil(t, out[0].Models[0].Pricing.PerRequestPrice)
+	require.InDelta(t, 0.1, *out[0].Models[0].Pricing.PerRequestPrice, 1e-12)
+}
+
+func TestListGroups_GroupSellingMultiplierRequestPriceIsDisplayed(t *testing.T) {
+	const model = "gpt-image-2"
+	groupID := int64(11)
+	channels := []Channel{{
+		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{groupID},
+		ModelPricing: []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeImage,
+			PerRequestPrice: testPtrFloat64(0.2),
+		}},
+		GroupSellingPricingRules: []GroupSellingPricingRule{{
+			GroupIDs: []int64{groupID}, RateMultiplier: testPtrFloat64(0.5),
+		}},
+	}}
+	groups := []Group{{ID: groupID, Name: "g", Platform: PlatformOpenAI, RateMultiplier: 1}}
+	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{groupID: PlatformOpenAI}, nil)
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Len(t, out[0].Models, 1)
+	require.NotNil(t, out[0].Models[0].Pricing)
+	require.Equal(t, BillingModeImage, out[0].Models[0].Pricing.BillingMode)
+	require.NotNil(t, out[0].Models[0].Pricing.PerRequestPrice)
+	require.InDelta(t, 0.1, *out[0].Models[0].Pricing.PerRequestPrice, 1e-12)
+}
+
 func TestListPlazaGroups_GroupImagePriceIgnoredForNonImageModes(t *testing.T) {
 	// token 模式定价不受分组图片价影响。
 	imgPrice := 0.02

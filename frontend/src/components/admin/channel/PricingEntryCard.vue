@@ -438,7 +438,9 @@ const hasConfiguredPrice = computed(() => {
     isSetPrice(entry.image_cache_read_price) || isSetPrice(entry.audio_input_price) || isSetPrice(entry.audio_output_price) ||
     prices.some(price => [
       price.input_price, price.output_price, price.cache_write_price,
-      price.cache_write_1h_price, price.cache_write_12h_price, price.cache_read_price
+      price.cache_write_1h_price, price.cache_write_12h_price, price.cache_read_price,
+      price.image_input_price, price.image_output_price, price.image_cache_read_price,
+      price.audio_input_price, price.audio_output_price
     ].some(isSetPrice))
 })
 
@@ -488,6 +490,8 @@ function addInterval() {
     cache_write_1h_price: null,
     cache_write_12h_price: null,
     cache_read_price: null, per_request_price: null,
+    image_input_price: null, image_output_price: null, image_cache_read_price: null,
+    audio_input_price: null, audio_output_price: null,
     input_multiplier: null, output_multiplier: null,
     cache_write_multiplier: null, cache_read_multiplier: null,
     sort_order: intervals.length
@@ -506,6 +510,8 @@ function addMediaTier() {
     cache_write_1h_price: null,
     cache_write_12h_price: null,
     cache_read_price: null, per_request_price: null,
+    image_input_price: null, image_output_price: null, image_cache_read_price: null,
+    audio_input_price: null, audio_output_price: null,
     input_multiplier: null, output_multiplier: null,
     cache_write_multiplier: null, cache_read_multiplier: null,
     sort_order: intervals.length

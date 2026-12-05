@@ -13,6 +13,11 @@ export interface IntervalFormEntry {
   cache_write_1h_price?: number | string | null
   cache_write_12h_price?: number | string | null
   cache_read_price: number | string | null
+  image_input_price?: number | string | null
+  image_output_price?: number | string | null
+  image_cache_read_price?: number | string | null
+  audio_input_price?: number | string | null
+  audio_output_price?: number | string | null
   input_multiplier: number | string | null
   output_multiplier: number | string | null
   cache_write_multiplier: number | string | null
@@ -350,6 +355,11 @@ export function apiIntervalsToForm(intervals: PricingInterval[]): IntervalFormEn
     cache_write_1h_price: perTokenToMTok(iv.cache_write_1h_price),
     cache_write_12h_price: perTokenToMTok(iv.cache_write_12h_price),
     cache_read_price: perTokenToMTok(iv.cache_read_price),
+    image_input_price: perTokenToMTok(iv.image_input_price),
+    image_output_price: perTokenToMTok(iv.image_output_price),
+    image_cache_read_price: perTokenToMTok(iv.image_cache_read_price),
+    audio_input_price: perTokenToMTok(iv.audio_input_price),
+    audio_output_price: perTokenToMTok(iv.audio_output_price),
     input_multiplier: iv.input_multiplier,
     output_multiplier: iv.output_multiplier,
     cache_write_multiplier: iv.cache_write_multiplier,
@@ -370,6 +380,11 @@ export function formIntervalsToAPI(intervals: IntervalFormEntry[]): PricingInter
     cache_write_1h_price: mTokToPerToken(iv.cache_write_1h_price),
     cache_write_12h_price: mTokToPerToken(iv.cache_write_12h_price),
     cache_read_price: mTokToPerToken(iv.cache_read_price),
+    image_input_price: mTokToPerToken(iv.image_input_price),
+    image_output_price: mTokToPerToken(iv.image_output_price),
+    image_cache_read_price: mTokToPerToken(iv.image_cache_read_price),
+    audio_input_price: mTokToPerToken(iv.audio_input_price),
+    audio_output_price: mTokToPerToken(iv.audio_output_price),
     input_multiplier: toNullableNumber(iv.input_multiplier),
     output_multiplier: toNullableNumber(iv.output_multiplier),
     cache_write_multiplier: toNullableNumber(iv.cache_write_multiplier),
@@ -496,6 +511,11 @@ function validateIntervalPrices(iv: IntervalFormEntry, idx: number, t: Translate
     ['cacheWrite1hPrice', iv.cache_write_1h_price ?? null],
     ['cacheWrite12hPrice', iv.cache_write_12h_price ?? null],
     ['cacheReadPrice', iv.cache_read_price],
+    ['imageInputPrice', iv.image_input_price ?? null],
+    ['imageOutputPrice', iv.image_output_price ?? null],
+    ['imageCacheReadPrice', iv.image_cache_read_price ?? null],
+    ['audioInputPrice', iv.audio_input_price ?? null],
+    ['audioOutputPrice', iv.audio_output_price ?? null],
     ['perRequestPrice', iv.per_request_price],
   ]
   for (const [key, val] of prices) {

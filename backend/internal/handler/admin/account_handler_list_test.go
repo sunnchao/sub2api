@@ -150,6 +150,22 @@ func TestAccountHandlerListIncludesCreatedAt(t *testing.T) {
 	require.Equal(t, 0, offset)
 }
 
+func TestAccountHandlerListPassesModelFilterAndVariesETag(t *testing.T) {
+	router, adminSvc := setupAccountListRouter()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts?page=1&page_size=20&model=%20Claude-Opus%20", nil)
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "Claude-Opus", adminSvc.lastListAccounts.model)
+
+	recWithoutModel := httptest.NewRecorder()
+	reqWithoutModel := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts?page=1&page_size=20", nil)
+	router.ServeHTTP(recWithoutModel, reqWithoutModel)
+	require.Equal(t, http.StatusOK, recWithoutModel.Code)
+	require.NotEqual(t, recWithoutModel.Header().Get("ETag"), rec.Header().Get("ETag"))
+}
+
 func TestAccountHandlerListReturnsSchedulerScoresPerGroup(t *testing.T) {
 	router, adminSvc := setupAccountListRouter()
 	now := time.Now().UTC()

@@ -504,7 +504,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -582,6 +582,7 @@ type AccountBulkEditTarget =
         status?: string
         group?: string
         search?: string
+        model?: string
         privacy_mode?: string
         sort_by?: string
         sort_order?: AccountSortOrder
@@ -1166,6 +1167,7 @@ const {
     privacy_mode: '',
     group: '',
     search: '',
+    model: '',
     lite: '1',
     include_scheduler_score: shouldIncludeSchedulerScore() ? '1' : '0',
     sort_by: sortState.sort_by,
@@ -1262,6 +1264,7 @@ const buildUpstreamBillingRateFilters = () => {
     status: typeof rawParams.status === 'string' ? rawParams.status : '',
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
+    model: typeof rawParams.model === 'string' ? rawParams.model : '',
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
     sort_by: sortState.sort_by,
     sort_order: sortState.sort_order
@@ -1545,6 +1548,7 @@ const refreshAccountsIncrementally = async () => {
         privacy_mode?: string
         group?: string
         search?: string
+        model?: string
         sort_by?: string
         sort_order?: AccountSortOrder
 
@@ -2147,6 +2151,7 @@ const buildBulkEditFilterSnapshot = () => {
     status: typeof rawParams.status === 'string' ? rawParams.status : '',
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
+    model: typeof rawParams.model === 'string' ? rawParams.model : '',
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
     sort_by: typeof rawParams.sort_by === 'string' ? rawParams.sort_by : '',
     sort_order: sortOrder
@@ -2225,9 +2230,69 @@ const buildAccountQueryFilters = () => ({
   group: params.group || '',
   privacy_mode: params.privacy_mode || '',
   search: params.search || '',
+  model: params.model || '',
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order
 })
+
+const reconcileModelFilteredList = useDebounceFn(async () => {
+  if (!String(params.model || '').trim() || loading.value) return
+  try {
+    await load({ refreshTodayStats: false })
+  } catch (error) {
+    console.error('Failed to reconcile model-filtered account list:', error)
+  }
+}, 250)
+
+const wildcardMatchFold = (pattern: string, value: string) => {
+  const normalizedPattern = pattern.trim().toLowerCase()
+  const normalizedValue = value.trim().toLowerCase()
+  if (!normalizedPattern.includes('*')) return normalizedPattern === normalizedValue
+
+  const parts = normalizedPattern.split('*')
+  if (!normalizedValue.startsWith(parts[0])) return false
+  let position = parts[0].length
+  for (let index = 1; index < parts.length - 1; index += 1) {
+    const part = parts[index]
+    if (!part) continue
+    const found = normalizedValue.indexOf(part, position)
+    if (found < 0) return false
+    position = found + part.length
+  }
+  const suffix = parts[parts.length - 1]
+  return suffix === '' || (normalizedValue.endsWith(suffix) && normalizedValue.length - suffix.length >= position)
+}
+
+const accountMatchesModelFilterLocally = (account: Account, modelFilter: string) => {
+  const query = modelFilter.trim().toLowerCase()
+  if (!query) return true
+  const rawMapping = account.credentials?.model_mapping
+  if (!rawMapping || typeof rawMapping !== 'object' || Array.isArray(rawMapping)) return true
+  const keys = Object.keys(rawMapping as Record<string, unknown>)
+  if (keys.length === 0) return true
+  const queryVariants = new Set<string>()
+  for (const value of [query, query.replace(/\[1m\]$/i, '')]) {
+    if (!value) continue
+    queryVariants.add(value)
+    queryVariants.add(value.replace(/^models\//, '').replace(/-customtools$/, ''))
+    const lastSegment = value.split('/').pop()
+    if (lastSegment) queryVariants.add(lastSegment.replace(/^models\//, '').replace(/-customtools$/, ''))
+  }
+  const normalizedQueryVariants = Array.from(queryVariants)
+  return keys.some((rawKey) => {
+    const key = rawKey.trim().toLowerCase()
+    if (!key) return false
+    if (normalizedQueryVariants.some((value) => key.includes(value))) return true
+    if (!key.includes('*')) return false
+    if (normalizedQueryVariants.some((value) => wildcardMatchFold(key, value))) return true
+    if (!key.endsWith('*')) return false
+    const prefix = key.slice(0, -1)
+    return normalizedQueryVariants.some((value) =>
+      prefix.includes(value) || value.includes(prefix) || wildcardMatchFold(key, prefix + value)
+    )
+  })
+}
+
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()
   if (filters.platform && account.platform !== filters.platform) return false
@@ -2269,6 +2334,8 @@ const accountMatchesCurrentFilters = (account: Account) => {
   }
   const search = String(filters.search || '').trim().toLowerCase()
   if (search && !account.name.toLowerCase().includes(search)) return false
+  const model = String(filters.model || '').trim()
+  if (model && !accountMatchesModelFilterLocally(account, model)) return false
   return true
 }
 const mergeRuntimeFields = (oldAccount: Account, updatedAccount: Account): Account => ({
@@ -2304,12 +2371,14 @@ const patchAccountInList = (updatedAccount: Account) => {
       menu.show = false
       menu.acc = null
     }
+    void reconcileModelFilteredList()
     return
   }
   const nextAccounts = [...accounts.value]
   nextAccounts[index] = mergedAccount
   accounts.value = nextAccounts
   syncAccountRefs(mergedAccount)
+  void reconcileModelFilteredList()
 }
 const patchUpstreamBillingSnapshot = (accountID: number, snapshot: UpstreamBillingProbeSnapshot) => {
   const account = accounts.value.find(item => item.id === accountID)

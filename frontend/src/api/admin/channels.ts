@@ -19,6 +19,11 @@ export interface PricingInterval {
   cache_write_1h_price?: number | null
   cache_write_12h_price?: number | null
   cache_read_price: number | null
+  image_input_price?: number | null
+  image_output_price?: number | null
+  image_cache_read_price?: number | null
+  audio_input_price?: number | null
+  audio_output_price?: number | null
   input_multiplier: number | null
   output_multiplier: number | null
   cache_write_multiplier: number | null
@@ -80,6 +85,14 @@ export interface AccountStatsPricingRule {
   pricing: ChannelModelPricing[]
 }
 
+export interface GroupSellingPricingRule {
+  id?: number
+  name: string
+  group_ids: number[]
+  rate_multiplier?: number | null
+  pricing: ChannelModelPricing[]
+}
+
 export interface Channel {
   id: number
   name: string
@@ -93,6 +106,7 @@ export interface Channel {
   model_mapping: Record<string, Record<string, string>> // platform → {src→dst}
   apply_pricing_to_account_stats: boolean
   account_stats_pricing_rules: AccountStatsPricingRule[]
+  group_selling_pricing_rules: GroupSellingPricingRule[]
   created_at: string
   updated_at: string
 }
@@ -108,6 +122,7 @@ export interface CreateChannelRequest {
   features_config?: Record<string, unknown>
   apply_pricing_to_account_stats?: boolean
   account_stats_pricing_rules?: AccountStatsPricingRule[]
+  group_selling_pricing_rules?: GroupSellingPricingRule[]
 }
 
 export interface UpdateChannelRequest {
@@ -122,6 +137,7 @@ export interface UpdateChannelRequest {
   features_config?: Record<string, unknown>
   apply_pricing_to_account_stats?: boolean
   account_stats_pricing_rules?: AccountStatsPricingRule[]
+  group_selling_pricing_rules?: GroupSellingPricingRule[]
 }
 
 interface PaginatedResponse<T> {

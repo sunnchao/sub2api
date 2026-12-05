@@ -78,6 +78,13 @@ func (r *channelRepository) Create(ctx context.Context, channel *service.Channel
 			}
 		}
 
+		// 设置分组售价规则
+		if len(channel.GroupSellingPricingRules) > 0 {
+			if err := replaceGroupSellingPricingRulesTx(ctx, tx, channel.ID, channel.GroupSellingPricingRules); err != nil {
+				return err
+			}
+		}
+
 		return nil
 	})
 }
@@ -115,6 +122,12 @@ func (r *channelRepository) GetByID(ctx context.Context, id int64) (*service.Cha
 		return nil, err
 	}
 	ch.AccountStatsPricingRules = statsPricingRules
+
+	groupSellingRules, err := r.loadGroupSellingPricingRules(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ch.GroupSellingPricingRules = groupSellingRules
 
 	return ch, nil
 }
@@ -162,6 +175,13 @@ func (r *channelRepository) Update(ctx context.Context, channel *service.Channel
 		// 更新账号统计定价规则
 		if channel.AccountStatsPricingRules != nil {
 			if err := replaceAccountStatsPricingRulesTx(ctx, tx, channel.ID, channel.AccountStatsPricingRules); err != nil {
+				return err
+			}
+		}
+
+		// 更新分组售价规则
+		if channel.GroupSellingPricingRules != nil {
+			if err := replaceGroupSellingPricingRulesTx(ctx, tx, channel.ID, channel.GroupSellingPricingRules); err != nil {
 				return err
 			}
 		}
@@ -259,10 +279,15 @@ func (r *channelRepository) List(ctx context.Context, params pagination.Paginati
 		if err != nil {
 			return nil, nil, err
 		}
+		groupSellingRulesMap, err := r.batchLoadGroupSellingPricingRules(ctx, channelIDs)
+		if err != nil {
+			return nil, nil, err
+		}
 		for i := range channels {
 			channels[i].GroupIDs = groupMap[channels[i].ID]
 			channels[i].ModelPricing = pricingMap[channels[i].ID]
 			channels[i].AccountStatsPricingRules = statsRulesMap[channels[i].ID]
+			channels[i].GroupSellingPricingRules = groupSellingRulesMap[channels[i].ID]
 		}
 	}
 
@@ -354,10 +379,16 @@ func (r *channelRepository) ListAll(ctx context.Context) ([]service.Channel, err
 		return nil, err
 	}
 
+	groupSellingRulesMap, err := r.batchLoadGroupSellingPricingRules(ctx, channelIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	for i := range channels {
 		channels[i].GroupIDs = groupMap[channels[i].ID]
 		channels[i].ModelPricing = pricingMap[channels[i].ID]
 		channels[i].AccountStatsPricingRules = statsRulesMap[channels[i].ID]
+		channels[i].GroupSellingPricingRules = groupSellingRulesMap[channels[i].ID]
 	}
 
 	return channels, nil

@@ -78,6 +78,7 @@ export default {
       editAccount: '编辑账号',
       deleteAccount: '删除账号',
       searchAccounts: '搜索账号...',
+      searchByModel: '按模型搜索账号...',
       notes: '备注',
       notesPlaceholder: '请输入备注',
       notesHint: '备注可选',

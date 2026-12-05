@@ -99,6 +99,7 @@ type channelCache struct {
 	wildcardMappingByGP     map[channelGroupPlatformKey][]*wildcardMappingEntry // (groupID, platform) → 通配符映射（按配置顺序，先匹配先使用）
 	channelByGroupID        map[int64]*Channel                                  // groupID → 渠道
 	groupPlatform           map[int64]string                                    // groupID → platform
+	groupSellingByGroupID   map[int64]*GroupSellingPricingRule                  // groupID → first matching group selling rule
 
 	// 冷路径（CRUD 操作）
 	byID     map[int64]*Channel
@@ -221,6 +222,7 @@ func newEmptyChannelCache() *channelCache {
 		wildcardMappingByGP:     make(map[channelGroupPlatformKey][]*wildcardMappingEntry),
 		channelByGroupID:        make(map[int64]*Channel),
 		groupPlatform:           make(map[int64]string),
+		groupSellingByGroupID:   make(map[int64]*GroupSellingPricingRule),
 		byID:                    make(map[int64]*Channel),
 	}
 }
@@ -346,6 +348,7 @@ func populateChannelCache(channels []Channel, groupPlatforms map[int64]string) *
 			platform := groupPlatforms[gid]
 			expandPricingToCache(cache, ch, gid, platform)
 			expandMappingToCache(cache, ch, gid, platform)
+			expandGroupSellingRulesToCache(cache, ch, gid)
 		}
 	}
 
@@ -563,6 +566,35 @@ func (s *ChannelService) lookupGroupChannel(ctx context.Context, groupID int64) 
 	}, nil
 }
 
+// expandGroupSellingRulesToCache 将渠道的分组售价规则展开到缓存（按 groupID 维度）。
+// 同一 groupID 只保留排在最前的第一条规则（先命中为准）。
+func expandGroupSellingRulesToCache(cache *channelCache, ch *Channel, gid int64) {
+	if _, exists := cache.groupSellingByGroupID[gid]; exists {
+		return // already populated by an earlier rule for this group
+	}
+	for i := range ch.GroupSellingPricingRules {
+		rule := &ch.GroupSellingPricingRules[i]
+		for _, rgid := range rule.GroupIDs {
+			if rgid == gid {
+				if _, exists := cache.groupSellingByGroupID[gid]; !exists {
+					cache.groupSellingByGroupID[gid] = rule
+				}
+				break
+			}
+		}
+	}
+}
+
+// GetGroupSellingPricingRule 获取分组的售价规则（热路径 O(1)）。
+// 若该分组无规则则返回 nil，让调用方回落到全局渠道定价。
+func (s *ChannelService) GetGroupSellingPricingRule(ctx context.Context, groupID int64) *GroupSellingPricingRule {
+	cache, err := s.loadCache(ctx)
+	if err != nil || cache == nil {
+		return nil
+	}
+	return cache.groupSellingByGroupID[groupID]
+}
+
 // GetChannelModelPricing 获取指定分组+模型的渠道定价（热路径 O(1)）。
 // 各平台严格独立，只在本平台内查找定价。
 func (s *ChannelService) GetChannelModelPricing(ctx context.Context, groupID int64, model string) *ChannelModelPricing {
@@ -769,6 +801,35 @@ func validateAccountStatsPricingRules(rules []AccountStatsPricingRule) error {
 	return nil
 }
 
+func validateGroupSellingPricingRules(rules []GroupSellingPricingRule) error {
+	for i := range rules {
+		rule := &rules[i]
+		if len(rule.GroupIDs) == 0 {
+			return infraerrors.BadRequest("GROUP_SELLING_RULE_EMPTY_SCOPE",
+				fmt.Sprintf("group selling pricing rule #%d must have at least one group", i+1))
+		}
+		if rule.RateMultiplier != nil {
+			if math.IsNaN(*rule.RateMultiplier) || math.IsInf(*rule.RateMultiplier, 0) || *rule.RateMultiplier <= 0 {
+				return infraerrors.BadRequest("INVALID_GROUP_SELLING_MULTIPLIER",
+					fmt.Sprintf("group selling pricing rule #%d rate_multiplier must be a finite number > 0", i+1))
+			}
+			if len(rule.Pricing) > 0 {
+				return infraerrors.BadRequest("GROUP_SELLING_RULE_MULTIPLE_MODES",
+					fmt.Sprintf("group selling pricing rule #%d cannot combine rate_multiplier with explicit pricing", i+1))
+			}
+			continue
+		}
+		if len(rule.Pricing) == 0 {
+			return infraerrors.BadRequest("GROUP_SELLING_RULE_EMPTY_PRICING",
+				fmt.Sprintf("group selling pricing rule #%d must have rate_multiplier or pricing entries", i+1))
+		}
+		if err := validatePricingEntries(rule.Pricing); err != nil {
+			return fmt.Errorf("group selling pricing rule #%d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
 // validatePricingBillingMode 校验计费模式配置：按次/图片模式必须配价格或区间，所有价格字段不能为负，区间至少有一个价格字段。
 func validatePricingBillingMode(pricing []ChannelModelPricing) error {
 	for _, p := range pricing {
@@ -838,6 +899,10 @@ func checkPricesNotNegative(p ChannelModelPricing) error {
 
 func checkIntervalsHavePrices(p ChannelModelPricing) error {
 	for _, iv := range p.Intervals {
+		if iv.ImageInputPrice != nil || iv.ImageOutputPrice != nil || iv.ImageCacheReadPrice != nil ||
+			iv.AudioInputPrice != nil || iv.AudioOutputPrice != nil {
+			continue
+		}
 		if iv.InputPrice == nil && iv.OutputPrice == nil &&
 			iv.CacheWritePrice == nil && iv.CacheWrite1hPrice == nil && iv.CacheWrite12hPrice == nil && iv.CacheReadPrice == nil &&
 			iv.PerRequestPrice == nil && iv.InputMultiplier == nil &&
@@ -889,6 +954,7 @@ func (s *ChannelService) Create(ctx context.Context, input *CreateChannelInput) 
 		FeaturesConfig:             input.FeaturesConfig,
 		ApplyPricingToAccountStats: input.ApplyPricingToAccountStats,
 		AccountStatsPricingRules:   input.AccountStatsPricingRules,
+		GroupSellingPricingRules:   input.GroupSellingPricingRules,
 	}
 	channel.normalizeBillingModelSource()
 
@@ -896,6 +962,9 @@ func (s *ChannelService) Create(ctx context.Context, input *CreateChannelInput) 
 		return nil, err
 	}
 	if err := validateAccountStatsPricingRules(channel.AccountStatsPricingRules); err != nil {
+		return nil, err
+	}
+	if err := validateGroupSellingPricingRules(channel.GroupSellingPricingRules); err != nil {
 		return nil, err
 	}
 
@@ -938,6 +1007,9 @@ func (s *ChannelService) Update(ctx context.Context, id int64, input *UpdateChan
 		return nil, err
 	}
 	if err := validateAccountStatsPricingRules(channel.AccountStatsPricingRules); err != nil {
+		return nil, err
+	}
+	if err := validateGroupSellingPricingRules(channel.GroupSellingPricingRules); err != nil {
 		return nil, err
 	}
 
@@ -1005,6 +1077,9 @@ func (s *ChannelService) applyUpdateInput(ctx context.Context, channel *Channel,
 	}
 	if input.AccountStatsPricingRules != nil {
 		channel.AccountStatsPricingRules = *input.AccountStatsPricingRules
+	}
+	if input.GroupSellingPricingRules != nil {
+		channel.GroupSellingPricingRules = *input.GroupSellingPricingRules
 	}
 	return nil
 }
@@ -1260,6 +1335,7 @@ type CreateChannelInput struct {
 	FeaturesConfig             map[string]any
 	ApplyPricingToAccountStats bool
 	AccountStatsPricingRules   []AccountStatsPricingRule
+	GroupSellingPricingRules   []GroupSellingPricingRule
 }
 
 // UpdateChannelInput 更新渠道输入
@@ -1276,4 +1352,5 @@ type UpdateChannelInput struct {
 	FeaturesConfig             map[string]any
 	ApplyPricingToAccountStats *bool
 	AccountStatsPricingRules   *[]AccountStatsPricingRule
+	GroupSellingPricingRules   *[]GroupSellingPricingRule
 }

@@ -97,6 +97,11 @@ type userPricingIntervalDTO struct {
 	CacheWrite1hPrice    *float64 `json:"cache_write_1h_price"`
 	CacheWrite12hPrice   *float64 `json:"cache_write_12h_price"`
 	CacheReadPrice       *float64 `json:"cache_read_price"`
+	ImageInputPrice      *float64 `json:"image_input_price"`
+	ImageOutputPrice     *float64 `json:"image_output_price"`
+	ImageCacheReadPrice  *float64 `json:"image_cache_read_price"`
+	AudioInputPrice      *float64 `json:"audio_input_price"`
+	AudioOutputPrice     *float64 `json:"audio_output_price"`
 	InputMultiplier      *float64 `json:"input_multiplier"`
 	OutputMultiplier     *float64 `json:"output_multiplier"`
 	CacheWriteMultiplier *float64 `json:"cache_write_multiplier"`
@@ -326,6 +331,11 @@ func toUserPricingIntervals(src []service.PricingInterval) []userPricingInterval
 			CacheWrite1hPrice:    iv.CacheWrite1hPrice,
 			CacheWrite12hPrice:   iv.CacheWrite12hPrice,
 			CacheReadPrice:       iv.CacheReadPrice,
+			ImageInputPrice:      iv.ImageInputPrice,
+			ImageOutputPrice:     iv.ImageOutputPrice,
+			ImageCacheReadPrice:  iv.ImageCacheReadPrice,
+			AudioInputPrice:      iv.AudioInputPrice,
+			AudioOutputPrice:     iv.AudioOutputPrice,
 			InputMultiplier:      iv.InputMultiplier,
 			OutputMultiplier:     iv.OutputMultiplier,
 			CacheWriteMultiplier: iv.CacheWriteMultiplier,

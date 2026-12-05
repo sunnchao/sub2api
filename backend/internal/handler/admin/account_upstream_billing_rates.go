@@ -40,6 +40,7 @@ func (h *AccountHandler) GetUpstreamBillingRates(c *gin.Context) {
 	accountType := c.Query("type")
 	status := c.Query("status")
 	search := strings.TrimSpace(c.Query("search"))
+	model := normalizeAccountModelFilterQuery(c.Query("model"))
 	if len(search) > 100 {
 		search = search[:100]
 	}
@@ -63,7 +64,7 @@ func (h *AccountHandler) GetUpstreamBillingRates(c *gin.Context) {
 
 	accounts, total, err := h.adminService.ListAccounts(
 		c.Request.Context(), page, pageSize, platform, accountType, status,
-		search, groupID, privacyMode, sortBy, sortOrder,
+		search, model, groupID, privacyMode, sortBy, sortOrder,
 	)
 	if err != nil {
 		response.ErrorFrom(c, err)
