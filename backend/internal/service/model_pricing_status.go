@@ -158,17 +158,18 @@ func (s *ChannelService) resolveSingleGroupModelPricingStatus(
 	g *Group,
 	platform, platformProvider, reqModel, targetModel string,
 ) (ModelPricingStatusItem, bool) {
-	if gp := matchGroupModelPricing(g, reqModel); gp != nil && !pricingNeedsFallback(gp) {
+	provider := platformProvider
+	if provider == "" && g.Platform != "" && g.Platform != PlatformComposite {
+		provider = PricingProviderForPlatform(g.Platform)
+	}
+	if gp := matchGroupModelPricing(g, reqModel); gp != nil && !groupModelPricingNeedsFallback(gp) {
+		gp = groupModelPricingStatusPricing(billingService, reqModel, provider, gp)
 		return channelPricingToStatusItem(reqModel, ModelPricingStatusSourceGroup, gp), true
 	}
 
 	lookupCtx := ctx
 	if g.Platform == PlatformComposite && platform != "" {
 		lookupCtx = WithResolvedTargetPlatform(ctx, platform)
-	}
-	provider := platformProvider
-	if provider == "" && g.Platform != "" && g.Platform != PlatformComposite {
-		provider = PricingProviderForPlatform(g.Platform)
 	}
 
 	var mappingRes ChannelMappingResult
@@ -197,6 +198,33 @@ func (s *ChannelService) resolveSingleGroupModelPricingStatus(
 		}
 	}
 	return ModelPricingStatusItem{}, false
+}
+
+func groupModelPricingStatusPricing(
+	billingService *BillingService,
+	model, provider string,
+	pricing *ChannelModelPricing,
+) *ChannelModelPricing {
+	if pricing == nil {
+		return nil
+	}
+	effective := pricing.Clone()
+	if pricingNeedsFallback(&effective) && billingService != nil {
+		var base *ModelPricing
+		var err error
+		if provider != "" {
+			base, err = billingService.GetModelPricingForProvider(model, provider)
+		} else {
+			base, err = billingService.GetModelPricing(model)
+		}
+		if err == nil && base != nil {
+			inputPrice := base.InputPricePerToken
+			outputPrice := base.OutputPricePerToken
+			effective.InputPrice = &inputPrice
+			effective.OutputPrice = &outputPrice
+		}
+	}
+	return channelModelPricingWithEffectivePrices(&effective)
 }
 
 func modelPricingLookupCandidates(billingModelSource, reqModel, channelMappedModel string, upstreamModels ...string) []string {

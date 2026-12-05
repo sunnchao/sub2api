@@ -178,6 +178,68 @@ func TestCheckModelPricingStatus_PrecedencePartialAndMissing(t *testing.T) {
 	})
 }
 
+func TestResolveSingleGroupModelPricingStatus_AppliesModelRateMultiplier(t *testing.T) {
+	pricingSvc := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		"gpt-4o-mini": {
+			Mode:               "chat",
+			InputCostPerToken:  0.15e-6,
+			OutputCostPerToken: 0.6e-6,
+		},
+	})
+	billingSvc := NewBillingService(&config.Config{}, pricingSvc)
+	channelSvc := &ChannelService{}
+
+	t.Run("rate-only token card uses base prices", func(t *testing.T) {
+		group := &Group{
+			ID:             10,
+			Name:           "rate-only",
+			Status:         StatusActive,
+			RateMultiplier: 1,
+			ModelPricing: []ChannelModelPricing{{
+				Models:         []string{"gpt-4o-mini"},
+				BillingMode:    BillingModeToken,
+				RateMultiplier: testPtrFloat64(2),
+			}},
+		}
+
+		item, ok := channelSvc.resolveSingleGroupModelPricingStatus(
+			context.Background(), billingSvc, group, "", "", "gpt-4o-mini", "",
+		)
+		require.True(t, ok)
+		require.True(t, item.Configured)
+		require.Equal(t, ModelPricingStatusSourceGroup, item.Source)
+		require.NotNil(t, item.InputPrice)
+		require.NotNil(t, item.OutputPrice)
+		require.InDelta(t, 0.3e-6, *item.InputPrice, 1e-12)
+		require.InDelta(t, 1.2e-6, *item.OutputPrice, 1e-12)
+	})
+
+	t.Run("explicit prices are scaled", func(t *testing.T) {
+		group := &Group{
+			ID:             11,
+			Name:           "explicit",
+			Status:         StatusActive,
+			RateMultiplier: 1,
+			ModelPricing: []ChannelModelPricing{{
+				Models:         []string{"gpt-4o-mini"},
+				BillingMode:    BillingModeToken,
+				InputPrice:     testPtrFloat64(1e-6),
+				OutputPrice:    testPtrFloat64(2e-6),
+				RateMultiplier: testPtrFloat64(1.5),
+			}},
+		}
+
+		item, ok := channelSvc.resolveSingleGroupModelPricingStatus(
+			context.Background(), billingSvc, group, "", "", "gpt-4o-mini", "",
+		)
+		require.True(t, ok)
+		require.True(t, item.Configured)
+		require.Equal(t, ModelPricingStatusSourceGroup, item.Source)
+		require.InDelta(t, 1.5e-6, *item.InputPrice, 1e-12)
+		require.InDelta(t, 3e-6, *item.OutputPrice, 1e-12)
+	})
+}
+
 func TestCheckModelPricingStatus_ProviderScopedCustomPlatform(t *testing.T) {
 	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
 		ID:              "hunyuan_test",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"math"
 	"strings"
 )
 
@@ -31,6 +32,9 @@ type ResolvedPricing struct {
 
 	// 按次/图片模式：默认价格（未命中层级时使用）
 	DefaultPerRequestPrice float64
+
+	// PriceMultiplier 模型级售价倍率，在最终费用上叠乘；1 表示不调整。
+	PriceMultiplier float64
 
 	// 来源标识
 	Source string // "channel", "litellm", "fallback"
@@ -152,7 +156,12 @@ func (r *ModelPricingResolver) resolveConfiguredPricing(config *ChannelModelPric
 	if mode == "" {
 		mode = BillingModeToken
 	}
-	resolved := &ResolvedPricing{Mode: mode, Source: source, channelPricing: config}
+	resolved := &ResolvedPricing{
+		Mode:            mode,
+		Source:          source,
+		channelPricing:  config,
+		PriceMultiplier: channelModelPricingRateMultiplier(config),
+	}
 	if mode == BillingModePerRequest || mode == BillingModeImage || mode == BillingModeVideo {
 		r.applyRequestTierOverrides(config, resolved)
 		return resolved
@@ -322,6 +331,85 @@ func applyChannelImagePriceOverrides(chPricing *ChannelModelPricing, pricing *Mo
 			*chPricing.AudioOutputPrice,
 		)
 		pricing.AudioOutputPricePerToken = cloneFloat64Ptr(chPricing.AudioOutputPrice)
+	}
+}
+
+func channelModelPricingRateMultiplier(pricing *ChannelModelPricing) float64 {
+	if !channelModelPricingHasValidRateMultiplier(pricing) {
+		return 1
+	}
+	return *pricing.RateMultiplier
+}
+
+func channelModelPricingHasValidRateMultiplier(pricing *ChannelModelPricing) bool {
+	if pricing == nil || pricing.RateMultiplier == nil {
+		return false
+	}
+	multiplier := *pricing.RateMultiplier
+	return multiplier > 0 && !math.IsNaN(multiplier) && !math.IsInf(multiplier, 0)
+}
+
+// groupModelPricingNeedsFallback 判断分组价卡是否只有模型倍率而没有显式价格。
+// Token 价卡可以只配置倍率，计费时以官方/基础价乘倍率；按次/图片价卡仍必须有价格或档位。
+func groupModelPricingNeedsFallback(pricing *ChannelModelPricing) bool {
+	if pricing == nil {
+		return true
+	}
+	mode := pricing.BillingMode
+	if mode == "" {
+		mode = BillingModeToken
+	}
+	if mode == BillingModeToken && channelModelPricingHasValidRateMultiplier(pricing) {
+		return false
+	}
+	return pricingNeedsFallback(pricing)
+}
+
+// channelModelPricingWithEffectivePrices 返回价格已包含模型售价倍率的副本。
+// 模型广场和定价状态只展示最终单价，避免前端再次乘倍率。
+func channelModelPricingWithEffectivePrices(pricing *ChannelModelPricing) *ChannelModelPricing {
+	if pricing == nil {
+		return nil
+	}
+	multiplier := channelModelPricingRateMultiplier(pricing)
+	if multiplier == 1 {
+		if pricing.RateMultiplier == nil {
+			return pricing
+		}
+		effective := pricing.Clone()
+		effective.RateMultiplier = nil
+		return &effective
+	}
+	effective := pricing.Clone()
+	scaleChannelModelPricingPrices(&effective, multiplier)
+	effective.RateMultiplier = nil
+	return &effective
+}
+
+func scaleChannelModelPricingPrices(pricing *ChannelModelPricing, multiplier float64) {
+	if pricing == nil || multiplier == 1 {
+		return
+	}
+	pricing.InputPrice = scaleFloat64Ptr(pricing.InputPrice, multiplier)
+	pricing.OutputPrice = scaleFloat64Ptr(pricing.OutputPrice, multiplier)
+	pricing.CacheWritePrice = scaleFloat64Ptr(pricing.CacheWritePrice, multiplier)
+	pricing.CacheWrite1hPrice = scaleFloat64Ptr(pricing.CacheWrite1hPrice, multiplier)
+	pricing.CacheWrite12hPrice = scaleFloat64Ptr(pricing.CacheWrite12hPrice, multiplier)
+	pricing.CacheReadPrice = scaleFloat64Ptr(pricing.CacheReadPrice, multiplier)
+	pricing.ImageInputPrice = scaleFloat64Ptr(pricing.ImageInputPrice, multiplier)
+	pricing.ImageOutputPrice = scaleFloat64Ptr(pricing.ImageOutputPrice, multiplier)
+	pricing.ImageCacheReadPrice = scaleFloat64Ptr(pricing.ImageCacheReadPrice, multiplier)
+	pricing.AudioInputPrice = scaleFloat64Ptr(pricing.AudioInputPrice, multiplier)
+	pricing.AudioOutputPrice = scaleFloat64Ptr(pricing.AudioOutputPrice, multiplier)
+	pricing.PerRequestPrice = scaleFloat64Ptr(pricing.PerRequestPrice, multiplier)
+	for i := range pricing.Intervals {
+		pricing.Intervals[i].InputPrice = scaleFloat64Ptr(pricing.Intervals[i].InputPrice, multiplier)
+		pricing.Intervals[i].OutputPrice = scaleFloat64Ptr(pricing.Intervals[i].OutputPrice, multiplier)
+		pricing.Intervals[i].CacheWritePrice = scaleFloat64Ptr(pricing.Intervals[i].CacheWritePrice, multiplier)
+		pricing.Intervals[i].CacheWrite1hPrice = scaleFloat64Ptr(pricing.Intervals[i].CacheWrite1hPrice, multiplier)
+		pricing.Intervals[i].CacheWrite12hPrice = scaleFloat64Ptr(pricing.Intervals[i].CacheWrite12hPrice, multiplier)
+		pricing.Intervals[i].CacheReadPrice = scaleFloat64Ptr(pricing.Intervals[i].CacheReadPrice, multiplier)
+		pricing.Intervals[i].PerRequestPrice = scaleFloat64Ptr(pricing.Intervals[i].PerRequestPrice, multiplier)
 	}
 }
 

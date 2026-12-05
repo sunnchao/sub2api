@@ -166,3 +166,62 @@ describe('PricingEntryCard request multipliers', () => {
     })
   })
 })
+
+describe('PricingEntryCard model selling price multiplier', () => {
+  it('is hidden by default and shown when explicitly enabled', () => {
+    const hidden = shallowMount(PricingEntryCard, { props: { entry: createEntry() } })
+    expect(hidden.find('[data-testid="model-rate-multiplier"]').exists()).toBe(false)
+
+    const shown = shallowMount(PricingEntryCard, {
+      props: { entry: createEntry(), showRateMultiplier: true },
+    })
+    expect(shown.find('[data-testid="model-rate-multiplier"]').exists()).toBe(true)
+  })
+
+  it('edits and clears the multiplier independently of the price fields', async () => {
+    const entry = { ...createEntry(), rate_multiplier: 1.25 }
+    const wrapper = shallowMount(PricingEntryCard, {
+      props: { entry, showRateMultiplier: true },
+    })
+    const update = () => wrapper.emitted('update')!.at(-1)![0] as PricingFormEntry
+
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-rate-multiplier"]')
+    expect(input.element.value).toBe('1.25')
+    await input.setValue('1.5')
+    expect(update().rate_multiplier).toBe('1.5')
+    expect(update().input_price).toBeNull()
+    await wrapper.setProps({ entry: update() })
+
+    await wrapper.get('[data-testid="model-rate-multiplier"]').setValue('')
+    expect(update().rate_multiplier).toBeNull()
+  })
+
+  it('counts a rate-only card as configured only for Token billing', () => {
+    const token = shallowMount(PricingEntryCard, {
+      props: {
+        entry: { ...createEntry(), models: ['example-model'], rate_multiplier: 1.5 },
+        showRateMultiplier: true,
+      },
+    })
+    expect(token.get('[role="status"]').text()).toBe('admin.channels.form.priceConfigured')
+
+    const perRequest = shallowMount(PricingEntryCard, {
+      props: {
+        entry: {
+          ...createEntry('per_request'),
+          models: ['example-model'],
+          rate_multiplier: 1.5,
+        },
+        showRateMultiplier: true,
+      },
+    })
+    expect(perRequest.get('[role="status"]').text()).toBe('admin.channels.form.priceNotConfigured')
+
+    const hidden = shallowMount(PricingEntryCard, {
+      props: {
+        entry: { ...createEntry(), models: ['example-model'], rate_multiplier: 1.5 },
+      },
+    })
+    expect(hidden.get('[role="status"]').text()).toBe('admin.channels.form.priceNotConfigured')
+  })
+})

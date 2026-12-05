@@ -930,6 +930,124 @@ func TestResolve_GroupPricingOverridesChannel(t *testing.T) {
 	require.InDelta(t, 2e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
 }
 
+func TestResolve_GroupPricingRateMultiplier(t *testing.T) {
+	bs := newTestBillingServiceForResolver()
+	r := NewModelPricingResolver(nil, bs)
+	group := &Group{ID: 100, ModelPricing: []ChannelModelPricing{{
+		Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+		InputPrice: testPtrFloat64(1e-6), OutputPrice: testPtrFloat64(2e-6),
+		RateMultiplier: testPtrFloat64(1.5),
+	}}}
+
+	resolved := r.Resolve(context.Background(), PricingInput{Model: "claude-sonnet-4", Group: group})
+
+	require.Equal(t, PricingSourceGroup, resolved.Source)
+	require.InDelta(t, 1.5, resolved.PriceMultiplier, 1e-12)
+	require.InDelta(t, 1e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
+	require.InDelta(t, 2e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
+}
+
+func TestCalculateCostUnified_AppliesGroupPricingRateMultiplierToToken(t *testing.T) {
+	bs := newTestBillingServiceForResolver()
+	r := NewModelPricingResolver(nil, bs)
+	group := &Group{ID: 100, ModelPricing: []ChannelModelPricing{{
+		Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+		RateMultiplier: testPtrFloat64(1.5),
+	}}}
+
+	cost, err := bs.CalculateCostUnified(CostInput{
+		Ctx:            context.Background(),
+		Model:          "claude-sonnet-4",
+		Group:          group,
+		Tokens:         UsageTokens{InputTokens: 1_000_000, OutputTokens: 1_000_000},
+		RateMultiplier: 2,
+		Resolver:       r,
+	})
+
+	require.NoError(t, err)
+	require.InDelta(t, 27, cost.TotalCost, 1e-9)
+	require.InDelta(t, 54, cost.ActualCost, 1e-9)
+	require.InDelta(t, 4.5, cost.InputCost, 1e-9)
+	require.InDelta(t, 22.5, cost.OutputCost, 1e-9)
+}
+
+func TestCalculateCostUnified_AppliesGroupPricingRateMultiplierToPerRequest(t *testing.T) {
+	bs := newTestBillingServiceForResolver()
+	r := NewModelPricingResolver(nil, bs)
+	group := &Group{ID: 100, ModelPricing: []ChannelModelPricing{{
+		Models: []string{"grok-voice-think-fast-2.0"}, BillingMode: BillingModePerRequest,
+		PerRequestPrice: testPtrFloat64(0.1),
+		RateMultiplier:  testPtrFloat64(1.5),
+	}}}
+
+	cost, err := bs.CalculateCostUnified(CostInput{
+		Ctx:            context.Background(),
+		Model:          "grok-voice-think-fast-2.0",
+		Group:          group,
+		RequestCount:   2,
+		RateMultiplier: 2,
+		Resolver:       r,
+	})
+
+	require.NoError(t, err)
+	require.InDelta(t, 0.3, cost.TotalCost, 1e-12)
+	require.InDelta(t, 0.6, cost.ActualCost, 1e-12)
+}
+
+func TestResolve_ChannelPricingIgnoresRateMultiplier(t *testing.T) {
+	r := newResolverWithChannel(t, []ChannelModelPricing{{
+		Platform:       "anthropic",
+		Models:         []string{"claude-sonnet-4"},
+		BillingMode:    BillingModeToken,
+		RateMultiplier: testPtrFloat64(3),
+		InputPrice:     testPtrFloat64(10e-6),
+		OutputPrice:    testPtrFloat64(50e-6),
+	}})
+
+	resolved := r.Resolve(context.Background(), PricingInput{
+		Model:   "claude-sonnet-4",
+		GroupID: groupIDPtr(),
+	})
+
+	require.Equal(t, PricingSourceChannel, resolved.Source)
+	require.Zero(t, resolved.PriceMultiplier)
+
+	cost, err := r.billingService.CalculateCostUnified(CostInput{
+		Ctx:            context.Background(),
+		Model:          "claude-sonnet-4",
+		GroupID:        groupIDPtr(),
+		Tokens:         UsageTokens{InputTokens: 1_000_000},
+		RateMultiplier: 2,
+		Resolver:       r,
+		Resolved:       resolved,
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 10, cost.TotalCost, 1e-12)
+	require.InDelta(t, 20, cost.ActualCost, 1e-12)
+}
+
+func TestGroupModelPricingNeedsFallback_RateMultiplierOnly(t *testing.T) {
+	require.False(t, groupModelPricingNeedsFallback(&ChannelModelPricing{
+		BillingMode:    BillingModeToken,
+		RateMultiplier: testPtrFloat64(1.5),
+	}))
+	require.False(t, groupModelPricingNeedsFallback(&ChannelModelPricing{
+		BillingMode:    BillingModeToken,
+		RateMultiplier: testPtrFloat64(1),
+	}))
+	require.True(t, groupModelPricingNeedsFallback(&ChannelModelPricing{
+		BillingMode: BillingModeToken,
+	}))
+	require.True(t, groupModelPricingNeedsFallback(&ChannelModelPricing{
+		BillingMode:    BillingModePerRequest,
+		RateMultiplier: testPtrFloat64(1.5),
+	}))
+	require.True(t, groupModelPricingNeedsFallback(&ChannelModelPricing{
+		BillingMode:    BillingModeToken,
+		RateMultiplier: testPtrFloat64(0),
+	}))
+}
+
 func TestResolve_GroupLongContextUsesPresetNotCustomIntervals(t *testing.T) {
 	bs := newTestBillingServiceForResolver()
 	bs.fallbackPrices["claude-sonnet-4"].LongContextInputThreshold = 200000

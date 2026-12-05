@@ -94,6 +94,7 @@ type ChannelModelPricing struct {
 	Platform                   string              `json:"platform"` // 所属平台（anthropic/openai/gemini/...）
 	Models                     []string            `json:"models"`
 	BillingMode                BillingMode         `json:"billing_mode"`
+	RateMultiplier             *float64            `json:"rate_multiplier,omitempty"` // 模型售价倍率，在价卡价格基础上叠乘
 	InputPrice                 *float64            `json:"input_price"`
 	OutputPrice                *float64            `json:"output_price"`
 	CacheWritePrice            *float64            `json:"cache_write_price"`

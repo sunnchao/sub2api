@@ -264,6 +264,14 @@ func applyCostBreakdownMultiplier(cost *CostBreakdown, multiplier float64) {
 	cost.ActualCost *= multiplier
 }
 
+func (r *ResolvedPricing) effectivePriceMultiplier() float64 {
+	if r == nil || r.PriceMultiplier <= 0 ||
+		math.IsNaN(r.PriceMultiplier) || math.IsInf(r.PriceMultiplier, 0) {
+		return 1
+	}
+	return r.PriceMultiplier
+}
+
 func isClaudeFable51Model(model string) bool {
 	model = strings.ToLower(strings.TrimSpace(model))
 	for _, marker := range []string{"fable-5-1", "fable-5.1", "fable5.1", "fable51"} {
@@ -1870,6 +1878,7 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 		breakdown, err = s.calculateTokenCost(resolved, input)
 	}
 	if err == nil && breakdown != nil {
+		applyCostBreakdownMultiplier(breakdown, resolved.effectivePriceMultiplier())
 		breakdown.BillingMode = string(resolved.Mode)
 		if breakdown.BillingMode == "" {
 			breakdown.BillingMode = string(BillingModeToken)
