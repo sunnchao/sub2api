@@ -51,6 +51,7 @@ export interface ChannelModelPricing {
   platform: string
   models: string[]
   billing_mode: BillingMode
+  rate_multiplier?: number | null
   input_price: number | null
   output_price: number | null
   cache_write_price: number | null

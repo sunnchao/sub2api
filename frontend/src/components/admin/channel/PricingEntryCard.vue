@@ -110,6 +110,40 @@
           </div>
         </div>
 
+        <div
+          v-if="showRateMultiplier"
+          class="mt-3 rounded-lg border border-dashed border-gray-300 bg-white/60 p-2.5 dark:border-dark-500 dark:bg-dark-700/40"
+        >
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div class="w-40">
+              <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                {{ t('admin.channels.form.modelRateMultiplier') }}
+              </label>
+              <input
+                :value="entry.rate_multiplier"
+                :aria-invalid="!isValidPositiveMultiplier(entry.rate_multiplier)"
+                data-testid="model-rate-multiplier"
+                @input="emitField('rate_multiplier', ($event.target as HTMLInputElement).value)"
+                type="number"
+                step="any"
+                min="0.000001"
+                class="input mt-1 text-sm"
+                :placeholder="t('admin.channels.form.multiplierPlaceholder')"
+              />
+            </div>
+            <div class="flex-1">
+              <p class="text-xs text-gray-400">{{ t('admin.channels.form.modelRateMultiplierHint') }}</p>
+              <p
+                v-if="!isValidPositiveMultiplier(entry.rate_multiplier)"
+                role="alert"
+                class="mt-1 text-xs text-red-500"
+              >
+                {{ t('admin.channels.form.modelRateMultiplierPositive') }}
+              </p>
+            </div>
+          </div>
+        </div>
+
         <!-- Token mode -->
         <div v-if="entry.billing_mode === 'token'">
           <!-- Default prices (fallback when no interval matches) -->
@@ -357,10 +391,12 @@ const props = withDefaults(defineProps<{
   hideTokenIntervals?: boolean
   enableTimePricing?: boolean
   enableTierMultipliers?: boolean
+  showRateMultiplier?: boolean
 }>(), {
   hideTokenIntervals: false,
   enableTimePricing: false,
   enableTierMultipliers: false,
+  showRateMultiplier: false,
 })
 
 const emit = defineEmits<{
@@ -393,6 +429,7 @@ function isSetPrice(price: string | number | null | undefined): boolean {
 
 const hasConfiguredPrice = computed(() => {
   const entry = props.entry
+  if (props.showRateMultiplier && entry.billing_mode === 'token' && isSetPrice(entry.rate_multiplier)) return true
   const prices = [entry, ...(entry.intervals ?? [])]
   if (entry.billing_mode !== 'token') {
     return prices.some(price => isSetPrice(price.per_request_price))

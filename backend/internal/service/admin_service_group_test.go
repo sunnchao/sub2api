@@ -390,6 +390,29 @@ func TestNormalizeGroupModelPricing_NormalizesEmptyTimePricing(t *testing.T) {
 	require.Nil(t, pricing[0].TimePricing)
 }
 
+func TestNormalizeGroupModelPricing_AcceptsRateMultiplier(t *testing.T) {
+	pricing, err := normalizeGroupModelPricing(PlatformOpenAI, []ChannelModelPricing{{
+		Models:         []string{"gpt-5"},
+		BillingMode:    BillingModeToken,
+		RateMultiplier: testPtrFloat64(1.25),
+	}})
+
+	require.NoError(t, err)
+	require.Len(t, pricing, 1)
+	require.InDelta(t, 1.25, *pricing[0].RateMultiplier, 1e-12)
+}
+
+func TestNormalizeGroupModelPricing_RejectsNonPositiveRateMultiplier(t *testing.T) {
+	_, err := normalizeGroupModelPricing(PlatformOpenAI, []ChannelModelPricing{{
+		Models:         []string{"gpt-5"},
+		BillingMode:    BillingModeToken,
+		RateMultiplier: testPtrFloat64(0),
+	}})
+
+	require.Error(t, err)
+	require.Equal(t, "INVALID_MULTIPLIER", infraerrors.FromError(err).Reason)
+}
+
 func TestNormalizeGroupModelPricing_RejectsDatePricing(t *testing.T) {
 	_, err := normalizeGroupModelPricing(PlatformOpenAI, []ChannelModelPricing{{
 		Models:      []string{"gpt-5"},

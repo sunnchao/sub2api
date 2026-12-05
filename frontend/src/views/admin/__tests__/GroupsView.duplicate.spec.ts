@@ -384,6 +384,61 @@ describe('GroupsView duplicate action', () => {
     wrapper.unmount()
   })
 
+  it('loads and saves a per-model selling price multiplier', async () => {
+    const group = {
+      ...sourceGroup,
+      model_pricing: [{
+        platform: 'openai', models: ['example-model'], billing_mode: 'token',
+        rate_multiplier: 1.25,
+        input_price: 3e-6, output_price: 15e-6, cache_write_price: null, cache_read_price: null,
+        image_input_price: null, image_output_price: null, image_cache_read_price: null, audio_input_price: null, audio_output_price: null, per_request_price: null,
+        reasoning_effort_multipliers: null, intervals: [], time_pricing: null,
+      }],
+    }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    updateGroup.mockResolvedValue(group)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+
+    const multiplierInput = wrapper.get<HTMLInputElement>('[data-testid="model-rate-multiplier"]')
+    expect(multiplierInput.element.value).toBe('1.25')
+    await multiplierInput.setValue('1.5')
+    await wrapper.get('#edit-group-form').trigger('submit')
+    await flushPromises()
+
+    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({
+      model_pricing: [expect.objectContaining({ rate_multiplier: 1.5 })],
+    }))
+    wrapper.unmount()
+  })
+
+  it('blocks saving a non-positive per-model selling price multiplier', async () => {
+    const group = {
+      ...sourceGroup,
+      model_pricing: [{
+        platform: 'openai', models: ['example-model'], billing_mode: 'token',
+        rate_multiplier: 1.25,
+        input_price: 3e-6, output_price: 15e-6, cache_write_price: null, cache_read_price: null,
+        image_input_price: null, image_output_price: null, image_cache_read_price: null, audio_input_price: null, audio_output_price: null, per_request_price: null,
+        reasoning_effort_multipliers: null, intervals: [], time_pricing: null,
+      }],
+    }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="model-rate-multiplier"]').setValue('0')
+    await wrapper.get('#edit-group-form').trigger('submit')
+
+    expect(updateGroup).not.toHaveBeenCalled()
+    expect(showError).toHaveBeenCalledWith(expect.stringContaining('modelRateMultiplierPositive'))
+    wrapper.unmount()
+  })
+
   it('updates manifest controls immediately and submits the displayed selection', async () => {
     vi.useFakeTimers()
     vi.mocked(adminAPI.accounts.list).mockResolvedValue({

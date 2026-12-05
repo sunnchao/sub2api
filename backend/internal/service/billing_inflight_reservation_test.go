@@ -142,6 +142,35 @@ func TestInflightEstimate_GroupPerRequestPricing(t *testing.T) {
 	require.InDelta(t, (1000*in+500*out)*2, est, 1e-12)
 }
 
+func TestInflightEstimate_GroupModelRateMultiplier(t *testing.T) {
+	groupID := int64(21)
+	requestPrice := 0.5
+	group := &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 2, ModelPricing: []ChannelModelPricing{{
+		Models:          []string{"custom-per-request"},
+		BillingMode:     BillingModePerRequest,
+		PerRequestPrice: &requestPrice,
+		RateMultiplier:  testPtrFloat64(1.5),
+	}}}
+	svc := newInflightEstimateGateway(t, nil)
+	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: group}
+
+	est, priced := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "custom-per-request", BodyBytes: 100})
+	require.True(t, priced)
+	require.InDelta(t, 1.5, est, 1e-12, "per_request 0.5 × group rate 2 × model rate 1.5")
+
+	in, out := 1e-6, 2e-6
+	group.ModelPricing = []ChannelModelPricing{{
+		Models:         []string{"wild-*"},
+		BillingMode:    BillingModeToken,
+		InputPrice:     &in,
+		OutputPrice:    &out,
+		RateMultiplier: testPtrFloat64(3),
+	}}
+	est, priced = svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "wild-x", BodyBytes: 4000, MaxTokens: 500})
+	require.True(t, priced)
+	require.InDelta(t, (1000*in+500*out)*2*3, est, 1e-12)
+}
+
 func TestInflightEstimate_UnpricedIsReportedAndNonMeteredIsNot(t *testing.T) {
 	svc := newInflightEstimateGateway(t, nil)
 	apiKey := &APIKey{User: &User{ID: 1}}

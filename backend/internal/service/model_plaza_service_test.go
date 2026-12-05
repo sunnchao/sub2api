@@ -627,6 +627,43 @@ func TestListGroups_UnpricedConfiguredModelIsListed(t *testing.T) {
 	require.Nil(t, listed.OfficialPricing)
 }
 
+func TestListGroups_GroupModelRateMultiplierScalesFinalDisplayPrice(t *testing.T) {
+	const model = "gpt-5.4"
+	channels := []Channel{{
+		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{10},
+		ModelPricing: []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeToken,
+		}},
+	}}
+	groups := []Group{{
+		ID: 10, Name: "g", Platform: PlatformOpenAI, RateMultiplier: 1, LongContextPricingEnabled: true,
+		ModelPricing: []ChannelModelPricing{{
+			Models: []string{model}, BillingMode: BillingModeToken, RateMultiplier: testPtrFloat64(1.5),
+		}},
+	}}
+	pricingSvc := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		model: {
+			Mode:               "chat",
+			InputCostPerToken:  2e-6,
+			OutputCostPerToken: 6e-6,
+		},
+	})
+	svc := newPlazaServiceWithBilling(
+		channels, groups, map[int64]string{10: PlatformOpenAI}, pricingSvc,
+	)
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Len(t, out[0].Models, 1)
+	display := out[0].Models[0].Pricing
+	require.NotNil(t, display)
+	require.NotNil(t, display.InputPrice)
+	require.NotNil(t, display.OutputPrice)
+	require.InDelta(t, 3e-6, *display.InputPrice, 1e-12)
+	require.InDelta(t, 9e-6, *display.OutputPrice, 1e-12)
+}
+
 func TestListGroups_TimePricingPassthrough(t *testing.T) {
 	channels := []Channel{{
 		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{10},
