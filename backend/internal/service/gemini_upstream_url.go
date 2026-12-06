@@ -96,6 +96,7 @@ func buildGeminiAIStudioMappedModelActionURL(baseURL, model, action string, stre
 }
 
 // buildGeminiAIStudioMappedModelPath 组装 AI Studio 的 /v1beta/models/{model} 路径后缀。
+// 返回未转义的 path，由 URL builder 统一交给 net/url 编码，避免保留字被二次转义。
 func buildGeminiAIStudioMappedModelPath(model string, trustedMapped bool) (string, error) {
 	trimmedModel := strings.TrimSpace(model)
 	if trimmedModel == "" {
@@ -105,7 +106,7 @@ func buildGeminiAIStudioMappedModelPath(model string, trustedMapped bool) (strin
 		if err := validateMappedGeminiModelPathSegment(trimmedModel); err != nil {
 			return "", err
 		}
-		return "/v1beta/models/" + url.PathEscape(trimmedModel), nil
+		return "/v1beta/models/" + trimmedModel, nil
 	}
 	if err := validateUpstreamPathSegment("gemini model", trimmedModel); err != nil {
 		return "", err

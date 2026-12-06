@@ -37,7 +37,7 @@ func TestDynamicPlatformOverlay(t *testing.T) {
 	require.False(t, IsBuiltinPlatform("siliconflow"))
 	require.ElementsMatch(t, []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
-		PlatformCommandCode, PlatformCline, PlatformQwen, "siliconflow"},
+		PlatformCommandCode, PlatformCline, PlatformQwen, PlatformOllamaCloud, "siliconflow"},
 		EnabledPlatformIDsForTest())
 	require.Contains(t, ConcretePlatformIDs(), "disabled_platform",
 		"disabled platforms stay resolvable for existing accounts")

@@ -59,6 +59,9 @@ func (s *OpenAIGatewayService) ForwardEmbeddings(
 		if domain.IsCustomPlatform(account.Platform) {
 			return nil, fmt.Errorf("custom platform %s account %d missing embeddings base_url", account.Platform, account.ID)
 		}
+		if account.IsMultiProtocolAPIKey() {
+			return nil, fmt.Errorf("account %d has no openai embeddings base url", account.ID)
+		}
 		baseURL = "https://api.openai.com"
 	}
 	validatedURL, err := s.validateUpstreamBaseURL(baseURL)

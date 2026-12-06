@@ -207,7 +207,7 @@ func (fixture *multiGroupGatewayFixture) router(t *testing.T) *gin.Engine {
 	geminiCompatService := service.NewGeminiMessagesCompatService(fixture.accounts, nil, nil, nil, nil, nil, nil, nil, cfg)
 	audit := securityaudit.NewCoordinator(nil, fixture.audit)
 	openAI := handler.ProvideOpenAIGatewayHandler(openAIService, nil, concurrency, billing, api, nil, nil, nil, nil, nil, cfg, audit, nil)
-	gateway := handler.ProvideGatewayHandler(&service.GatewayService{}, openAIService, geminiCompatService, nil, nil, concurrency, billing, nil, api, nil, nil, nil, nil, cfg, nil, audit, nil, nil)
+	gateway := handler.ProvideGatewayHandler(&service.GatewayService{}, openAIService, geminiCompatService, nil, nil, concurrency, billing, nil, api, nil, nil, nil, nil, cfg, nil, audit, nil, nil, openAI)
 	router := gin.New()
 	RegisterGatewayRoutes(router, &handler.Handlers{
 		Gateway: gateway, OpenAIGateway: openAI, AsyncImage: handler.NewAsyncImageHandler(fixture.tasks, openAI),

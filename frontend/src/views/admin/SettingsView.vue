@@ -11942,7 +11942,24 @@ async function saveSettings() {
       };
     }
 
+    const platformIdsBeforeRefresh = new Set(listPlatformIds());
     await loadPlatformCatalog();
+    const platformIdsAfterRefresh = new Set(listPlatformIds());
+    const removedPlatformIds = [...platformIdsBeforeRefresh].filter(
+      (platform) => !platformIdsAfterRefresh.has(platform),
+    );
+    if (removedPlatformIds.length > 0) {
+      const defaultQuotas = form.default_platform_quotas as Record<string, unknown>;
+      for (const platform of removedPlatformIds) {
+        delete defaultQuotas[platform];
+      }
+      for (const source of Object.keys(authSourceDefaults) as AuthSourceType[]) {
+        const sourceQuotas = authSourceDefaults[source].platform_quotas as Record<string, unknown>;
+        for (const platform of removedPlatformIds) {
+          delete sourceQuotas[platform];
+        }
+      }
+    }
     payload.default_platform_quotas = sanitizePlatformQuotasMap(form.default_platform_quotas);
     payload.account_scheduling_thresholds = sanitizeAccountSchedulingThresholdsMap(
       form.account_scheduling_thresholds,
