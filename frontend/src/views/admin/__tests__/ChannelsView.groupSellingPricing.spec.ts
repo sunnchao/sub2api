@@ -118,6 +118,36 @@ describe('ChannelsView group selling pricing', () => {
     wrapper.unmount()
   })
 
+  it('saves a rule-level multiplier without requiring per-model prices', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(item => item.text() === 'admin.channels.createChannel')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('input[required]').setValue('Rule multiplier channel')
+    await wrapper.findAll('label').find(label => label.text() === 'admin.groups.platforms.openai')!
+      .get('input[type="checkbox"]').setValue(true)
+    await wrapper.findAll('button').filter(item => item.text() === 'admin.groups.platforms.openai').at(-1)!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('label').find(label => label.text().includes('OpenAI group'))!
+      .get('input[type="checkbox"]').setValue(true)
+
+    await openGroupSellingRule(wrapper)
+    const multiplierMode = wrapper.findAll('label')
+      .find(label => label.text().includes('admin.channels.form.groupSellingRuleModeMultiplier'))!
+    await multiplierMode.get('input[type="radio"]').setValue(true)
+    await flushPromises()
+    await wrapper.get('[data-testid="group-selling-rate-multiplier"]').setValue('1.8')
+    await wrapper.get('#channel-form').trigger('submit')
+    await flushPromises()
+
+    expect(showError).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0][0].group_selling_pricing_rules).toEqual([{
+      name: '', group_ids: [22], rate_multiplier: 1.8, pricing: [],
+    }])
+    wrapper.unmount()
+  })
+
   it('rejects a non-positive per-model price multiplier before submitting', async () => {
     const wrapper = mountView()
     await flushPromises()

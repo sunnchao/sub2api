@@ -430,6 +430,10 @@ func TestListGroups_GroupSellingRequestPriceIsDisplayed(t *testing.T) {
 	require.Equal(t, BillingModeImage, out[0].Models[0].Pricing.BillingMode)
 	require.NotNil(t, out[0].Models[0].Pricing.PerRequestPrice)
 	require.InDelta(t, 0.1, *out[0].Models[0].Pricing.PerRequestPrice, 1e-12)
+	require.Nil(t, out[0].Models[0].BasePricing, "fixed rule prices are not displayed as a struck-through base")
+	require.NotNil(t, out[0].Models[0].GroupSellingPricing)
+	require.Equal(t, "model", out[0].Models[0].GroupSellingPricing.Scope)
+	require.Equal(t, "pricing", out[0].Models[0].GroupSellingPricing.Mode)
 }
 
 func TestListGroups_GroupSellingMultiplierRequestPriceIsDisplayed(t *testing.T) {
@@ -456,6 +460,50 @@ func TestListGroups_GroupSellingMultiplierRequestPriceIsDisplayed(t *testing.T) 
 	require.Equal(t, BillingModeImage, out[0].Models[0].Pricing.BillingMode)
 	require.NotNil(t, out[0].Models[0].Pricing.PerRequestPrice)
 	require.InDelta(t, 0.1, *out[0].Models[0].Pricing.PerRequestPrice, 1e-12)
+	require.NotNil(t, out[0].Models[0].BasePricing)
+	require.NotNil(t, out[0].Models[0].BasePricing.PerRequestPrice)
+	require.InDelta(t, 0.2, *out[0].Models[0].BasePricing.PerRequestPrice, 1e-12)
+	require.NotNil(t, out[0].Models[0].GroupSellingPricing)
+	require.Equal(t, "rule", out[0].Models[0].GroupSellingPricing.Scope)
+	require.Equal(t, "multiplier", out[0].Models[0].GroupSellingPricing.Mode)
+	require.InDelta(t, 0.5, out[0].Models[0].GroupSellingPricing.RateMultiplier, 1e-12)
+}
+
+func TestListGroups_GroupSellingPerModelMultiplierUsesChannelBase(t *testing.T) {
+	const model = "claude-sonnet-4"
+	groupID := int64(12)
+	channels := []Channel{{
+		ID: 1, Name: "ch", Status: StatusActive, GroupIDs: []int64{groupID},
+		ModelPricing: []ChannelModelPricing{{
+			Platform: PlatformAnthropic, Models: []string{model}, BillingMode: BillingModeToken,
+			InputPrice: testPtrFloat64(2e-6), OutputPrice: testPtrFloat64(10e-6),
+		}},
+		GroupSellingPricingRules: []GroupSellingPricingRule{{
+			GroupIDs: []int64{groupID},
+			Pricing: []ChannelModelPricing{{
+				Platform: PlatformAnthropic, Models: []string{model}, BillingMode: BillingModeToken,
+				RateMultiplier: testPtrFloat64(1.5),
+			}},
+		}},
+	}}
+	groups := []Group{{ID: groupID, Name: "g", Platform: PlatformAnthropic, RateMultiplier: 1}}
+	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{groupID: PlatformAnthropic}, nil)
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.Len(t, out[0].Models, 1)
+	plazaModel := out[0].Models[0]
+	require.NotNil(t, plazaModel.BasePricing)
+	require.InDelta(t, 2e-6, *plazaModel.BasePricing.InputPrice, 1e-12)
+	require.InDelta(t, 10e-6, *plazaModel.BasePricing.OutputPrice, 1e-12)
+	require.NotNil(t, plazaModel.Pricing)
+	require.InDelta(t, 3e-6, *plazaModel.Pricing.InputPrice, 1e-12)
+	require.InDelta(t, 15e-6, *plazaModel.Pricing.OutputPrice, 1e-12)
+	require.NotNil(t, plazaModel.GroupSellingPricing)
+	require.Equal(t, "model", plazaModel.GroupSellingPricing.Scope)
+	require.Equal(t, "multiplier", plazaModel.GroupSellingPricing.Mode)
+	require.InDelta(t, 1.5, plazaModel.GroupSellingPricing.RateMultiplier, 1e-12)
 }
 
 func TestListPlazaGroups_GroupImagePriceIgnoredForNonImageModes(t *testing.T) {

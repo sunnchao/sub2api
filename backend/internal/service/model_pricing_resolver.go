@@ -136,7 +136,13 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 					return findMatchingChannelModelPricing(rule.Pricing, name)
 				})
 				if rulePricing != nil {
-					resolved := r.resolveConfiguredPricing(rulePricing, input.Model, provider, PricingSourceChannel)
+					config := rulePricing
+					// 只配置倍率、没有配置单价时，以渠道原「模型定价」为基准；
+					// 渠道未配置该模型时再回退到官方基础价。
+					if base := r.groupSellingRuleBaseCard(ctx, *input.GroupID, input.Model, rulePricing); base != nil {
+						config = base
+					}
+					resolved := r.resolveConfiguredPricing(config, input.Model, provider, PricingSourceChannel)
 					resolved.PriceMultiplier = channelModelPricingRateMultiplier(rulePricing)
 					resolved.longContextPricingEnabled = longContextPricingEnabled
 					return resolved
@@ -207,6 +213,52 @@ func (r *ModelPricingResolver) resolveConfiguredPricing(config *ChannelModelPric
 	resolved.SupportsCacheBreakdown = resolved.BasePricing != nil && resolved.BasePricing.SupportsCacheBreakdown
 	r.applyTokenOverrides(config, resolved)
 	return resolved
+}
+
+// groupSellingRuleBaseCard 为「只配置倍率、未配置模型单价」的分组售价卡查找
+// 渠道原「模型定价」作为基准价卡。倍率应作用在原模型定价上，而不是仅回退到
+// 官方基础价；渠道未配置该模型时返回 nil，沿用现有目录/兜底价逻辑。
+func (r *ModelPricingResolver) groupSellingRuleBaseCard(
+	ctx context.Context,
+	groupID int64,
+	model string,
+	rulePricing *ChannelModelPricing,
+) *ChannelModelPricing {
+	if rulePricing == nil || !channelModelPricingHasValidRateMultiplier(rulePricing) {
+		return nil
+	}
+	if rulePricing.BillingMode != "" && rulePricing.BillingMode != BillingModeToken {
+		return nil
+	}
+	if !pricingNeedsFallback(rulePricing) {
+		return nil
+	}
+	base := r.lookupChannelPricingNormalized(ctx, groupID, model)
+	if base == nil || pricingNeedsFallback(base) {
+		return nil
+	}
+	if base.BillingMode != "" && base.BillingMode != BillingModeToken {
+		return nil
+	}
+	merged := base.Clone()
+	merged.BillingMode = BillingModeToken
+	merged.RateMultiplier = nil
+	if !rulePricing.TimePricing.IsEmpty() {
+		merged.TimePricing = rulePricing.TimePricing
+	}
+	if rulePricing.FastMultiplier != nil {
+		merged.FastMultiplier = rulePricing.FastMultiplier
+	}
+	if rulePricing.FlexMultiplier != nil {
+		merged.FlexMultiplier = rulePricing.FlexMultiplier
+	}
+	if rulePricing.UltrafastMultiplier != nil {
+		merged.UltrafastMultiplier = rulePricing.UltrafastMultiplier
+	}
+	if len(rulePricing.ReasoningEffortMultipliers) > 0 {
+		merged.ReasoningEffortMultipliers = maps.Clone(rulePricing.ReasoningEffortMultipliers)
+	}
+	return &merged
 }
 
 func matchGroupModelPricing(group *Group, model string) *ChannelModelPricing {

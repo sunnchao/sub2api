@@ -826,8 +826,70 @@ func validateGroupSellingPricingRules(rules []GroupSellingPricingRule) error {
 		if err := validatePricingEntries(rule.Pricing); err != nil {
 			return fmt.Errorf("group selling pricing rule #%d: %w", i+1, err)
 		}
+		for j := range rule.Pricing {
+			pricing := &rule.Pricing[j]
+			// 倍率模式可以只配倍率，基准价取渠道原模型定价；
+			// 非倍率模式必须显式配置至少一个模型单价。
+			if pricingEntryUsesBaseMultiplier(pricing) || pricingEntryHasExplicitPrice(pricing) {
+				continue
+			}
+			return infraerrors.BadRequest("GROUP_SELLING_RULE_PRICE_REQUIRED",
+				fmt.Sprintf("group selling pricing rule #%d models %v must set rate_multiplier or an explicit price",
+					i+1, pricing.Models))
+		}
 	}
 	return nil
+}
+
+func pricingEntryUsesBaseMultiplier(p *ChannelModelPricing) bool {
+	if p == nil || !channelModelPricingHasValidRateMultiplier(p) {
+		return false
+	}
+	return p.BillingMode == "" || p.BillingMode == BillingModeToken
+}
+
+func pricingEntryHasExplicitPrice(p *ChannelModelPricing) bool {
+	values := []*float64{
+		p.InputPrice,
+		p.OutputPrice,
+		p.CacheWritePrice,
+		p.CacheWrite1hPrice,
+		p.CacheWrite12hPrice,
+		p.CacheReadPrice,
+		p.ImageInputPrice,
+		p.ImageOutputPrice,
+		p.ImageCacheReadPrice,
+		p.AudioInputPrice,
+		p.AudioOutputPrice,
+		p.PerRequestPrice,
+	}
+	for _, value := range values {
+		if value != nil {
+			return true
+		}
+	}
+	for _, interval := range p.Intervals {
+		intervalValues := []*float64{
+			interval.InputPrice,
+			interval.OutputPrice,
+			interval.CacheWritePrice,
+			interval.CacheWrite1hPrice,
+			interval.CacheWrite12hPrice,
+			interval.CacheReadPrice,
+			interval.ImageInputPrice,
+			interval.ImageOutputPrice,
+			interval.ImageCacheReadPrice,
+			interval.AudioInputPrice,
+			interval.AudioOutputPrice,
+			interval.PerRequestPrice,
+		}
+		for _, value := range intervalValues {
+			if value != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // validatePricingBillingMode 校验计费模式配置：按次/图片模式必须配价格或区间，所有价格字段不能为负，区间至少有一个价格字段。

@@ -18,9 +18,12 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string, params: Record<string, unknown> = {}) => key.startsWith('modelPlaza.table.datePricing')
-        ? datePricingI18n.global.t(key, params)
-        : key
+      t: (key: string, params: Record<string, unknown> = {}) =>
+        (key.startsWith('modelPlaza.table.datePricing') ||
+          key.startsWith('modelPlaza.table.groupSelling') ||
+          key === 'modelPlaza.table.basePriceHint')
+          ? datePricingI18n.global.t(key, params)
+          : key
     })
   }
 })
@@ -93,6 +96,35 @@ describe('PlazaModelPricingTable', () => {
     const freeRow = rows.find(row => row.text().includes(free.name))
     expect(freeRow?.text()).toContain('0.00')
     expect(freeRow?.text()).not.toContain('modelPlaza.detail.noPricing')
+  })
+
+  it('shows the original base price and a separate group selling multiplier badge', () => {
+    const original = tokenModel().pricing!
+    const model = tokenModel({
+      name: 'claude-sonnet-selling',
+      pricing: {
+        ...original,
+        input_price: 6e-6,
+        output_price: 3e-5,
+        cache_write_price: 7.5e-6,
+        cache_read_price: 6e-7,
+      },
+      base_pricing: { ...original },
+      group_selling_pricing: {
+        rule_name: 'VIP',
+        scope: 'rule',
+        mode: 'multiplier',
+        rate_multiplier: 2,
+      },
+    })
+    const wrapper = mountTable([model], 1)
+
+    const basePrices = wrapper.findAll('.plaza-base-price').map(node => node.text())
+    expect(basePrices).toEqual(expect.arrayContaining(['$3.00', '$15.00', '$3.75', '$0.30']))
+    const badge = wrapper.get('[data-testid="group-selling-badge"]')
+    expect(badge.text()).toBe('分组售价 ×2')
+    expect(badge.attributes('title')).toContain('VIP')
+    wrapper.unmount()
   })
 
   it('copies the exact model ID from the clicked pricing row', async () => {

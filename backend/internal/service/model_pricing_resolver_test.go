@@ -1206,6 +1206,38 @@ func TestResolve_GroupSellingPricingCardRateMultiplier(t *testing.T) {
 	require.InDelta(t, 54, cost.ActualCost, 1e-9)
 }
 
+func TestResolve_GroupSellingPricingCardRateMultiplierUsesChannelBase(t *testing.T) {
+	groupID := int64(104)
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{{
+					Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+					InputPrice: testPtrFloat64(2e-6), OutputPrice: testPtrFloat64(10e-6),
+				}},
+				GroupSellingPricingRules: []GroupSellingPricingRule{{
+					GroupIDs: []int64{groupID},
+					Pricing: []ChannelModelPricing{{
+						Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+						RateMultiplier: testPtrFloat64(1.5),
+					}},
+				}},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformAnthropic}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	resolver := NewModelPricingResolver(channelService, newTestBillingServiceForResolver())
+
+	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "claude-sonnet-4", GroupID: &groupID})
+	require.InDelta(t, 1.5, resolved.PriceMultiplier, 1e-12)
+	require.InDelta(t, 2e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
+	require.InDelta(t, 10e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
+}
+
 func TestResolve_GroupSellingPricingCardRateMultiplierScalesExplicitPrice(t *testing.T) {
 	groupID := int64(103)
 	repo := &mockChannelRepository{

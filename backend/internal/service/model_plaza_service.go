@@ -27,14 +27,29 @@ type PlazaOfficialPricing struct {
 
 // PlazaModel 模型广场中单个模型条目：按实收口径合成的展示定价 + 官方参考价。
 type PlazaModel struct {
-	Name            string
-	Platform        string
-	Pricing         *ChannelModelPricing
-	OfficialPricing *PlazaOfficialPricing
+	Name     string
+	Platform string
+	Pricing  *ChannelModelPricing
+	// BasePricing 分组售价规则生效前的原模型单价（仅倍率模式返回），
+	// 供广场在实付价旁展示划线的原基准单价。
+	BasePricing *ChannelModelPricing
+	// GroupSellingPricing 命中的分组售价规则；nil 表示该模型未命中规则。
+	GroupSellingPricing *PlazaGroupSellingPricing
+	OfficialPricing     *PlazaOfficialPricing
 	// LongContextBasis 多档时的计价基准（整单 / 仅超出部分），单档为空。
 	LongContextBasis ContextPricingBasis
 	// TimePricing 计费会生效的每日分时与日期阶段倍率。
 	TimePricing *TimePricingSchedule
+}
+
+// PlazaGroupSellingPricing 广场展示用的分组售价规则元数据。
+// Scope=rule 表示规则级一键倍率，Scope=model 表示逐模型定价卡；
+// Mode=multiplier 时 RateMultiplier 为实际叠乘倍率，Mode=pricing 时单价直接取规则价。
+type PlazaGroupSellingPricing struct {
+	RuleName       string
+	Scope          string
+	Mode           string
+	RateMultiplier float64
 }
 
 // PlazaGroup 模型广场中以分组为顶层的条目。
@@ -343,20 +358,60 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 		pricing.ReasoningEffortMultipliers = groupPricing.ReasoningEffortMultipliers
 		m.Pricing = &pricing
 	}
-	if s.resolver != nil && s.resolver.channelService != nil {
+	var sellingMeta *PlazaGroupSellingPricing
+	var basePricing *ChannelModelPricing
+	if rawGroupPricing == nil && s.resolver != nil && s.resolver.channelService != nil {
 		groupID := g.ID
 		rule := s.resolver.channelService.GetGroupSellingPricingRule(ctx, groupID)
-		if rule != nil && (rule.RateMultiplier != nil || findMatchingChannelModelPricing(rule.Pricing, m.Name) != nil) {
-			resolved := s.resolver.Resolve(ctx, PricingInput{
-				Model: m.Name, GroupID: &groupID, Group: g, Platform: m.Platform,
-			})
-			if resolved != nil {
-				pricingModel = m.Name
-				if resolved.channelPricing != nil {
-					m.Pricing = channelModelPricingWithEffectivePrices(resolved.channelPricing)
-					if resolved.Mode != BillingModeToken {
-						return
+		if rule != nil {
+			scope, mode := "", ""
+			multiplier := 1.0
+			switch {
+			case rule.RateMultiplier != nil:
+				// 规则级一键倍率：以原模型定价为基准。
+				scope, mode, multiplier = "rule", "multiplier", *rule.RateMultiplier
+				basePricing = plazaBasePricing(m.Pricing)
+			default:
+				if rulePricing := findMatchingChannelModelPricing(rule.Pricing, m.Name); rulePricing != nil {
+					scope = "model"
+					if channelModelPricingHasValidRateMultiplier(rulePricing) {
+						mode = "multiplier"
+						multiplier = *rulePricing.RateMultiplier
+						if pricingNeedsFallback(rulePricing) {
+							// 只配置模型倍率：基准价取渠道原模型定价。
+							basePricing = plazaBasePricing(m.Pricing)
+						} else {
+							// 同时配置了模型单价：原基准价是叠乘倍率前的规则价。
+							basePricing = plazaBasePricing(rulePricing)
+						}
+					} else {
+						mode = "pricing"
 					}
+				}
+			}
+			if mode != "" {
+				sellingMeta = &PlazaGroupSellingPricing{
+					RuleName:       rule.Name,
+					Scope:          scope,
+					Mode:           mode,
+					RateMultiplier: multiplier,
+				}
+			}
+		}
+	}
+	m.GroupSellingPricing = sellingMeta
+	m.BasePricing = basePricing
+	if sellingMeta != nil {
+		groupID := g.ID
+		resolved := s.resolver.Resolve(ctx, PricingInput{
+			Model: m.Name, GroupID: &groupID, Group: g, Platform: m.Platform,
+		})
+		if resolved != nil {
+			pricingModel = m.Name
+			if resolved.channelPricing != nil {
+				m.Pricing = channelModelPricingWithEffectivePrices(resolved.channelPricing)
+				if resolved.Mode != BillingModeToken {
+					return
 				}
 			}
 		}
@@ -426,6 +481,17 @@ func plazaIntervalsFromTiers(tiers []ContextPricingTier) []PricingInterval {
 		})
 	}
 	return intervals
+}
+
+// plazaBasePricing 返回分组售价倍率生效前的原价副本：保留价格与档位，
+// 清掉倍率字段，避免广场前端重复叠乘。
+func plazaBasePricing(p *ChannelModelPricing) *ChannelModelPricing {
+	if p == nil {
+		return nil
+	}
+	clone := p.Clone()
+	clone.RateMultiplier = nil
+	return &clone
 }
 
 // plazaImageDisplayPricing 为图片计费模型合成展示定价，使档位价与实收口径一致：

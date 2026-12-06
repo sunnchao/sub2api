@@ -57,11 +57,27 @@ export interface PlazaModel {
   platform: string
   /** 实收口径的基础定价，日期阶段与每日分时倍率由 time_pricing 提供。 */
   pricing: UserSupportedModelPricing | null
+  /** 分组售价倍率生效前的原模型单价；仅倍率模式返回，用于划线展示原基准价。 */
+  base_pricing?: UserSupportedModelPricing | null
+  /** 命中的分组售价规则标记；null/缺省表示未命中。 */
+  group_selling_pricing?: PlazaGroupSellingPricing | null
   official_pricing: PlazaOfficialPricing | null
   /** 仅多档模型返回。 */
   long_context_basis?: PlazaLongContextBasis
   /** 当前与未来生效的时间段定价。 */
   time_pricing?: PlazaTimePricing
+}
+
+/**
+ * 分组售价规则标记：
+ * - scope=rule：规则级一键倍率；scope=model：逐模型定价卡；
+ * - mode=multiplier：按倍率计价；mode=pricing：直接使用规则内的模型单价。
+ */
+export interface PlazaGroupSellingPricing {
+  rule_name: string
+  scope: 'rule' | 'model'
+  mode: 'multiplier' | 'pricing'
+  rate_multiplier: number
 }
 
 export interface ModelPlazaGroup {

@@ -2546,6 +2546,19 @@ func TestValidateGroupSellingPricingRules(t *testing.T) {
 		GroupIDs: []int64{10}, RateMultiplier: testPtrFloat64(1.5),
 	}}))
 	require.NoError(t, validateGroupSellingPricingRules([]GroupSellingPricingRule{validIntervalRule}))
+	require.NoError(t, validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{"gpt-5"}, BillingMode: BillingModeToken,
+			RateMultiplier: testPtrFloat64(1.5),
+		}},
+	}}), "per-model multiplier cards may omit explicit prices and use the channel base price")
+	require.Equal(t, "GROUP_SELLING_RULE_PRICE_REQUIRED", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{"gpt-5"}, BillingMode: BillingModeToken,
+		}},
+	}})).Reason)
 	require.Equal(t, "INVALID_GROUP_SELLING_MULTIPLIER", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
 		GroupIDs: []int64{10}, RateMultiplier: testPtrFloat64(0),
 	}})).Reason)

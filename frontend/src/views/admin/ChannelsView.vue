@@ -667,14 +667,68 @@
                   </p>
                 </div>
 
+                <!-- Pricing mode: one-click multiplier vs explicit per-model pricing -->
+                <div class="flex flex-wrap items-center gap-4">
+                  <span class="text-xs text-gray-500 dark:text-gray-400">
+                    {{ t('admin.channels.form.groupSellingRuleMode') }}
+                  </span>
+                  <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs">
+                    <input
+                      v-model="rule.pricing_mode"
+                      type="radio"
+                      :name="`gsr-mode-${sIdx}-${ruleIndex}`"
+                      value="multiplier"
+                      class="text-primary-600"
+                      @change="ensureGroupSellingMultiplier(rule)"
+                    />
+                    {{ t('admin.channels.form.groupSellingRuleModeMultiplier') }}
+                  </label>
+                  <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs">
+                    <input
+                      v-model="rule.pricing_mode"
+                      type="radio"
+                      :name="`gsr-mode-${sIdx}-${ruleIndex}`"
+                      value="pricing"
+                      class="text-primary-600"
+                    />
+                    {{ t('admin.channels.form.groupSellingRuleModePricing') }}
+                  </label>
+                </div>
+
+                <!-- Rate multiplier relative to the channel's original model pricing -->
+                <div v-if="rule.pricing_mode === 'multiplier'">
+                  <label class="text-xs text-gray-500 dark:text-gray-400">
+                    {{ t('admin.channels.form.groupSellingRuleMultiplier') }}
+                  </label>
+                  <input
+                    v-model="rule.rate_multiplier"
+                    type="number"
+                    step="any"
+                    min="0.000001"
+                    class="input mt-1 w-40 text-sm"
+                    data-testid="group-selling-rate-multiplier"
+                    :placeholder="t('admin.channels.form.multiplierPlaceholder')"
+                    :aria-invalid="!isPositiveNumber(rule.rate_multiplier)"
+                  />
+                  <p class="mt-1 text-xs text-gray-400">
+                    {{ t('admin.channels.form.groupSellingRuleMultiplierHint') }}
+                  </p>
+                  <p v-if="!isPositiveNumber(rule.rate_multiplier)" role="alert" class="mt-1 text-xs text-red-500">
+                    {{ t('admin.channels.form.groupSellingRuleMultiplierPositive') }}
+                  </p>
+                </div>
+
                 <!-- Explicit per-model pricing entries -->
-                <div>
+                <div v-else>
                   <div class="mb-1 flex items-center justify-between">
                     <label class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.channels.form.groupSellingRulePricing') }}</label>
                     <button type="button" @click="addGroupSellingRulePricingEntry(sIdx, ruleIndex)" class="text-xs text-primary-600 hover:text-primary-700">
                       + {{ t('common.add') }}
                     </button>
                   </div>
+                  <p class="mb-1 text-xs text-gray-400">
+                    {{ t('admin.channels.form.groupSellingRulePricingHint') }}
+                  </p>
                   <div v-if="rule.pricing.length === 0" class="rounded border border-dashed border-gray-300 p-2 text-center text-xs text-gray-400 dark:border-dark-500">
                     {{ t('admin.channels.form.noPricingRules') }}
                   </div>
@@ -803,6 +857,8 @@ interface FormPricingRule {
 interface FormGroupSellingRule {
   name: string
   group_ids: number[]
+  pricing_mode: 'multiplier' | 'pricing'
+  rate_multiplier: string | null
   pricing: PricingFormEntry[]
 }
 
@@ -1144,12 +1200,50 @@ function removeRulePricingEntry(sectionIdx: number, ruleIndex: number, pricingIn
   form.platforms[sectionIdx].account_stats_pricing_rules[ruleIndex].pricing.splice(pricingIndex, 1)
 }
 
+function isPositiveNumber(value: number | string | null | undefined): boolean {
+  if (value == null || value === '') return false
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0
+}
+
+function hasGroupSellingEntryPrice(entry: PricingFormEntry): boolean {
+  // A per-model multiplier also counts as a multiplier mode: the base price
+  // comes from the channel's original model pricing. Per-request/image cards
+  // still need an explicit price or tier.
+  if (entry.billing_mode === 'token' && isPositiveNumber(entry.rate_multiplier)) return true
+  const prices = [entry, ...(entry.intervals ?? [])]
+  if (entry.billing_mode !== 'token') {
+    return prices.some(p => p.per_request_price != null && p.per_request_price !== '')
+  }
+  return prices.some(p => [
+    p.input_price,
+    p.output_price,
+    p.cache_write_price,
+    p.cache_write_1h_price,
+    p.cache_write_12h_price,
+    p.cache_read_price,
+    p.image_input_price,
+    p.image_output_price,
+    p.image_cache_read_price,
+    p.audio_input_price,
+    p.audio_output_price,
+  ].some(price => price != null && price !== ''))
+}
+
 function addGroupSellingRule(sectionIdx: number) {
   form.platforms[sectionIdx].group_selling_pricing_rules.push({
     name: '',
     group_ids: [],
+    pricing_mode: 'pricing',
+    rate_multiplier: null,
     pricing: [],
   })
+}
+
+function ensureGroupSellingMultiplier(rule: FormGroupSellingRule) {
+  if (rule.rate_multiplier == null || rule.rate_multiplier === '') {
+    rule.rate_multiplier = '1'
+  }
 }
 
 function removeGroupSellingRule(sectionIdx: number, ruleIndex: number) {
@@ -1305,34 +1399,39 @@ function groupSellingRulesToAPI(): GroupSellingPricingRule[] {
   for (const section of form.platforms) {
     if (!section.enabled) continue
     for (const rule of section.group_selling_pricing_rules) {
+      const rateMultiplier = rule.pricing_mode === 'multiplier' && isPositiveNumber(rule.rate_multiplier)
+        ? Number(rule.rate_multiplier)
+        : null
       rules.push({
         name: rule.name,
         group_ids: rule.group_ids,
-        rate_multiplier: null,
-        pricing: rule.pricing
-          .filter(p => p.models.length > 0)
-          .map(p => ({
-            platform: section.platform,
-            models: p.models,
-            billing_mode: p.billing_mode,
-            rate_multiplier: p.rate_multiplier != null && p.rate_multiplier !== ''
-              ? Number(p.rate_multiplier) : null,
-            input_price: mTokToPerToken(p.input_price),
-            output_price: mTokToPerToken(p.output_price),
-            cache_write_price: mTokToPerToken(p.cache_write_price),
-            cache_write_1h_price: mTokToPerToken(p.cache_write_1h_price),
-            cache_write_12h_price: mTokToPerToken(p.cache_write_12h_price),
-            cache_read_price: mTokToPerToken(p.cache_read_price),
-            reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(p.reasoning_effort_multipliers),
-            image_input_price: mTokToPerToken(p.image_input_price),
-            image_output_price: mTokToPerToken(p.image_output_price),
-            image_cache_read_price: mTokToPerToken(p.image_cache_read_price ?? null),
-            audio_input_price: mTokToPerToken(p.audio_input_price ?? null),
-            audio_output_price: mTokToPerToken(p.audio_output_price ?? null),
-            per_request_price: p.per_request_price != null && p.per_request_price !== '' ? Number(p.per_request_price) : null,
-            intervals: formIntervalsToAPI(p.intervals || []),
-            time_pricing: formTimePricingToAPI(p.time_pricing),
-          })),
+        rate_multiplier: rateMultiplier,
+        pricing: rateMultiplier != null
+          ? []
+          : rule.pricing
+              .filter(p => p.models.length > 0)
+              .map(p => ({
+                platform: section.platform,
+                models: p.models,
+                billing_mode: p.billing_mode,
+                rate_multiplier: p.rate_multiplier != null && p.rate_multiplier !== ''
+                  ? Number(p.rate_multiplier) : null,
+                input_price: mTokToPerToken(p.input_price),
+                output_price: mTokToPerToken(p.output_price),
+                cache_write_price: mTokToPerToken(p.cache_write_price),
+                cache_write_1h_price: mTokToPerToken(p.cache_write_1h_price),
+                cache_write_12h_price: mTokToPerToken(p.cache_write_12h_price),
+                cache_read_price: mTokToPerToken(p.cache_read_price),
+                reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(p.reasoning_effort_multipliers),
+                image_input_price: mTokToPerToken(p.image_input_price),
+                image_output_price: mTokToPerToken(p.image_output_price),
+                image_cache_read_price: mTokToPerToken(p.image_cache_read_price ?? null),
+                audio_input_price: mTokToPerToken(p.audio_input_price ?? null),
+                audio_output_price: mTokToPerToken(p.audio_output_price ?? null),
+                per_request_price: p.per_request_price != null && p.per_request_price !== '' ? Number(p.per_request_price) : null,
+                intervals: formIntervalsToAPI(p.intervals || []),
+                time_pricing: formTimePricingToAPI(p.time_pricing),
+              })),
       })
     }
   }
@@ -1361,6 +1460,8 @@ function distributeGroupSellingRulesToPlatforms(apiRules: GroupSellingPricingRul
     const formRule: FormGroupSellingRule = {
       name: apiRule.name || '',
       group_ids: [...(apiRule.group_ids || [])],
+      pricing_mode: apiRule.rate_multiplier != null ? 'multiplier' : 'pricing',
+      rate_multiplier: apiRule.rate_multiplier != null ? String(apiRule.rate_multiplier) : null,
       pricing: (apiRule.pricing || []).map(p => ({
         models: [...(p.models || [])],
         billing_mode: p.billing_mode,
@@ -1789,6 +1890,53 @@ async function handleSubmit() {
         appStore.showError(t('admin.channels.emptyModelsInPricing', { platform: platformLabel }))
         activeTab.value = section.platform
         return
+      }
+    }
+  }
+
+  // 分组售价规则：倍率模式必须填写正倍率；逐模型模式必须补全模型单价。
+  for (const section of form.platforms.filter(s => s.enabled)) {
+    const platformLabel = t('admin.groups.platforms.' + section.platform, catalogPlatformLabel(section.platform))
+    for (const rule of section.group_selling_pricing_rules) {
+      if (rule.group_ids.length === 0) {
+        appStore.showError(t('admin.channels.form.groupSellingRuleGroupsRequired', { platform: platformLabel }))
+        activeTab.value = section.platform
+        return
+      }
+      if (rule.pricing_mode === 'multiplier') {
+        if (!isPositiveNumber(rule.rate_multiplier)) {
+          appStore.showError(t('admin.channels.form.groupSellingRuleMultiplierPositive'))
+          activeTab.value = section.platform
+          return
+        }
+        continue
+      }
+      if (rule.pricing.length === 0) {
+        appStore.showError(t('admin.channels.form.groupSellingRulePricingRequired', { platform: platformLabel }))
+        activeTab.value = section.platform
+        return
+      }
+      for (const entry of rule.pricing) {
+        if (entry.models.length === 0) {
+          appStore.showError(t('admin.channels.form.groupSellingRuleModelsRequired', { platform: platformLabel }))
+          activeTab.value = section.platform
+          return
+        }
+        if (!isValidPositiveMultiplier(entry.rate_multiplier)) {
+          const modelLabel = entry.models.join(', ')
+          appStore.showError(`${platformLabel} - ${modelLabel}: ${t('admin.channels.form.modelRateMultiplierPositive')}`)
+          activeTab.value = section.platform
+          return
+        }
+        if (!hasGroupSellingEntryPrice(entry)) {
+          const modelLabel = entry.models.join(', ')
+          appStore.showError(t('admin.channels.form.groupSellingRulePriceRequired', {
+            platform: platformLabel,
+            model: modelLabel,
+          }))
+          activeTab.value = section.platform
+          return
+        }
       }
     }
   }

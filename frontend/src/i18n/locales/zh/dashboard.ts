@@ -735,6 +735,13 @@ export default {
       reasoningMultiplierBadge: '{effort} ×{multiplier}',
       reasoningMultiplierHint: '最终转发的思考等级为 {effort} 时，整次请求的计费与额度消耗乘以 {multiplier}；未配置的等级按 1 倍计费',
       marginalBadge: '超出部分计价',
+      groupSellingMultiplierBadge: '分组售价 ×{multiplier}',
+      groupSellingMultiplierHint: '分组售价规则「{rule}」按原基准单价 ×{multiplier} 计价',
+      groupSellingPricingBadge: '分组售价',
+      groupSellingPricingHint: '分组售价规则「{rule}」使用独立模型单价',
+      groupSellingScopeRule: '一键倍率',
+      groupSellingScopeModel: '逐模型定价',
+      basePriceHint: '分组售价规则生效前的原基准单价',
       timePricingRowHint: '按 {timezone} 时间，在该时段内发起的请求按本行价格计费',
       timePricingRowHintWeekdays:
         '按 {timezone} 时间，仅工作日（周一至周五）在该时段内发起的请求按本行价格计费，周末全天按标准价',

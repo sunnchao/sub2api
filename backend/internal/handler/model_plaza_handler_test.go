@@ -132,6 +132,13 @@ func TestToModelPlazaGroupDTO_UserRateAndFieldWhitelist(t *testing.T) {
 				BillingMode: service.BillingModeToken,
 				InputPrice:  testPtr(3e-6),
 			},
+			BasePricing: &service.ChannelModelPricing{
+				BillingMode: service.BillingModeToken,
+				InputPrice:  testPtr(2e-6),
+			},
+			GroupSellingPricing: &service.PlazaGroupSellingPricing{
+				RuleName: "vip", Scope: "rule", Mode: "multiplier", RateMultiplier: 1.5,
+			},
 			OfficialPricing: &service.PlazaOfficialPricing{
 				InputPrice:     testPtr(3e-6),
 				CacheReadPrice: testPtr(3e-7),
@@ -165,7 +172,16 @@ func TestToModelPlazaGroupDTO_UserRateAndFieldWhitelist(t *testing.T) {
 	require.Len(t, models, 1)
 	model := models[0].(map[string]any)
 	require.Contains(t, model, "pricing")
+	require.Contains(t, model, "base_pricing")
+	require.Contains(t, model, "group_selling_pricing")
 	require.Contains(t, model, "official_pricing")
+	basePricing := model["base_pricing"].(map[string]any)
+	require.InDelta(t, 2e-6, basePricing["input_price"].(float64), 1e-12)
+	selling := model["group_selling_pricing"].(map[string]any)
+	require.Equal(t, "vip", selling["rule_name"])
+	require.Equal(t, "rule", selling["scope"])
+	require.Equal(t, "multiplier", selling["mode"])
+	require.InDelta(t, 1.5, selling["rate_multiplier"].(float64), 1e-12)
 	official := model["official_pricing"].(map[string]any)
 	require.Contains(t, official, "input_price")
 	require.Contains(t, official, "cache_read_price")

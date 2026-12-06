@@ -730,6 +730,13 @@ export default {
       reasoningMultiplierBadge: '{effort} ×{multiplier}',
       reasoningMultiplierHint: 'When the forwarded reasoning effort is {effort}, billing and quota usage for the request are multiplied by {multiplier}. Unconfigured levels use 1×',
       marginalBadge: 'excess-only tiers',
+      groupSellingMultiplierBadge: 'Selling ×{multiplier}',
+      groupSellingMultiplierHint: 'Group selling rule "{rule}" prices at the original base ×{multiplier}',
+      groupSellingPricingBadge: 'Group selling price',
+      groupSellingPricingHint: 'Group selling rule "{rule}" uses its own model prices',
+      groupSellingScopeRule: 'one-click multiplier',
+      groupSellingScopeModel: 'per-model pricing',
+      basePriceHint: 'Original base price before the group selling rule is applied',
       timePricingRowHint: 'Requests made within this period ({timezone} time) are billed at the prices in this row',
       timePricingRowHintWeekdays:
         'On weekdays (Mon–Fri) only, requests made within this period ({timezone} time) are billed at the prices in this row; weekends use the standard prices',

@@ -72,14 +72,27 @@ type modelPlazaTimePricing struct {
 
 // modelPlazaModel 广场模型条目：实收口径展示定价（白名单形态）+ 官方参考价。
 type modelPlazaModel struct {
-	Name            string                     `json:"name"`
-	Platform        string                     `json:"platform"`
-	Pricing         *userSupportedModelPricing `json:"pricing"`
-	OfficialPricing *modelPlazaOfficialPricing `json:"official_pricing"`
+	Name     string                     `json:"name"`
+	Platform string                     `json:"platform"`
+	Pricing  *userSupportedModelPricing `json:"pricing"`
+	// BasePricing 分组售价倍率生效前的原模型单价，供前端划线展示。
+	BasePricing         *userSupportedModelPricing     `json:"base_pricing"`
+	GroupSellingPricing *modelPlazaGroupSellingPricing `json:"group_selling_pricing"`
+	OfficialPricing     *modelPlazaOfficialPricing     `json:"official_pricing"`
 	// LongContextBasis 多档时的计价基准："whole_request"（整单按档）| "marginal"（仅超出部分）。
 	LongContextBasis string `json:"long_context_basis,omitempty"`
 	// TimePricing 落在每日时段与日期阶段的请求整单乘相应倍率。
 	TimePricing *modelPlazaTimePricing `json:"time_pricing,omitempty"`
+}
+
+// modelPlazaGroupSellingPricing 分组售价规则标记。
+// scope=rule 为规则级一键倍率，scope=model 为逐模型定价卡；
+// mode=multiplier 表示倍率模式，mode=pricing 表示按规则内模型单价计价。
+type modelPlazaGroupSellingPricing struct {
+	RuleName       string  `json:"rule_name"`
+	Scope          string  `json:"scope"`
+	Mode           string  `json:"mode"`
+	RateMultiplier float64 `json:"rate_multiplier"`
 }
 
 // modelPlazaGroup 广场分组条目（白名单字段）。
@@ -212,12 +225,14 @@ func toModelPlazaGroupDTO(g *service.PlazaGroup, userRates map[int64]float64) mo
 	for i := range g.Models {
 		m := &g.Models[i]
 		models = append(models, modelPlazaModel{
-			Name:             m.Name,
-			Platform:         m.Platform,
-			Pricing:          toUserPricing(m.Pricing),
-			OfficialPricing:  toModelPlazaOfficialPricing(m.OfficialPricing),
-			LongContextBasis: string(m.LongContextBasis),
-			TimePricing:      toModelPlazaTimePricing(m.TimePricing),
+			Name:                m.Name,
+			Platform:            m.Platform,
+			Pricing:             toUserPricing(m.Pricing),
+			BasePricing:         toUserPricing(m.BasePricing),
+			GroupSellingPricing: toModelPlazaGroupSellingPricing(m.GroupSellingPricing),
+			OfficialPricing:     toModelPlazaOfficialPricing(m.OfficialPricing),
+			LongContextBasis:    string(m.LongContextBasis),
+			TimePricing:         toModelPlazaTimePricing(m.TimePricing),
 		})
 	}
 	dto := modelPlazaGroup{
@@ -276,5 +291,17 @@ func toModelPlazaOfficialPricing(p *service.PlazaOfficialPricing) *modelPlazaOff
 		CacheWrite12hPrice: p.CacheWrite12hPrice,
 		CacheReadPrice:     p.CacheReadPrice,
 		Intervals:          toUserPricingIntervals(p.Intervals),
+	}
+}
+
+func toModelPlazaGroupSellingPricing(p *service.PlazaGroupSellingPricing) *modelPlazaGroupSellingPricing {
+	if p == nil {
+		return nil
+	}
+	return &modelPlazaGroupSellingPricing{
+		RuleName:       p.RuleName,
+		Scope:          p.Scope,
+		Mode:           p.Mode,
+		RateMultiplier: p.RateMultiplier,
 	}
 }
