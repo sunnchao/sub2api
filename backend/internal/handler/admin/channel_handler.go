@@ -44,8 +44,8 @@ type createChannelRequest struct {
 	Features                   string                           `json:"features"`
 	FeaturesConfig             map[string]any                   `json:"features_config"`
 	ApplyPricingToAccountStats bool                             `json:"apply_pricing_to_account_stats"`
-	AccountStatsPricingRules   []accountStatsPricingRuleRequest  `json:"account_stats_pricing_rules"`
-	GroupSellingPricingRules   []groupSellingPricingRuleRequest  `json:"group_selling_pricing_rules"`
+	AccountStatsPricingRules   []accountStatsPricingRuleRequest `json:"account_stats_pricing_rules"`
+	GroupSellingPricingRules   []groupSellingPricingRuleRequest `json:"group_selling_pricing_rules"`
 }
 
 type updateChannelRequest struct {
@@ -158,7 +158,7 @@ type channelResponse struct {
 	ModelPricing               []channelModelPricingResponse     `json:"model_pricing"`
 	ModelMapping               map[string]map[string]string      `json:"model_mapping"`
 	ApplyPricingToAccountStats bool                              `json:"apply_pricing_to_account_stats"`
-	AccountStatsPricingRules   []accountStatsPricingRuleResponse  `json:"account_stats_pricing_rules"`
+	AccountStatsPricingRules   []accountStatsPricingRuleResponse `json:"account_stats_pricing_rules"`
 	GroupSellingPricingRules   []groupSellingPricingRuleResponse `json:"group_selling_pricing_rules"`
 	CreatedAt                  string                            `json:"created_at"`
 	UpdatedAt                  string                            `json:"updated_at"`
