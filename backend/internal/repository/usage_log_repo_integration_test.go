@@ -875,7 +875,7 @@ func (s *UsageLogRepoSuite) TestDashboardStatsWithRange_Fallback() {
 	s.Require().Equal(int64(45), stats.TotalTokens)
 	s.Require().Equal(1.5, stats.TotalCost)
 	s.Require().Equal(1.4, stats.TotalActualCost)
-	// account_cost = COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1) = total_cost
+	// Historical rows without group selling keep the base_total_cost → total_cost fallback.
 	s.Require().Equal(1.5, stats.TotalAccountCost)
 	s.Require().InEpsilon(150.0, stats.AverageDurationMs, 0.0001)
 }
@@ -939,12 +939,106 @@ func (s *UsageLogRepoSuite) TestGetAccountTodayStats() {
 	s.Require().NoError(err, "GetAccountTodayStats")
 	s.Require().Equal(int64(2), stats.Requests)
 	s.Require().Equal(int64(40), stats.Tokens)
-	// account cost = SUM(total_cost * account_rate_multiplier)
+	// account cost = SUM(COALESCE(account_stats_cost, base_total_cost, total_cost) * account_rate_multiplier)
 	s.Require().InEpsilon(1.5, stats.Cost, 0.0001)
 	// standard cost = SUM(total_cost)
 	s.Require().InEpsilon(1.5, stats.StandardCost, 0.0001)
 	// user cost = SUM(actual_cost)
 	s.Require().InEpsilon(3.0, stats.UserCost, 0.0001)
+}
+
+func (s *UsageLogRepoSuite) TestAccountStatsUseBasePriceInsteadOfGroupSelling() {
+	user := mustCreateUser(s.T(), s.client, &service.User{Email: "account-base-price@test.com"})
+	apiKey := mustCreateApiKey(s.T(), s.client, &service.APIKey{UserID: user.ID, Key: "sk-account-base-price", Name: "k"})
+	account := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-account-base-price"})
+
+	baseTotalCost := 2.0
+	accountStatsCost := 2.0
+	accountRateMultiplier := 1.5
+	createdAt := timezone.Today().Add(1 * time.Hour)
+	_, err := s.repo.Create(s.ctx, &service.UsageLog{
+		UserID:                user.ID,
+		APIKeyID:              apiKey.ID,
+		AccountID:             account.ID,
+		RequestID:             uuid.New().String(),
+		Model:                 "claude-3",
+		InputTokens:           10,
+		OutputTokens:          20,
+		TotalCost:             6.0,
+		ActualCost:            6.0,
+		BaseTotalCost:         &baseTotalCost,
+		GroupSellingApplied:   true,
+		AccountStatsCost:      &accountStatsCost,
+		AccountRateMultiplier: &accountRateMultiplier,
+		CreatedAt:             createdAt,
+	})
+	s.Require().NoError(err)
+
+	todayStats, err := s.repo.GetAccountTodayStats(s.ctx, account.ID)
+	s.Require().NoError(err)
+	s.Require().InEpsilon(3.0, todayStats.Cost, 0.0001, "account cost must use base price")
+	s.Require().InEpsilon(2.0, todayStats.StandardCost, 0.0001, "standard cost must not include group selling")
+	s.Require().InEpsilon(6.0, todayStats.UserCost, 0.0001)
+
+	windowStats, err := s.repo.GetAccountWindowStats(s.ctx, account.ID, createdAt.Add(-time.Hour))
+	s.Require().NoError(err)
+	s.Require().InEpsilon(3.0, windowStats.Cost, 0.0001)
+	s.Require().InEpsilon(2.0, windowStats.StandardCost, 0.0001)
+
+	usageStats, err := s.repo.GetAccountUsageStats(s.ctx, account.ID, createdAt.Add(-time.Hour), createdAt.Add(time.Hour))
+	s.Require().NoError(err)
+	s.Require().Len(usageStats.History, 1)
+	s.Require().InEpsilon(2.0, usageStats.History[0].Cost, 0.0001, "daily standard cost must use base price")
+	s.Require().InEpsilon(3.0, usageStats.History[0].ActualCost, 0.0001)
+	s.Require().InEpsilon(2.0, usageStats.Summary.TotalStandardCost, 0.0001)
+
+	aggregated, err := s.repo.GetAccountStatsAggregated(s.ctx, account.ID, createdAt.Add(-time.Hour), createdAt.Add(time.Hour))
+	s.Require().NoError(err)
+	s.Require().InEpsilon(2.0, aggregated.TotalCost, 0.0001, "aggregated account stats must use base price")
+}
+
+func (s *UsageLogRepoSuite) TestAccountStatsDoNotFallBackToGroupSellingWhenBaseMissing() {
+	user := mustCreateUser(s.T(), s.client, &service.User{Email: "account-base-missing@test.com"})
+	apiKey := mustCreateApiKey(s.T(), s.client, &service.APIKey{UserID: user.ID, Key: "sk-account-base-missing", Name: "k"})
+	account := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-account-base-missing"})
+
+	accountRateMultiplier := 1.5
+	createdAt := timezone.Today().Add(1 * time.Hour)
+	_, err := s.repo.Create(s.ctx, &service.UsageLog{
+		UserID:                user.ID,
+		APIKeyID:              apiKey.ID,
+		AccountID:             account.ID,
+		RequestID:             uuid.New().String(),
+		Model:                 "claude-3",
+		InputTokens:           10,
+		OutputTokens:          20,
+		TotalCost:             4.0,
+		ActualCost:            4.0,
+		GroupSellingApplied:   true,
+		AccountRateMultiplier: &accountRateMultiplier,
+		CreatedAt:             createdAt,
+	})
+	s.Require().NoError(err)
+
+	todayStats, err := s.repo.GetAccountTodayStats(s.ctx, account.ID)
+	s.Require().NoError(err)
+	s.Require().InEpsilon(0.0, todayStats.Cost, 0.0001, "account cost must not fall back to group selling price")
+	s.Require().InEpsilon(0.0, todayStats.StandardCost, 0.0001, "standard cost must not fall back to group selling price")
+
+	windowStats, err := s.repo.GetAccountWindowStats(s.ctx, account.ID, createdAt.Add(-time.Hour))
+	s.Require().NoError(err)
+	s.Require().InEpsilon(0.0, windowStats.Cost, 0.0001)
+	s.Require().InEpsilon(0.0, windowStats.StandardCost, 0.0001)
+
+	usageStats, err := s.repo.GetAccountUsageStats(s.ctx, account.ID, createdAt.Add(-time.Hour), createdAt.Add(time.Hour))
+	s.Require().NoError(err)
+	s.Require().Len(usageStats.History, 1)
+	s.Require().InEpsilon(0.0, usageStats.History[0].Cost, 0.0001)
+	s.Require().InEpsilon(0.0, usageStats.History[0].ActualCost, 0.0001)
+
+	aggregated, err := s.repo.GetAccountStatsAggregated(s.ctx, account.ID, createdAt.Add(-time.Hour), createdAt.Add(time.Hour))
+	s.Require().NoError(err)
+	s.Require().InEpsilon(0.0, aggregated.TotalCost, 0.0001)
 }
 
 func (s *UsageLogRepoSuite) TestAccountUpstreamErrorCounts() {

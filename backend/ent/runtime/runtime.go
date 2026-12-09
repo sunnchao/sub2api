@@ -2316,6 +2316,10 @@ func init() {
 	usagelogDescCreatedAt := usagelogFields[54].Descriptor()
 	// usagelog.DefaultCreatedAt holds the default value on creation for the created_at field.
 	usagelog.DefaultCreatedAt = usagelogDescCreatedAt.Default.(func() time.Time)
+	// usagelogDescGroupSellingApplied is the schema descriptor for group_selling_applied field.
+	usagelogDescGroupSellingApplied := usagelogFields[57].Descriptor()
+	// usagelog.DefaultGroupSellingApplied holds the default value on creation for the group_selling_applied field.
+	usagelog.DefaultGroupSellingApplied = usagelogDescGroupSellingApplied.Default.(bool)
 	userMixin := schema.User{}.Mixin()
 	userMixinHooks1 := userMixin[1].Hooks()
 	user.Hooks[0] = userMixinHooks1[0]

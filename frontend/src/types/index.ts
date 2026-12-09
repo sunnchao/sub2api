@@ -591,6 +591,8 @@ export interface Group {
   name: string
   description: string | null
   platform: GroupPlatform
+  /** 仅当 platform === 'composite' 时返回，列出该组合分组实际覆盖的具体上游平台。 */
+  supported_platforms?: GroupPlatform[]
   rate_multiplier: number
   rpm_limit?: number // Group-level RPM cap (0 = unlimited); overrides user-level rpm_limit when set
   max_reasoning_effort?: string // Anthropic/OpenAI reasoning ceiling; empty means unlimited
@@ -1893,6 +1895,12 @@ export interface UsageLog {
   cache_creation_cost: number
   cache_read_cost: number
   total_cost: number
+  /** Pre-group-selling (base price) total; null for historical rows without a snapshot. */
+  base_total_cost?: number | null
+  /** Pre-group-selling per-component costs keyed by snake_case cost field names. */
+  base_cost_breakdown?: Record<string, number> | null
+  /** Whether a group selling price was applied to total_cost. */
+  group_selling_applied?: boolean
   actual_cost: number
   rate_multiplier: number
   long_context_billing_applied: boolean
@@ -1956,7 +1964,7 @@ export interface AdminUsageLog extends UsageLog {
 
   // 账号计费倍率（仅管理员可见）
   account_rate_multiplier?: number | null
-  // 自定义定价规则计算的账号统计费用（nil 时使用 total_cost * multiplier）
+  // 自定义定价规则计算的账号统计费用（nil 时使用 base_total_cost * multiplier；历史行回退 total_cost）
   account_stats_cost?: number | null
 
   // 渠道 ID 和计费等级（仅管理员可见）
@@ -2395,7 +2403,7 @@ export interface AccountUsageHistory {
   label: string
   requests: number
   tokens: number
-  cost: number
+  cost: number // Standard cost (base price before group selling)
   actual_cost: number // Account cost (account multiplier)
   user_cost: number // User/API key billed cost (group multiplier)
   upstream_errors?: number | null // Absent when ops monitoring is disabled
@@ -2406,7 +2414,7 @@ export interface AccountUsageSummary {
   actual_days_used: number
   total_cost: number // Account cost (account multiplier)
   total_user_cost: number
-  total_standard_cost: number
+  total_standard_cost: number // Standard cost (base price before group selling)
   total_requests: number
   total_tokens: number
   avg_daily_cost: number // Account cost

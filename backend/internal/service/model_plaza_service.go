@@ -120,6 +120,198 @@ func NewModelPlazaService(
 	}
 }
 
+// ResolveCompositeGroupPlatforms 按模型广场同口径计算每个组合分组实际覆盖的
+// 具体上游平台集合（按 domain.Platforms() 目录顺序）。仅针对传入分组中的
+// Platform == PlatformComposite 分组执行；无组合分组时零数据库查询直接返回。
+func (s *ModelPlazaService) ResolveCompositeGroupPlatforms(
+	ctx context.Context,
+	groups []Group,
+) (map[int64][]string, error) {
+	if s == nil || len(groups) == 0 {
+		return nil, nil
+	}
+
+	groupEnt := make(map[int64]*Group)
+	order := make([]int64, 0)
+	for i := range groups {
+		g := &groups[i]
+		if g.ID <= 0 || g.Platform != PlatformComposite {
+			continue
+		}
+		if _, exists := groupEnt[g.ID]; exists {
+			continue
+		}
+		groupEnt[g.ID] = g
+		order = append(order, g.ID)
+	}
+	if len(order) == 0 {
+		return nil, nil
+	}
+
+	var channels []Channel
+	if s.channelRepo != nil {
+		var err error
+		channels, err = s.channelRepo.ListAll(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list channels: %w", err)
+		}
+		sort.SliceStable(channels, func(i, j int) bool {
+			return strings.ToLower(channels[i].Name) < strings.ToLower(channels[j].Name)
+		})
+	}
+
+	activeChannelsByGroup := make(map[int64][]*Channel, len(order))
+	hasInactiveChannel := make(map[int64]bool, len(order))
+	pricingByChannel := newEmptyChannelCache()
+	for i := range channels {
+		ch := &channels[i]
+		matchedComposite := false
+		for _, gid := range ch.GroupIDs {
+			if _, ok := groupEnt[gid]; !ok {
+				continue
+			}
+			matchedComposite = true
+			if ch.Status == StatusActive {
+				activeChannelsByGroup[gid] = append(activeChannelsByGroup[gid], ch)
+			} else {
+				hasInactiveChannel[gid] = true
+			}
+		}
+		if matchedComposite && ch.IsActive() && ch.RestrictModels {
+			ch.normalizeBillingModelSource()
+			expandPricingToCache(pricingByChannel, ch, ch.ID, PlatformComposite)
+		}
+	}
+
+	eligibleGroups := make(map[int64]*Group, len(order))
+	for _, gid := range order {
+		// 与 ListGroups 一致：仅绑定到已停用渠道、且无活跃渠道的分组整体隐藏。
+		if len(activeChannelsByGroup[gid]) == 0 && hasInactiveChannel[gid] {
+			continue
+		}
+		eligibleGroups[gid] = groupEnt[gid]
+	}
+	if len(eligibleGroups) == 0 {
+		return nil, nil
+	}
+
+	accountsByGroup, err := s.loadGroupAvailabilityAccounts(ctx, eligibleGroups)
+	if err != nil {
+		return nil, err
+	}
+	compositeRoutesByGroup, err := s.loadCompositeRoutesByGroup(ctx, order, eligibleGroups, accountsByGroup)
+	if err != nil {
+		return nil, err
+	}
+
+	platformsByGroup := make(map[int64]map[string]struct{}, len(eligibleGroups))
+	recordPlatform := func(gid int64, platform string) {
+		if !isConcreteRequestPlatform(platform) {
+			return
+		}
+		set := platformsByGroup[gid]
+		if set == nil {
+			set = make(map[string]struct{})
+			platformsByGroup[gid] = set
+		}
+		set[platform] = struct{}{}
+	}
+
+	for i := range channels {
+		ch := &channels[i]
+		if !ch.IsActive() {
+			continue
+		}
+		supported := ch.SupportedModels()
+		for _, gid := range ch.GroupIDs {
+			g, ok := eligibleGroups[gid]
+			if !ok {
+				continue
+			}
+			for j := range supported {
+				m := supported[j]
+				if !isConcreteRequestPlatform(m.Platform) {
+					continue
+				}
+				if _, seen := platformsByGroup[gid][m.Platform]; seen {
+					continue
+				}
+				if !isModelAccessibleForGroup(g, ch, m, accountsByGroup[gid], compositeRoutesByGroup[gid]) {
+					continue
+				}
+				model := PlazaModel{Name: m.Name, Platform: m.Platform}
+				if !plazaModelPassesChannelRestrictions(
+					g, model, activeChannelsByGroup[gid], accountsByGroup[gid], compositeRoutesByGroup[gid], pricingByChannel,
+				) {
+					continue
+				}
+				recordPlatform(gid, m.Platform)
+			}
+		}
+	}
+
+	for _, gid := range order {
+		g, ok := eligibleGroups[gid]
+		if !ok || plazaGroupRestrictedByChannel(activeChannelsByGroup[gid]) {
+			continue
+		}
+		supplemented := collectGroupAndAccountDeclaredModels(
+			g,
+			activeChannelsByGroup[gid],
+			accountsByGroup[gid],
+			compositeRoutesByGroup[gid],
+		)
+		for j := range supplemented {
+			if _, seen := platformsByGroup[gid][supplemented[j].Platform]; seen {
+				continue
+			}
+			recordPlatform(gid, supplemented[j].Platform)
+		}
+	}
+
+	if len(platformsByGroup) == 0 {
+		return nil, nil
+	}
+	out := make(map[int64][]string, len(platformsByGroup))
+	for _, gid := range order {
+		sorted := sortPlatformsByCatalogOrder(platformsByGroup[gid])
+		if len(sorted) > 0 {
+			out[gid] = sorted
+		}
+	}
+	return out, nil
+}
+
+func sortPlatformsByCatalogOrder(set map[string]struct{}) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	specs := domain.Platforms()
+	order := make(map[string]int, len(specs))
+	for i, spec := range specs {
+		order[spec.ID] = i
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		oi, oki := order[out[i]]
+		oj, okj := order[out[j]]
+		switch {
+		case oki && okj:
+			return oi < oj
+		case oki:
+			return true
+		case okj:
+			return false
+		default:
+			return out[i] < out[j]
+		}
+	})
+	return out
+}
+
 // ListGroups 返回模型广场数据：每个活跃分组附带其有权限访问的可用模型与定价。
 //
 // 模型枚举在渠道配置（Active 渠道、SupportedModels ∪ 全局定价回落、平台隔离）基础上，
@@ -1043,14 +1235,8 @@ func (s *ModelPlazaService) resolvePlazaPricing(
 		if ch.BillingModelSource == BillingModelSourceUpstream || ch.BillingModelSource == BillingModelSourceResponse {
 			upstreams = plazaUpstreamModels(g, ch, model, accounts, routes)
 		}
-		if ch.RestrictModels {
-			restrictionModels := upstreams
-			if ch.BillingModelSource != BillingModelSourceUpstream {
-				restrictionModels = []string{billingModelForRestriction(ch.BillingModelSource, model.Name, mappedModel)}
-			}
-			if !slices.ContainsFunc(restrictionModels, func(name string) bool { return name != "" && lookup(name) != nil }) {
-				return "", nil, false
-			}
+		if !plazaChannelAllowsModel(ch, model, mappedModel, upstreams, pricingIndex) {
+			return "", nil, false
 		}
 		if price != nil {
 			continue
@@ -1107,4 +1293,47 @@ func (s *ModelPlazaService) resolvePlazaPricing(
 		return pricingModel, unpriced, true
 	}
 	return model.Name, nil, true
+}
+
+func plazaChannelAllowsModel(
+	ch *Channel,
+	model PlazaModel,
+	mappedModel string,
+	upstreams []string,
+	pricingIndex *channelCache,
+) bool {
+	if ch == nil || !ch.RestrictModels {
+		return true
+	}
+	restrictionModels := upstreams
+	if ch.BillingModelSource != BillingModelSourceUpstream {
+		restrictionModels = []string{billingModelForRestriction(ch.BillingModelSource, model.Name, mappedModel)}
+	}
+	return slices.ContainsFunc(restrictionModels, func(name string) bool {
+		return name != "" && lookupPricingAcrossPlatforms(pricingIndex, ch.ID, model.Platform, name) != nil
+	})
+}
+
+func plazaModelPassesChannelRestrictions(
+	g *Group,
+	model PlazaModel,
+	channels []*Channel,
+	accounts []Account,
+	routes []CompositeModelRoute,
+	pricingIndex *channelCache,
+) bool {
+	for _, ch := range channels {
+		if ch == nil || !ch.RestrictModels {
+			continue
+		}
+		mappedModel, _ := resolveChannelMappedModelForPlatform(ch, model.Platform, model.Name)
+		var upstreams []string
+		if ch.BillingModelSource == BillingModelSourceUpstream {
+			upstreams = plazaUpstreamModels(g, ch, model, accounts, routes)
+		}
+		if !plazaChannelAllowsModel(ch, model, mappedModel, upstreams, pricingIndex) {
+			return false
+		}
+	}
+	return true
 }

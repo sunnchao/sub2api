@@ -454,6 +454,37 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
+	// 分组售价只影响客户实收；另存一份跳过分组售价规则的基准价快照，供费用明细
+	// 展示与账号计费统计使用。重算失败时保持快照为空，避免展示错误基准价。
+	baseTotalCost := 0.0
+	var baseCost *CostBreakdown
+	if cost != nil && cost.GroupSellingApplied {
+		baseCtx := withIgnoreGroupSellingPricing(ctx)
+		recomputed, baseErr := s.calculateOpenAIRecordUsageCost(
+			baseCtx,
+			result,
+			apiKey,
+			billingModels,
+			multiplier,
+			imageMultiplier,
+			videoMultiplier,
+			baseMultiplier,
+			tokens,
+			serviceTier,
+			longContextBillingGate,
+			modelLongContextExempt,
+			pricingAt,
+		)
+		// 计算成功时 CalculateCostUnified 必定写入 BillingMode；用它区分
+		// 「重算成功但基准价本身为 0」与「重算失败返回空结构」。
+		if baseErr == nil && recomputed != nil && !recomputed.GroupSellingApplied && recomputed.BillingMode != "" {
+			baseCost = recomputed
+			baseTotalCost = recomputed.TotalCost
+		} else {
+			baseCost = nil
+		}
+	}
+
 	// Determine billing type (both subscription groups and standard groups with an active subscription)
 	isSubscriptionBilling := IsSubscriptionBillingActive(apiKey.Group, subscription)
 	billingType := BillingTypeBalance
@@ -564,6 +595,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		usageLog.TotalCost = cost.TotalCost
 		usageLog.ActualCost = cost.ActualCost
 		usageLog.LongContextBillingApplied = cost.LongContextBillingApplied
+		// 标记位只表示「命中了分组售价」，与基准快照是否重算成功无关。
+		usageLog.GroupSellingApplied = cost.GroupSellingApplied
+	}
+	if baseCost != nil {
+		usageLog.BaseTotalCost = &baseTotalCost
+		usageLog.BaseCostBreakdown = costBreakdownMap(baseCost)
 	}
 	if isVideoUsage && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
 		usageLog.RateMultiplier = videoMultiplier
@@ -620,11 +657,32 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）
 	if apiKey.GroupID != nil {
+		accountStatsTotal := cost.TotalCost
+		if cost.GroupSellingApplied {
+			// 基准口径只取重算成功的快照；重算失败时按 0 处理，
+			// 不让分组售价经「应用模型定价到账号统计」等规则进入账号口径。
+			accountStatsTotal = 0
+		}
+		if baseCost != nil {
+			accountStatsTotal = baseTotalCost
+		}
 		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
-			tokens, cost.TotalCost, pricingAt,
+			tokens, accountStatsTotal, pricingAt,
 			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt, 1,
 		)
+		// 分组售价行必须落一个基准口径的统计成本，否则 SQL 回退会用分组售价的 total_cost。
+		if cost.GroupSellingApplied && usageLog.AccountStatsCost == nil {
+			fallback := accountStatsTotal
+			usageLog.AccountStatsCost = &fallback
+			if baseCost == nil {
+				logger.L().Warn("openai_usage.group_selling_base_cost_recompute_failed",
+					zap.String("request_id", usageLog.RequestID),
+					zap.Int64("account_id", account.ID),
+					zap.Int64("api_key_id", apiKey.ID),
+				)
+			}
+		}
 	}
 
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
@@ -637,6 +695,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
 		Cost:                       cost,
+		BaseTotalCost:              usageLog.BaseTotalCost,
 		User:                       user,
 		APIKey:                     apiKey,
 		Account:                    account,

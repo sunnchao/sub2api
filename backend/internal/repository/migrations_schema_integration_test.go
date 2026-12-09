@@ -89,6 +89,10 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireColumn(t, tx, "usage_logs", "audio_input_cost", "numeric", 0, false)
 	requireColumn(t, tx, "usage_logs", "audio_output_tokens", "integer", 0, false)
 	requireColumn(t, tx, "usage_logs", "audio_output_cost", "numeric", 0, false)
+	requireColumn(t, tx, "usage_logs", "base_total_cost", "numeric", 0, true)
+	requireColumn(t, tx, "usage_logs", "base_cost_breakdown", "jsonb", 0, true)
+	requireColumn(t, tx, "usage_logs", "group_selling_applied", "boolean", 0, false)
+	requireColumnDefaultContains(t, tx, "usage_logs", "group_selling_applied", "false")
 
 	// channel_model_pricing & channel_account_stats_model_pricing: multimodal price columns
 	requireColumn(t, tx, "channel_model_pricing", "image_input_price", "numeric", 0, true)

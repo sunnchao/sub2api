@@ -741,6 +741,7 @@
                       enable-tier-multipliers
                       enable-time-pricing
                       show-rate-multiplier
+                      multiplier-only-pricing
                       @update="rule.pricing.splice(pIdx, 1, $event)"
                       @remove="removeGroupSellingRulePricingEntry(sIdx, ruleIndex, pIdx)"
                     />
@@ -1207,10 +1208,9 @@ function isPositiveNumber(value: number | string | null | undefined): boolean {
 }
 
 function hasGroupSellingEntryPrice(entry: PricingFormEntry): boolean {
-  // A per-model multiplier also counts as a multiplier mode: the base price
-  // comes from the channel's original model pricing. Per-request/image cards
-  // still need an explicit price or tier.
-  if (entry.billing_mode === 'token' && isPositiveNumber(entry.rate_multiplier)) return true
+  // 只填模型倍率即可：基准价来自渠道原「模型定价」（token 或按次/图片/视频），
+  // 倍率在最终费用上叠乘。未填倍率的按次/图片价卡仍需显式价格或档位。
+  if (isPositiveNumber(entry.rate_multiplier)) return true
   const prices = [entry, ...(entry.intervals ?? [])]
   if (entry.billing_mode !== 'token') {
     return prices.some(p => p.per_request_price != null && p.per_request_price !== '')
@@ -1973,10 +1973,13 @@ async function handleSubmit() {
   }
 
   // 校验 per_request/image 模式必须有价格 (只校验启用的平台)
+  // 分组售价规则卡只填倍率时以渠道原「模型定价」为基准，无需重复填写价格。
   for (const section of form.platforms.filter(s => s.enabled)) {
     const entries = [
       ...section.model_pricing,
-      ...section.group_selling_pricing_rules.flatMap(rule => rule.pricing),
+      ...section.group_selling_pricing_rules
+        .flatMap(rule => rule.pricing)
+        .filter(entry => !isPositiveNumber(entry.rate_multiplier)),
     ]
     for (const entry of entries) {
       if (entry.models.length === 0) continue

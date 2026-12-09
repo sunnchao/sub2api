@@ -749,6 +749,40 @@ func (_c *UsageLogCreate) SetNillableCreatedAt(v *time.Time) *UsageLogCreate {
 	return _c
 }
 
+// SetBaseTotalCost sets the "base_total_cost" field.
+func (_c *UsageLogCreate) SetBaseTotalCost(v float64) *UsageLogCreate {
+	_c.mutation.SetBaseTotalCost(v)
+	return _c
+}
+
+// SetNillableBaseTotalCost sets the "base_total_cost" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableBaseTotalCost(v *float64) *UsageLogCreate {
+	if v != nil {
+		_c.SetBaseTotalCost(*v)
+	}
+	return _c
+}
+
+// SetBaseCostBreakdown sets the "base_cost_breakdown" field.
+func (_c *UsageLogCreate) SetBaseCostBreakdown(v map[string]float64) *UsageLogCreate {
+	_c.mutation.SetBaseCostBreakdown(v)
+	return _c
+}
+
+// SetGroupSellingApplied sets the "group_selling_applied" field.
+func (_c *UsageLogCreate) SetGroupSellingApplied(v bool) *UsageLogCreate {
+	_c.mutation.SetGroupSellingApplied(v)
+	return _c
+}
+
+// SetNillableGroupSellingApplied sets the "group_selling_applied" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableGroupSellingApplied(v *bool) *UsageLogCreate {
+	if v != nil {
+		_c.SetGroupSellingApplied(*v)
+	}
+	return _c
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_c *UsageLogCreate) SetUser(v *User) *UsageLogCreate {
 	return _c.SetUserID(v.ID)
@@ -920,6 +954,10 @@ func (_c *UsageLogCreate) defaults() {
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		v := usagelog.DefaultCreatedAt()
 		_c.mutation.SetCreatedAt(v)
+	}
+	if _, ok := _c.mutation.GroupSellingApplied(); !ok {
+		v := usagelog.DefaultGroupSellingApplied
+		_c.mutation.SetGroupSellingApplied(v)
 	}
 }
 
@@ -1098,6 +1136,9 @@ func (_c *UsageLogCreate) check() error {
 	}
 	if _, ok := _c.mutation.CreatedAt(); !ok {
 		return &ValidationError{Name: "created_at", err: errors.New(`ent: missing required field "UsageLog.created_at"`)}
+	}
+	if _, ok := _c.mutation.GroupSellingApplied(); !ok {
+		return &ValidationError{Name: "group_selling_applied", err: errors.New(`ent: missing required field "UsageLog.group_selling_applied"`)}
 	}
 	if len(_c.mutation.UserIDs()) == 0 {
 		return &ValidationError{Name: "user", err: errors.New(`ent: missing required edge "UsageLog.user"`)}
@@ -1334,6 +1375,18 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CreatedAt(); ok {
 		_spec.SetField(usagelog.FieldCreatedAt, field.TypeTime, value)
 		_node.CreatedAt = value
+	}
+	if value, ok := _c.mutation.BaseTotalCost(); ok {
+		_spec.SetField(usagelog.FieldBaseTotalCost, field.TypeFloat64, value)
+		_node.BaseTotalCost = &value
+	}
+	if value, ok := _c.mutation.BaseCostBreakdown(); ok {
+		_spec.SetField(usagelog.FieldBaseCostBreakdown, field.TypeJSON, value)
+		_node.BaseCostBreakdown = value
+	}
+	if value, ok := _c.mutation.GroupSellingApplied(); ok {
+		_spec.SetField(usagelog.FieldGroupSellingApplied, field.TypeBool, value)
+		_node.GroupSellingApplied = value
 	}
 	if nodes := _c.mutation.UserIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -2423,6 +2476,60 @@ func (u *UsageLogUpsert) SetCacheTTLOverridden(v bool) *UsageLogUpsert {
 // UpdateCacheTTLOverridden sets the "cache_ttl_overridden" field to the value that was provided on create.
 func (u *UsageLogUpsert) UpdateCacheTTLOverridden() *UsageLogUpsert {
 	u.SetExcluded(usagelog.FieldCacheTTLOverridden)
+	return u
+}
+
+// SetBaseTotalCost sets the "base_total_cost" field.
+func (u *UsageLogUpsert) SetBaseTotalCost(v float64) *UsageLogUpsert {
+	u.Set(usagelog.FieldBaseTotalCost, v)
+	return u
+}
+
+// UpdateBaseTotalCost sets the "base_total_cost" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateBaseTotalCost() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldBaseTotalCost)
+	return u
+}
+
+// AddBaseTotalCost adds v to the "base_total_cost" field.
+func (u *UsageLogUpsert) AddBaseTotalCost(v float64) *UsageLogUpsert {
+	u.Add(usagelog.FieldBaseTotalCost, v)
+	return u
+}
+
+// ClearBaseTotalCost clears the value of the "base_total_cost" field.
+func (u *UsageLogUpsert) ClearBaseTotalCost() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldBaseTotalCost)
+	return u
+}
+
+// SetBaseCostBreakdown sets the "base_cost_breakdown" field.
+func (u *UsageLogUpsert) SetBaseCostBreakdown(v map[string]float64) *UsageLogUpsert {
+	u.Set(usagelog.FieldBaseCostBreakdown, v)
+	return u
+}
+
+// UpdateBaseCostBreakdown sets the "base_cost_breakdown" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateBaseCostBreakdown() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldBaseCostBreakdown)
+	return u
+}
+
+// ClearBaseCostBreakdown clears the value of the "base_cost_breakdown" field.
+func (u *UsageLogUpsert) ClearBaseCostBreakdown() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldBaseCostBreakdown)
+	return u
+}
+
+// SetGroupSellingApplied sets the "group_selling_applied" field.
+func (u *UsageLogUpsert) SetGroupSellingApplied(v bool) *UsageLogUpsert {
+	u.Set(usagelog.FieldGroupSellingApplied, v)
+	return u
+}
+
+// UpdateGroupSellingApplied sets the "group_selling_applied" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateGroupSellingApplied() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldGroupSellingApplied)
 	return u
 }
 
@@ -3581,6 +3688,69 @@ func (u *UsageLogUpsertOne) SetCacheTTLOverridden(v bool) *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) UpdateCacheTTLOverridden() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateCacheTTLOverridden()
+	})
+}
+
+// SetBaseTotalCost sets the "base_total_cost" field.
+func (u *UsageLogUpsertOne) SetBaseTotalCost(v float64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBaseTotalCost(v)
+	})
+}
+
+// AddBaseTotalCost adds v to the "base_total_cost" field.
+func (u *UsageLogUpsertOne) AddBaseTotalCost(v float64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBaseTotalCost(v)
+	})
+}
+
+// UpdateBaseTotalCost sets the "base_total_cost" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateBaseTotalCost() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBaseTotalCost()
+	})
+}
+
+// ClearBaseTotalCost clears the value of the "base_total_cost" field.
+func (u *UsageLogUpsertOne) ClearBaseTotalCost() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearBaseTotalCost()
+	})
+}
+
+// SetBaseCostBreakdown sets the "base_cost_breakdown" field.
+func (u *UsageLogUpsertOne) SetBaseCostBreakdown(v map[string]float64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBaseCostBreakdown(v)
+	})
+}
+
+// UpdateBaseCostBreakdown sets the "base_cost_breakdown" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateBaseCostBreakdown() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBaseCostBreakdown()
+	})
+}
+
+// ClearBaseCostBreakdown clears the value of the "base_cost_breakdown" field.
+func (u *UsageLogUpsertOne) ClearBaseCostBreakdown() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearBaseCostBreakdown()
+	})
+}
+
+// SetGroupSellingApplied sets the "group_selling_applied" field.
+func (u *UsageLogUpsertOne) SetGroupSellingApplied(v bool) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetGroupSellingApplied(v)
+	})
+}
+
+// UpdateGroupSellingApplied sets the "group_selling_applied" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateGroupSellingApplied() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateGroupSellingApplied()
 	})
 }
 
@@ -4905,6 +5075,69 @@ func (u *UsageLogUpsertBulk) SetCacheTTLOverridden(v bool) *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) UpdateCacheTTLOverridden() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateCacheTTLOverridden()
+	})
+}
+
+// SetBaseTotalCost sets the "base_total_cost" field.
+func (u *UsageLogUpsertBulk) SetBaseTotalCost(v float64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBaseTotalCost(v)
+	})
+}
+
+// AddBaseTotalCost adds v to the "base_total_cost" field.
+func (u *UsageLogUpsertBulk) AddBaseTotalCost(v float64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBaseTotalCost(v)
+	})
+}
+
+// UpdateBaseTotalCost sets the "base_total_cost" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateBaseTotalCost() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBaseTotalCost()
+	})
+}
+
+// ClearBaseTotalCost clears the value of the "base_total_cost" field.
+func (u *UsageLogUpsertBulk) ClearBaseTotalCost() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearBaseTotalCost()
+	})
+}
+
+// SetBaseCostBreakdown sets the "base_cost_breakdown" field.
+func (u *UsageLogUpsertBulk) SetBaseCostBreakdown(v map[string]float64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBaseCostBreakdown(v)
+	})
+}
+
+// UpdateBaseCostBreakdown sets the "base_cost_breakdown" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateBaseCostBreakdown() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBaseCostBreakdown()
+	})
+}
+
+// ClearBaseCostBreakdown clears the value of the "base_cost_breakdown" field.
+func (u *UsageLogUpsertBulk) ClearBaseCostBreakdown() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearBaseCostBreakdown()
+	})
+}
+
+// SetGroupSellingApplied sets the "group_selling_applied" field.
+func (u *UsageLogUpsertBulk) SetGroupSellingApplied(v bool) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetGroupSellingApplied(v)
+	})
+}
+
+// UpdateGroupSellingApplied sets the "group_selling_applied" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateGroupSellingApplied() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateGroupSellingApplied()
 	})
 }
 

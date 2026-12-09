@@ -184,6 +184,7 @@ export default {
         multiplierPlaceholder: '未配置',
         modelRateMultiplier: '模型倍率',
         modelRateMultiplierHint: '最终费用 = 价卡价格 × 模型倍率，再叠加分组倍率；Token 模式价格留空时按官方基础价计算，按次/图片/视频仍需填写价格或档位。留空为 1 倍。',
+        modelRateMultiplierHintMultiplierOnly: '最终费用 = 渠道原模型定价 × 模型倍率，再叠加分组倍率；只填倍率时按次/图片模式同样以原价卡的按次价为基准，渠道未配置该模型时 Token 模式回退官方基础价。留空为 1 倍。',
         modelRateMultiplierPositive: '模型倍率必须为大于 0 的有限数字',
         multiplierPositive: 'Fast/Flex 倍率必须为大于 0 的有限数字',
         inputMultiplier: '输入倍率',

@@ -1115,6 +1115,59 @@ func (_u *UsageLogUpdate) SetNillableCacheTTLOverridden(v *bool) *UsageLogUpdate
 	return _u
 }
 
+// SetBaseTotalCost sets the "base_total_cost" field.
+func (_u *UsageLogUpdate) SetBaseTotalCost(v float64) *UsageLogUpdate {
+	_u.mutation.ResetBaseTotalCost()
+	_u.mutation.SetBaseTotalCost(v)
+	return _u
+}
+
+// SetNillableBaseTotalCost sets the "base_total_cost" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableBaseTotalCost(v *float64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetBaseTotalCost(*v)
+	}
+	return _u
+}
+
+// AddBaseTotalCost adds value to the "base_total_cost" field.
+func (_u *UsageLogUpdate) AddBaseTotalCost(v float64) *UsageLogUpdate {
+	_u.mutation.AddBaseTotalCost(v)
+	return _u
+}
+
+// ClearBaseTotalCost clears the value of the "base_total_cost" field.
+func (_u *UsageLogUpdate) ClearBaseTotalCost() *UsageLogUpdate {
+	_u.mutation.ClearBaseTotalCost()
+	return _u
+}
+
+// SetBaseCostBreakdown sets the "base_cost_breakdown" field.
+func (_u *UsageLogUpdate) SetBaseCostBreakdown(v map[string]float64) *UsageLogUpdate {
+	_u.mutation.SetBaseCostBreakdown(v)
+	return _u
+}
+
+// ClearBaseCostBreakdown clears the value of the "base_cost_breakdown" field.
+func (_u *UsageLogUpdate) ClearBaseCostBreakdown() *UsageLogUpdate {
+	_u.mutation.ClearBaseCostBreakdown()
+	return _u
+}
+
+// SetGroupSellingApplied sets the "group_selling_applied" field.
+func (_u *UsageLogUpdate) SetGroupSellingApplied(v bool) *UsageLogUpdate {
+	_u.mutation.SetGroupSellingApplied(v)
+	return _u
+}
+
+// SetNillableGroupSellingApplied sets the "group_selling_applied" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableGroupSellingApplied(v *bool) *UsageLogUpdate {
+	if v != nil {
+		_u.SetGroupSellingApplied(*v)
+	}
+	return _u
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_u *UsageLogUpdate) SetUser(v *User) *UsageLogUpdate {
 	return _u.SetUserID(v.ID)
@@ -1596,6 +1649,24 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.CacheTTLOverridden(); ok {
 		_spec.SetField(usagelog.FieldCacheTTLOverridden, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.BaseTotalCost(); ok {
+		_spec.SetField(usagelog.FieldBaseTotalCost, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedBaseTotalCost(); ok {
+		_spec.AddField(usagelog.FieldBaseTotalCost, field.TypeFloat64, value)
+	}
+	if _u.mutation.BaseTotalCostCleared() {
+		_spec.ClearField(usagelog.FieldBaseTotalCost, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.BaseCostBreakdown(); ok {
+		_spec.SetField(usagelog.FieldBaseCostBreakdown, field.TypeJSON, value)
+	}
+	if _u.mutation.BaseCostBreakdownCleared() {
+		_spec.ClearField(usagelog.FieldBaseCostBreakdown, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.GroupSellingApplied(); ok {
+		_spec.SetField(usagelog.FieldGroupSellingApplied, field.TypeBool, value)
 	}
 	if _u.mutation.UserCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -2845,6 +2916,59 @@ func (_u *UsageLogUpdateOne) SetNillableCacheTTLOverridden(v *bool) *UsageLogUpd
 	return _u
 }
 
+// SetBaseTotalCost sets the "base_total_cost" field.
+func (_u *UsageLogUpdateOne) SetBaseTotalCost(v float64) *UsageLogUpdateOne {
+	_u.mutation.ResetBaseTotalCost()
+	_u.mutation.SetBaseTotalCost(v)
+	return _u
+}
+
+// SetNillableBaseTotalCost sets the "base_total_cost" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableBaseTotalCost(v *float64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetBaseTotalCost(*v)
+	}
+	return _u
+}
+
+// AddBaseTotalCost adds value to the "base_total_cost" field.
+func (_u *UsageLogUpdateOne) AddBaseTotalCost(v float64) *UsageLogUpdateOne {
+	_u.mutation.AddBaseTotalCost(v)
+	return _u
+}
+
+// ClearBaseTotalCost clears the value of the "base_total_cost" field.
+func (_u *UsageLogUpdateOne) ClearBaseTotalCost() *UsageLogUpdateOne {
+	_u.mutation.ClearBaseTotalCost()
+	return _u
+}
+
+// SetBaseCostBreakdown sets the "base_cost_breakdown" field.
+func (_u *UsageLogUpdateOne) SetBaseCostBreakdown(v map[string]float64) *UsageLogUpdateOne {
+	_u.mutation.SetBaseCostBreakdown(v)
+	return _u
+}
+
+// ClearBaseCostBreakdown clears the value of the "base_cost_breakdown" field.
+func (_u *UsageLogUpdateOne) ClearBaseCostBreakdown() *UsageLogUpdateOne {
+	_u.mutation.ClearBaseCostBreakdown()
+	return _u
+}
+
+// SetGroupSellingApplied sets the "group_selling_applied" field.
+func (_u *UsageLogUpdateOne) SetGroupSellingApplied(v bool) *UsageLogUpdateOne {
+	_u.mutation.SetGroupSellingApplied(v)
+	return _u
+}
+
+// SetNillableGroupSellingApplied sets the "group_selling_applied" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableGroupSellingApplied(v *bool) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetGroupSellingApplied(*v)
+	}
+	return _u
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_u *UsageLogUpdateOne) SetUser(v *User) *UsageLogUpdateOne {
 	return _u.SetUserID(v.ID)
@@ -3356,6 +3480,24 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if value, ok := _u.mutation.CacheTTLOverridden(); ok {
 		_spec.SetField(usagelog.FieldCacheTTLOverridden, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.BaseTotalCost(); ok {
+		_spec.SetField(usagelog.FieldBaseTotalCost, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedBaseTotalCost(); ok {
+		_spec.AddField(usagelog.FieldBaseTotalCost, field.TypeFloat64, value)
+	}
+	if _u.mutation.BaseTotalCostCleared() {
+		_spec.ClearField(usagelog.FieldBaseTotalCost, field.TypeFloat64)
+	}
+	if value, ok := _u.mutation.BaseCostBreakdown(); ok {
+		_spec.SetField(usagelog.FieldBaseCostBreakdown, field.TypeJSON, value)
+	}
+	if _u.mutation.BaseCostBreakdownCleared() {
+		_spec.ClearField(usagelog.FieldBaseCostBreakdown, field.TypeJSON)
+	}
+	if value, ok := _u.mutation.GroupSellingApplied(); ok {
+		_spec.SetField(usagelog.FieldGroupSellingApplied, field.TypeBool, value)
 	}
 	if _u.mutation.UserCleared() {
 		edge := &sqlgraph.EdgeSpec{

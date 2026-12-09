@@ -82,8 +82,11 @@ type postUsageBillingParams struct {
 	RequestPayloadHash    string
 	IsSubscriptionBill    bool
 	AccountRateMultiplier float64
-	APIKeyService         APIKeyQuotaUpdater
-	Platform              string // 来自 APIKey 关联 Group 的平台标识
+	// BaseTotalCost 是分组售价生效前的基准总费用。命中分组售价时账号额度
+	// 以它为准；未命中时仍沿用 Cost.TotalCost，保持原有账号额度口径不变。
+	BaseTotalCost *float64
+	APIKeyService APIKeyQuotaUpdater
+	Platform      string // 来自 APIKey 关联 Group 的平台标识
 	// SimpleModeKeyRateLimitOnly opts the request into the simple-mode billing
 	// path that records only API-key 5h/1d/7d window usage. It must not trigger
 	// balance, subscription, account, platform, or lifetime-key-quota effects.
@@ -142,8 +145,34 @@ func (p *postUsageBillingParams) shouldUpdateRateLimits() bool {
 	return p.Cost.ActualCost > 0 && p.APIKey.HasRateLimits() && p.APIKeyService != nil
 }
 
+// accountQuotaBaseCost 返回账号额度计量使用的基准费用（未乘账号倍率）。
+// 分组售价只影响客户实收，命中分组售价时必须按基准售价扣减；其余情况
+// 保持原有 Cost.TotalCost 口径，避免顺带改变自定义账号统计规则的行为。
+func (p *postUsageBillingParams) accountQuotaBaseCost() float64 {
+	if p == nil {
+		return 0
+	}
+	if p.Cost == nil {
+		return 0
+	}
+	if p.Cost.GroupSellingApplied {
+		// 分组售价已生效但基准价快照缺失（重算失败）时不能回退到分组售价，
+		// 否则账号额度会按客户售价扣减。宁可记为 0 并等待回填，也不污染账号口径。
+		if p.BaseTotalCost != nil {
+			return *p.BaseTotalCost
+		}
+		return 0
+	}
+	return p.Cost.TotalCost
+}
+
+// accountQuotaCost 返回实际写入账号额度的费用（基准费用 × 账号倍率）。
+func (p *postUsageBillingParams) accountQuotaCost() float64 {
+	return p.accountQuotaBaseCost() * p.AccountRateMultiplier
+}
+
 func (p *postUsageBillingParams) shouldUpdateAccountQuota() bool {
-	return p.Cost.TotalCost > 0 && p.Account.SupportsAccountQuota() && p.Account.HasAnyQuotaLimit()
+	return p.accountQuotaBaseCost() > 0 && p.Account.SupportsAccountQuota() && p.Account.HasAnyQuotaLimit()
 }
 
 // postUsageBilling is the legacy fallback billing path used when the unified
@@ -188,7 +217,7 @@ func postUsageBilling(ctx context.Context, p *postUsageBillingParams, deps *bill
 	}
 
 	if p.shouldUpdateAccountQuota() {
-		accountCost := cost.TotalCost * p.AccountRateMultiplier
+		accountCost := p.accountQuotaCost()
 		if err := deps.accountRepo.IncrementQuotaUsed(billingCtx, p.Account.ID, accountCost); err != nil {
 			slog.Error("increment account quota used failed", "account_id", p.Account.ID, "cost", accountCost, "error", err)
 		}
@@ -350,7 +379,7 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		cmd.APIKeyRateLimitCost = p.Cost.ActualCost
 	}
 	if p.shouldUpdateAccountQuota() {
-		cmd.AccountQuotaCost = p.Cost.TotalCost * p.AccountRateMultiplier
+		cmd.AccountQuotaCost = p.accountQuotaCost()
 		cmd.AccountQuotaHasDailyLimit = p.Account.GetQuotaDailyLimit() > 0
 		cmd.AccountQuotaHasWeeklyLimit = p.Account.GetQuotaWeeklyLimit() > 0
 	}
@@ -559,9 +588,10 @@ func notifyAccountQuota(ctx context.Context, p *postUsageBillingParams, deps *bi
 			slog.Error("panic in notifyAccountQuota", "recover", r)
 		}
 	}()
-	if p.Cost.TotalCost <= 0 || p.Account == nil || !p.Account.SupportsAccountQuota() || !p.Account.HasAnyQuotaLimit() || deps.balanceNotifyService == nil {
+	accountCost := p.accountQuotaBaseCost()
+	if accountCost <= 0 || p.Account == nil || !p.Account.SupportsAccountQuota() || !p.Account.HasAnyQuotaLimit() || deps.balanceNotifyService == nil {
 		slog.Debug("notifyAccountQuota: skipped",
-			"total_cost", p.Cost.TotalCost,
+			"account_cost", accountCost,
 			"account_nil", p.Account == nil,
 			"supports_account_quota", p.Account != nil && p.Account.SupportsAccountQuota(),
 			"has_quota_limit", p.Account != nil && p.Account.HasAnyQuotaLimit(),
@@ -569,7 +599,7 @@ func notifyAccountQuota(ctx context.Context, p *postUsageBillingParams, deps *bi
 		)
 		return
 	}
-	accountCost := p.Cost.TotalCost * p.AccountRateMultiplier
+	accountCost *= p.AccountRateMultiplier
 	var quotaState *AccountQuotaState
 	if result != nil {
 		quotaState = result.QuotaState
@@ -849,6 +879,8 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 
 	// 计算费用
 	cost := s.calculateRecordUsageCost(ctx, result, apiKey, billingModel, multiplier, imageMultiplier, pricingAt)
+	// effectiveBillingModel 记录最终实际参与计费的模型，供基准价快照重算使用。
+	effectiveBillingModel := billingModel
 	// response_model：按上游成功响应自报的模型计费（渠道显式开启才生效）。
 	// 采纳条件见 responseModelBillingDeclaration + hasIdentifiedResponseModelPricing
 	// + responseModelBillingAdoptable。任一条件不满足都静默回落基线，即开启本模式前的
@@ -868,7 +900,24 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 				// 因此这里不改写它，改由日志记录实际生效的计费基准。
 				logResponseModelBillingApplied("service.gateway", account, result.RequestID, billingModel, responseModel, cost, responseCost)
 				cost = responseCost
+				effectiveBillingModel = responseModel
 			}
+		}
+	}
+
+	// 分组售价只影响客户实收；另存一份跳过分组售价规则的基准价快照，供费用明细
+	// 展示与账号计费统计使用。重算失败时保持快照为空，避免展示错误基准价。
+	baseTotalCost := 0.0
+	var baseCost *CostBreakdown
+	if cost != nil && cost.GroupSellingApplied {
+		baseCtx := withIgnoreGroupSellingPricing(ctx)
+		baseCost = s.calculateRecordUsageCost(baseCtx, result, apiKey, effectiveBillingModel, multiplier, imageMultiplier, pricingAt)
+		// 计算成功时 CalculateCostUnified 必定写入 BillingMode；用它区分
+		// 「重算成功但基准价本身为 0」与「重算失败返回空结构」。
+		if baseCost != nil && !baseCost.GroupSellingApplied && baseCost.BillingMode != "" {
+			baseTotalCost = baseCost.TotalCost
+		} else {
+			baseCost = nil
 		}
 	}
 
@@ -883,18 +932,43 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	accountRateMultiplier := account.BillingRateMultiplier()
 	usageLog := s.buildRecordUsageLog(ctx, input, result, apiKey, user, account, subscription,
 		requestedModel, multiplier, imageMultiplier, accountRateMultiplier, billingType, cacheTTLOverridden, cost)
+	if cost != nil {
+		// 标记位只表示「命中了分组售价」，与基准快照是否重算成功无关。
+		usageLog.GroupSellingApplied = cost.GroupSellingApplied
+	}
+	if baseCost != nil {
+		usageLog.BaseTotalCost = &baseTotalCost
+		usageLog.BaseCostBreakdown = costBreakdownMap(baseCost)
+	}
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）。纯存储费不是一次模型请求，
 	// 账号统计成本回落 total_cost（官方存储价）。
 	if apiKey.GroupID != nil && !isCacheStorageOnlyResult(result) {
+		accountStatsTotal := cost.TotalCost - cacheStorageCost
+		if cost.GroupSellingApplied {
+			// 基准口径只取重算成功的快照；重算失败时按 0 处理，
+			// 不让分组售价经「应用模型定价到账号统计」等规则进入账号口径。
+			accountStatsTotal = 0
+		}
+		if baseCost != nil {
+			accountStatsTotal = baseTotalCost - cacheStorageCost
+		}
 		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
 			// Anthropic's input_tokens excludes cache_read and cache_creation (billed separately);
 			// OpenAI gateway uses actualInputTokens which also excludes cache_read for the same reason.
 			result.Usage.billingUsageTokens(),
-			cost.TotalCost-cacheStorageCost, pricingAt,
+			accountStatsTotal, pricingAt,
 			accountStatsLongContextPricingEnabled(nil), result.upstreamPriceFactor(),
 		)
+		// 分组售价行必须落一个基准口径的统计成本，否则 SQL 回退会用分组售价的 total_cost。
+		if cost.GroupSellingApplied && usageLog.AccountStatsCost == nil {
+			fallback := accountStatsTotal
+			usageLog.AccountStatsCost = &fallback
+			if baseCost == nil {
+				logger.LegacyPrintf("service.gateway", "WARN: group selling base cost recompute failed; account stats forced to 0 for request_id=%s", usageLog.RequestID)
+			}
+		}
 		addCacheStorageToAccountStatsCost(usageLog, cacheStorageCost)
 	}
 
@@ -909,6 +983,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	requestID := usageLog.RequestID
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
 		Cost:                       cost,
+		BaseTotalCost:              usageLog.BaseTotalCost,
 		User:                       user,
 		APIKey:                     apiKey,
 		Account:                    account,

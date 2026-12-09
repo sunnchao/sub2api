@@ -1238,6 +1238,88 @@ func TestResolve_GroupSellingPricingCardRateMultiplierUsesChannelBase(t *testing
 	require.InDelta(t, 10e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
 }
 
+// 分组售价卡只填倍率、且计费模式为按次时，基准价取渠道原「模型定价」的按次价，
+// 倍率在最终费用上叠乘。
+func TestResolve_GroupSellingPricingCardMultiplierUsesChannelPerRequestBase(t *testing.T) {
+	groupID := int64(106)
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{{
+					Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+					PerRequestPrice: testPtrFloat64(0.02),
+				}},
+				GroupSellingPricingRules: []GroupSellingPricingRule{{
+					GroupIDs: []int64{groupID},
+					Pricing: []ChannelModelPricing{{
+						Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+						RateMultiplier: testPtrFloat64(1.5),
+					}},
+				}},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformGemini}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	billingService := newTestBillingServiceForResolver()
+	resolver := NewModelPricingResolver(channelService, billingService)
+
+	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "gemini-3.8-flash-c", GroupID: &groupID})
+	require.Equal(t, BillingModePerRequest, resolved.Mode)
+	require.InDelta(t, 0.02, resolved.DefaultPerRequestPrice, 1e-12)
+	require.InDelta(t, 1.5, resolved.PriceMultiplier, 1e-12)
+	require.True(t, resolved.GroupSellingApplied)
+
+	cost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:            context.Background(),
+		Model:          "gemini-3.8-flash-c",
+		GroupID:        &groupID,
+		RequestCount:   10,
+		RateMultiplier: 1,
+		Resolver:       resolver,
+	})
+	require.NoError(t, err)
+	require.Equal(t, string(BillingModePerRequest), cost.BillingMode)
+	require.InDelta(t, 0.3, cost.TotalCost, 1e-12)
+	require.InDelta(t, 0.3, cost.ActualCost, 1e-12)
+}
+
+// 售价卡与基准价卡计费模式不一致时不得借用基准价，避免把 token 价当按次价结算。
+func TestResolve_GroupSellingPricingCardMultiplierRequiresMatchingBillingMode(t *testing.T) {
+	groupID := int64(107)
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{{
+					Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+					InputPrice: testPtrFloat64(2e-6), OutputPrice: testPtrFloat64(10e-6),
+				}},
+				GroupSellingPricingRules: []GroupSellingPricingRule{{
+					GroupIDs: []int64{groupID},
+					Pricing: []ChannelModelPricing{{
+						Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModePerRequest,
+						RateMultiplier: testPtrFloat64(1.5),
+					}},
+				}},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformAnthropic}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	resolver := NewModelPricingResolver(channelService, newTestBillingServiceForResolver())
+
+	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "claude-sonnet-4", GroupID: &groupID})
+	require.Equal(t, BillingModePerRequest, resolved.Mode)
+	require.Zero(t, resolved.DefaultPerRequestPrice)
+	require.InDelta(t, 1.5, resolved.PriceMultiplier, 1e-12)
+}
+
 func TestResolve_GroupSellingPricingCardRateMultiplierScalesExplicitPrice(t *testing.T) {
 	groupID := int64(103)
 	repo := &mockChannelRepository{
@@ -1265,6 +1347,80 @@ func TestResolve_GroupSellingPricingCardRateMultiplierScalesExplicitPrice(t *tes
 	require.InDelta(t, 1.5, resolved.PriceMultiplier, 1e-12)
 	require.InDelta(t, 1e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
 	require.InDelta(t, 2e-6, resolved.BasePricing.OutputPricePerToken, 1e-12)
+}
+
+func TestResolve_GroupSellingAppliedFlagAndIgnoreContext(t *testing.T) {
+	groupID := int64(105)
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{{
+					Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+					InputPrice: testPtrFloat64(2e-6), OutputPrice: testPtrFloat64(10e-6),
+				}},
+				GroupSellingPricingRules: []GroupSellingPricingRule{{
+					GroupIDs: []int64{groupID}, RateMultiplier: testPtrFloat64(2),
+				}},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformAnthropic}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	billingService := newTestBillingServiceForResolver()
+	resolver := NewModelPricingResolver(channelService, billingService)
+
+	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "claude-sonnet-4", GroupID: &groupID})
+	require.True(t, resolved.GroupSellingApplied)
+	require.InDelta(t, 4e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
+
+	baseResolved := resolver.Resolve(withIgnoreGroupSellingPricing(context.Background()), PricingInput{
+		Model: "claude-sonnet-4", GroupID: &groupID,
+	})
+	require.False(t, baseResolved.GroupSellingApplied)
+	require.InDelta(t, 2e-6, baseResolved.BasePricing.InputPricePerToken, 1e-12)
+	require.InDelta(t, 10e-6, baseResolved.BasePricing.OutputPricePerToken, 1e-12)
+
+	groupSellingCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:            context.Background(),
+		Model:          "claude-sonnet-4",
+		GroupID:        &groupID,
+		Tokens:         UsageTokens{InputTokens: 1_000_000},
+		RateMultiplier: 1,
+		Resolver:       resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, groupSellingCost.GroupSellingApplied)
+	require.InDelta(t, 4, groupSellingCost.TotalCost, 1e-9)
+
+	baseCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:            withIgnoreGroupSellingPricing(context.Background()),
+		Model:          "claude-sonnet-4",
+		GroupID:        &groupID,
+		Tokens:         UsageTokens{InputTokens: 1_000_000},
+		RateMultiplier: 1,
+		Resolver:       resolver,
+	})
+	require.NoError(t, err)
+	require.False(t, baseCost.GroupSellingApplied)
+	require.InDelta(t, 2, baseCost.TotalCost, 1e-9)
+}
+
+func TestResolve_GroupModelPricingIsNotGroupSelling(t *testing.T) {
+	billingService := newTestBillingServiceForResolver()
+	resolver := NewModelPricingResolver(nil, billingService)
+	group := &Group{ID: 106, ModelPricing: []ChannelModelPricing{{
+		Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
+		InputPrice: testPtrFloat64(4e-6), OutputPrice: testPtrFloat64(20e-6),
+	}}}
+
+	resolved := resolver.Resolve(context.Background(), PricingInput{
+		Model: "claude-sonnet-4", GroupID: &group.ID, Group: group,
+	})
+	require.False(t, resolved.GroupSellingApplied)
+	require.InDelta(t, 4e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
 }
 
 func TestResolve_GroupLongContextUsesPresetNotCustomIntervals(t *testing.T) {

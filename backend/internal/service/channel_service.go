@@ -744,13 +744,21 @@ func validateChannelConfig(pricing []ChannelModelPricing, mapping map[string]map
 // validatePricingEntries 校验定价条目（冲突检测 + 区间校验 + 计费模式校验），
 // 同时用于主渠道定价和 account_stats_pricing_rules 的内部定价。
 func validatePricingEntries(pricing []ChannelModelPricing) error {
+	return validatePricingEntriesWithBaseMultiplier(pricing, false)
+}
+
+// validatePricingEntriesWithBaseMultiplier 在 validatePricingEntries 基础上，
+// 由 allowBaseMultiplierPrice 决定是否允许按次/图片/视频价卡只配倍率。
+// 分组售价规则卡允许：其基准价来自渠道原「模型定价」，价格由
+// ModelPricingResolver 在计费时解析。
+func validatePricingEntriesWithBaseMultiplier(pricing []ChannelModelPricing, allowBaseMultiplierPrice bool) error {
 	if err := validateNoConflictingModels(pricing); err != nil {
 		return err
 	}
 	if err := validatePricingIntervals(pricing); err != nil {
 		return err
 	}
-	if err := validatePricingBillingMode(pricing); err != nil {
+	if err := validatePricingBillingModeWithBaseMultiplier(pricing, allowBaseMultiplierPrice); err != nil {
 		return err
 	}
 	if err := validateReasoningEffortMultipliers(pricing); err != nil {
@@ -833,7 +841,7 @@ func validateGroupSellingPricingRules(rules []GroupSellingPricingRule) error {
 			return infraerrors.BadRequest("GROUP_SELLING_RULE_EMPTY_PRICING",
 				fmt.Sprintf("group selling pricing rule #%d must have rate_multiplier or pricing entries", i+1))
 		}
-		if err := validatePricingEntries(rule.Pricing); err != nil {
+		if err := validatePricingEntriesWithBaseMultiplier(rule.Pricing, true); err != nil {
 			return fmt.Errorf("group selling pricing rule #%d: %w", i+1, err)
 		}
 		for j := range rule.Pricing {
@@ -851,11 +859,11 @@ func validateGroupSellingPricingRules(rules []GroupSellingPricingRule) error {
 	return nil
 }
 
+// pricingEntryUsesBaseMultiplier 判断售价卡是否「只配倍率、基准价取渠道原模型定价」。
+// token 与按次/图片/视频价卡同理；基准价卡能否提供该模式的单价由
+// ModelPricingResolver 判定，保存阶段不做跨卡片校验。
 func pricingEntryUsesBaseMultiplier(p *ChannelModelPricing) bool {
-	if p == nil || !channelModelPricingHasValidRateMultiplier(p) {
-		return false
-	}
-	return p.BillingMode == "" || p.BillingMode == BillingModeToken
+	return channelModelPricingHasValidRateMultiplier(p)
 }
 
 func pricingEntryHasExplicitPrice(p *ChannelModelPricing) bool {
@@ -904,9 +912,15 @@ func pricingEntryHasExplicitPrice(p *ChannelModelPricing) bool {
 
 // validatePricingBillingMode 校验计费模式配置：按次/图片模式必须配价格或区间，所有价格字段不能为负，区间至少有一个价格字段。
 func validatePricingBillingMode(pricing []ChannelModelPricing) error {
+	return validatePricingBillingModeWithBaseMultiplier(pricing, false)
+}
+
+func validatePricingBillingModeWithBaseMultiplier(pricing []ChannelModelPricing, allowBaseMultiplierPrice bool) error {
 	for _, p := range pricing {
-		if err := checkBillingModeRequirements(p); err != nil {
-			return err
+		if !(allowBaseMultiplierPrice && pricingEntryUsesBaseMultiplier(&p)) {
+			if err := checkBillingModeRequirements(p); err != nil {
+				return err
+			}
 		}
 		if err := checkPricesNotNegative(p); err != nil {
 			return err

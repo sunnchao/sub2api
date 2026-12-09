@@ -154,8 +154,9 @@ func NewUsageCache() *UsageCache {
 
 // WindowStats 窗口期统计
 //
-// cost: 账号口径费用（total_cost * account_rate_multiplier）
-// standard_cost: 标准费用（total_cost，不含倍率）
+// cost: 账号口径费用（account_stats_cost → base_total_cost，再乘 account_rate_multiplier；
+// 仅未命中分组售价的历史行才回退 total_cost）
+// standard_cost: 标准费用（base_total_cost；仅未命中分组售价的历史行才回退 total_cost）
 // user_cost: 用户/API Key 口径费用（actual_cost，受分组倍率影响）
 type WindowStats struct {
 	Requests     int64   `json:"requests"`

@@ -46070,6 +46070,10 @@ type UsageLogMutation struct {
 	addvideo_duration_seconds    *int
 	cache_ttl_overridden         *bool
 	created_at                   *time.Time
+	base_total_cost              *float64
+	addbase_total_cost           *float64
+	base_cost_breakdown          *map[string]float64
+	group_selling_applied        *bool
 	clearedFields                map[string]struct{}
 	user                         *int64
 	cleareduser                  bool
@@ -49035,6 +49039,161 @@ func (m *UsageLogMutation) ResetCreatedAt() {
 	m.created_at = nil
 }
 
+// SetBaseTotalCost sets the "base_total_cost" field.
+func (m *UsageLogMutation) SetBaseTotalCost(f float64) {
+	m.base_total_cost = &f
+	m.addbase_total_cost = nil
+}
+
+// BaseTotalCost returns the value of the "base_total_cost" field in the mutation.
+func (m *UsageLogMutation) BaseTotalCost() (r float64, exists bool) {
+	v := m.base_total_cost
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBaseTotalCost returns the old "base_total_cost" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldBaseTotalCost(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBaseTotalCost is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBaseTotalCost requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBaseTotalCost: %w", err)
+	}
+	return oldValue.BaseTotalCost, nil
+}
+
+// AddBaseTotalCost adds f to the "base_total_cost" field.
+func (m *UsageLogMutation) AddBaseTotalCost(f float64) {
+	if m.addbase_total_cost != nil {
+		*m.addbase_total_cost += f
+	} else {
+		m.addbase_total_cost = &f
+	}
+}
+
+// AddedBaseTotalCost returns the value that was added to the "base_total_cost" field in this mutation.
+func (m *UsageLogMutation) AddedBaseTotalCost() (r float64, exists bool) {
+	v := m.addbase_total_cost
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearBaseTotalCost clears the value of the "base_total_cost" field.
+func (m *UsageLogMutation) ClearBaseTotalCost() {
+	m.base_total_cost = nil
+	m.addbase_total_cost = nil
+	m.clearedFields[usagelog.FieldBaseTotalCost] = struct{}{}
+}
+
+// BaseTotalCostCleared returns if the "base_total_cost" field was cleared in this mutation.
+func (m *UsageLogMutation) BaseTotalCostCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldBaseTotalCost]
+	return ok
+}
+
+// ResetBaseTotalCost resets all changes to the "base_total_cost" field.
+func (m *UsageLogMutation) ResetBaseTotalCost() {
+	m.base_total_cost = nil
+	m.addbase_total_cost = nil
+	delete(m.clearedFields, usagelog.FieldBaseTotalCost)
+}
+
+// SetBaseCostBreakdown sets the "base_cost_breakdown" field.
+func (m *UsageLogMutation) SetBaseCostBreakdown(value map[string]float64) {
+	m.base_cost_breakdown = &value
+}
+
+// BaseCostBreakdown returns the value of the "base_cost_breakdown" field in the mutation.
+func (m *UsageLogMutation) BaseCostBreakdown() (r map[string]float64, exists bool) {
+	v := m.base_cost_breakdown
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBaseCostBreakdown returns the old "base_cost_breakdown" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldBaseCostBreakdown(ctx context.Context) (v map[string]float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBaseCostBreakdown is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBaseCostBreakdown requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBaseCostBreakdown: %w", err)
+	}
+	return oldValue.BaseCostBreakdown, nil
+}
+
+// ClearBaseCostBreakdown clears the value of the "base_cost_breakdown" field.
+func (m *UsageLogMutation) ClearBaseCostBreakdown() {
+	m.base_cost_breakdown = nil
+	m.clearedFields[usagelog.FieldBaseCostBreakdown] = struct{}{}
+}
+
+// BaseCostBreakdownCleared returns if the "base_cost_breakdown" field was cleared in this mutation.
+func (m *UsageLogMutation) BaseCostBreakdownCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldBaseCostBreakdown]
+	return ok
+}
+
+// ResetBaseCostBreakdown resets all changes to the "base_cost_breakdown" field.
+func (m *UsageLogMutation) ResetBaseCostBreakdown() {
+	m.base_cost_breakdown = nil
+	delete(m.clearedFields, usagelog.FieldBaseCostBreakdown)
+}
+
+// SetGroupSellingApplied sets the "group_selling_applied" field.
+func (m *UsageLogMutation) SetGroupSellingApplied(b bool) {
+	m.group_selling_applied = &b
+}
+
+// GroupSellingApplied returns the value of the "group_selling_applied" field in the mutation.
+func (m *UsageLogMutation) GroupSellingApplied() (r bool, exists bool) {
+	v := m.group_selling_applied
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGroupSellingApplied returns the old "group_selling_applied" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldGroupSellingApplied(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGroupSellingApplied is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGroupSellingApplied requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGroupSellingApplied: %w", err)
+	}
+	return oldValue.GroupSellingApplied, nil
+}
+
+// ResetGroupSellingApplied resets all changes to the "group_selling_applied" field.
+func (m *UsageLogMutation) ResetGroupSellingApplied() {
+	m.group_selling_applied = nil
+}
+
 // ClearUser clears the "user" edge to the User entity.
 func (m *UsageLogMutation) ClearUser() {
 	m.cleareduser = true
@@ -49204,7 +49363,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 55)
+	fields := make([]string, 0, 58)
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -49370,6 +49529,15 @@ func (m *UsageLogMutation) Fields() []string {
 	if m.created_at != nil {
 		fields = append(fields, usagelog.FieldCreatedAt)
 	}
+	if m.base_total_cost != nil {
+		fields = append(fields, usagelog.FieldBaseTotalCost)
+	}
+	if m.base_cost_breakdown != nil {
+		fields = append(fields, usagelog.FieldBaseCostBreakdown)
+	}
+	if m.group_selling_applied != nil {
+		fields = append(fields, usagelog.FieldGroupSellingApplied)
+	}
 	return fields
 }
 
@@ -49488,6 +49656,12 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.CacheTTLOverridden()
 	case usagelog.FieldCreatedAt:
 		return m.CreatedAt()
+	case usagelog.FieldBaseTotalCost:
+		return m.BaseTotalCost()
+	case usagelog.FieldBaseCostBreakdown:
+		return m.BaseCostBreakdown()
+	case usagelog.FieldGroupSellingApplied:
+		return m.GroupSellingApplied()
 	}
 	return nil, false
 }
@@ -49607,6 +49781,12 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldCacheTTLOverridden(ctx)
 	case usagelog.FieldCreatedAt:
 		return m.OldCreatedAt(ctx)
+	case usagelog.FieldBaseTotalCost:
+		return m.OldBaseTotalCost(ctx)
+	case usagelog.FieldBaseCostBreakdown:
+		return m.OldBaseCostBreakdown(ctx)
+	case usagelog.FieldGroupSellingApplied:
+		return m.OldGroupSellingApplied(ctx)
 	}
 	return nil, fmt.Errorf("unknown UsageLog field %s", name)
 }
@@ -50001,6 +50181,27 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCreatedAt(v)
 		return nil
+	case usagelog.FieldBaseTotalCost:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBaseTotalCost(v)
+		return nil
+	case usagelog.FieldBaseCostBreakdown:
+		v, ok := value.(map[string]float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBaseCostBreakdown(v)
+		return nil
+	case usagelog.FieldGroupSellingApplied:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGroupSellingApplied(v)
+		return nil
 	}
 	return fmt.Errorf("unknown UsageLog field %s", name)
 }
@@ -50096,6 +50297,9 @@ func (m *UsageLogMutation) AddedFields() []string {
 	if m.addvideo_duration_seconds != nil {
 		fields = append(fields, usagelog.FieldVideoDurationSeconds)
 	}
+	if m.addbase_total_cost != nil {
+		fields = append(fields, usagelog.FieldBaseTotalCost)
+	}
 	return fields
 }
 
@@ -50162,6 +50366,8 @@ func (m *UsageLogMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedVideoCount()
 	case usagelog.FieldVideoDurationSeconds:
 		return m.AddedVideoDurationSeconds()
+	case usagelog.FieldBaseTotalCost:
+		return m.AddedBaseTotalCost()
 	}
 	return nil, false
 }
@@ -50374,6 +50580,13 @@ func (m *UsageLogMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddVideoDurationSeconds(v)
 		return nil
+	case usagelog.FieldBaseTotalCost:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddBaseTotalCost(v)
+		return nil
 	}
 	return fmt.Errorf("unknown UsageLog numeric field %s", name)
 }
@@ -50447,6 +50660,12 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(usagelog.FieldVideoDurationSeconds) {
 		fields = append(fields, usagelog.FieldVideoDurationSeconds)
+	}
+	if m.FieldCleared(usagelog.FieldBaseTotalCost) {
+		fields = append(fields, usagelog.FieldBaseTotalCost)
+	}
+	if m.FieldCleared(usagelog.FieldBaseCostBreakdown) {
+		fields = append(fields, usagelog.FieldBaseCostBreakdown)
 	}
 	return fields
 }
@@ -50527,6 +50746,12 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldVideoDurationSeconds:
 		m.ClearVideoDurationSeconds()
+		return nil
+	case usagelog.FieldBaseTotalCost:
+		m.ClearBaseTotalCost()
+		return nil
+	case usagelog.FieldBaseCostBreakdown:
+		m.ClearBaseCostBreakdown()
 		return nil
 	}
 	return fmt.Errorf("unknown UsageLog nullable field %s", name)
@@ -50700,6 +50925,15 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldCreatedAt:
 		m.ResetCreatedAt()
+		return nil
+	case usagelog.FieldBaseTotalCost:
+		m.ResetBaseTotalCost()
+		return nil
+	case usagelog.FieldBaseCostBreakdown:
+		m.ResetBaseCostBreakdown()
+		return nil
+	case usagelog.FieldGroupSellingApplied:
+		m.ResetGroupSellingApplied()
 		return nil
 	}
 	return fmt.Errorf("unknown UsageLog field %s", name)

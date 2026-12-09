@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 
 import type { ApiKey } from '@/types'
 import { keysAPI } from '@/api'
+import { BUILTIN_PLATFORM_CATALOG, resetPlatformCatalog, setPlatformCatalog } from '@/constants/platformCatalog'
 import KeysView from '../KeysView.vue'
 
 const {
@@ -283,8 +284,8 @@ const mountView = async () => {
         BulkEditKeysModal: true,
         EndpointPopover: true,
         GroupBadge: {
-          props: ['name', 'platform', 'subscriptionType', 'rateMultiplier'],
-          template: '<span data-test="group-badge" :data-platform="platform">{{ name }}</span>',
+          props: ['name', 'platform', 'supportedPlatforms', 'maxSupportedPlatforms', 'subscriptionType', 'rateMultiplier'],
+          template: '<span data-test="group-badge" :data-platform="platform" :data-supported-platforms="(supportedPlatforms || []).join(\',\')">{{ name }}</span>',
         },
         GroupOptionItem: true,
         Teleport: true,
@@ -754,6 +755,123 @@ describe('user KeysView column settings', () => {
       await chooseProvider(wrapper, 'all')
       expect(optionGroupIds(wrapper)).toHaveLength(12)
       expect(wrapper.findAllComponents({ name: 'Select' })[0].props('options')).toHaveLength(14)
+    })
+
+    it('lists a registered custom platform as a provider even when it has no bindable group', async () => {
+      setPlatformCatalog({
+        platforms: [
+          ...BUILTIN_PLATFORM_CATALOG.platforms,
+          { id: 'acme_router', display_name: 'Acme Router', gateway: 'openai', cn_provider: false, custom: true }
+        ],
+        composite_precedence: BUILTIN_PLATFORM_CATALOG.composite_precedence
+      })
+      getAvailableGroups.mockResolvedValue([availableGroups[0]])
+      try {
+        const wrapper = await openCreate()
+        const options = providerSelect(wrapper).props('options') as Array<{ value: string; label: string; count: number }>
+
+        expect(options).toContainEqual({ value: 'acme_router', label: 'Acme Router', count: 0 })
+        expect(options.find((opt) => opt.value === 'anthropic')).toEqual({ value: 'anthropic', label: 'Anthropic', count: 1 })
+        expect(options.find((opt) => opt.value === 'openai')).toBeUndefined()
+
+        await chooseProvider(wrapper, 'acme_router')
+        expect(optionGroupIds(wrapper)).toEqual([])
+      } finally {
+        resetPlatformCatalog()
+      }
+    })
+
+    it('expands composite group supported_platforms into provider filter counts and filters composite groups by concrete provider', async () => {
+      setPlatformCatalog({
+        platforms: [
+          ...BUILTIN_PLATFORM_CATALOG.platforms,
+          { id: 'acme_router', display_name: 'Acme Router', gateway: 'openai', cn_provider: false, custom: true }
+        ],
+        composite_precedence: BUILTIN_PLATFORM_CATALOG.composite_precedence
+      })
+      getAvailableGroups.mockResolvedValue([
+        availableGroups[0],
+        {
+          id: 99,
+          name: 'CN Mix',
+          platform: 'composite',
+          supported_platforms: ['kimi', 'deepseek', 'acme_router'],
+          rate_multiplier: 1,
+          subscription_type: 'standard',
+        },
+      ])
+      try {
+        const wrapper = await openCreate()
+        const options = providerSelect(wrapper).props('options') as Array<{ value: string; label: string; count: number }>
+
+        expect(options).toEqual([
+          { value: 'all', label: 'keys.allProviders', count: 2 },
+          { value: 'anthropic', label: 'Anthropic', count: 1 },
+          { value: 'kimi', label: 'Kimi', count: 1 },
+          { value: 'deepseek', label: 'DeepSeek', count: 1 },
+          { value: 'acme_router', label: 'Acme Router', count: 1 },
+          { value: 'composite', label: 'Composite', count: 1 },
+        ])
+
+        await chooseProvider(wrapper, 'deepseek')
+        expect(optionGroupIds(wrapper)).toEqual([99])
+
+        await chooseProvider(wrapper, 'acme_router')
+        expect(optionGroupIds(wrapper)).toEqual([99])
+
+        await chooseProvider(wrapper, 'anthropic')
+        expect(optionGroupIds(wrapper)).toEqual([1])
+      } finally {
+        resetPlatformCatalog()
+      }
+    })
+
+    it('passes composite group supported_platforms to GroupBadge in the API keys table', async () => {
+      const compositeGroup = {
+        id: 99,
+        name: 'CN Mix',
+        platform: 'composite',
+        supported_platforms: ['kimi', 'deepseek'],
+        rate_multiplier: 1,
+        subscription_type: 'standard',
+      }
+      getAvailableGroups.mockResolvedValue([compositeGroup])
+      listKeys.mockResolvedValue({
+        items: [{
+          ...createApiKey(),
+          group_id: 99,
+          group: compositeGroup,
+          group_ids: [99],
+          groups: [compositeGroup],
+        }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+        pages: 1,
+      })
+
+      const wrapper = await mountView()
+      const badge = wrapper.get('[data-test="key-group"] [data-test="group-badge"]')
+      expect(badge.attributes('data-platform')).toBe('composite')
+      expect(badge.attributes('data-supported-platforms')).toBe('kimi,deepseek')
+    })
+
+    it('omits a disabled custom platform from the provider list', async () => {
+      setPlatformCatalog({
+        platforms: [
+          ...BUILTIN_PLATFORM_CATALOG.platforms,
+          { id: 'retired_router', display_name: 'Retired Router', gateway: 'openai', cn_provider: false, custom: true, enabled: false }
+        ],
+        composite_precedence: BUILTIN_PLATFORM_CATALOG.composite_precedence
+      })
+      getAvailableGroups.mockResolvedValue([availableGroups[0]])
+      try {
+        const wrapper = await openCreate()
+        const options = providerSelect(wrapper).props('options') as Array<{ value: string }>
+        expect(options.map((opt) => opt.value)).toEqual(['all', 'anthropic'])
+      } finally {
+        resetPlatformCatalog()
+      }
     })
 
     it('keeps checked groups in selection order across provider filters, supports manual reordering, and submits ordered group_ids without weights', async () => {

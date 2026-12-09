@@ -176,9 +176,18 @@ type UsageLog struct {
 	ActualCost                float64
 	RateMultiplier            float64
 	LongContextBillingApplied bool
+	// BaseTotalCost 是未应用分组售价规则前的基准总费用（nil 表示历史数据或未触发分组售价）。
+	BaseTotalCost *float64
+	// BaseCostBreakdown 是未应用分组售价规则前的分项费用（nil 表示历史数据）。
+	BaseCostBreakdown map[string]float64
+	// GroupSellingApplied 标记本行费用是否应用了分组售价规则；
+	// 为 true 但 BaseTotalCost 为空表示基准价重算失败，费用明细不应回退到加价金额。
+	GroupSellingApplied bool
 	// AccountRateMultiplier 账号计费倍率快照（nil 表示历史数据，按 1.0 处理）
 	AccountRateMultiplier *float64
-	// AccountStatsCost 账号统计定价预计算费用（nil = 使用默认公式 total_cost × account_rate_multiplier）
+	// AccountStatsCost 账号统计定价预计算费用
+	// （nil = 使用默认公式：base_total_cost × account_rate_multiplier；
+	// 仅未命中分组售价的历史行回退 total_cost）
 	AccountStatsCost *float64
 
 	BillingType        int8

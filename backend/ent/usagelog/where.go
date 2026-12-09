@@ -325,6 +325,16 @@ func CreatedAt(v time.Time) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldCreatedAt, v))
 }
 
+// BaseTotalCost applies equality check predicate on the "base_total_cost" field. It's identical to BaseTotalCostEQ.
+func BaseTotalCost(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBaseTotalCost, v))
+}
+
+// GroupSellingApplied applies equality check predicate on the "group_selling_applied" field. It's identical to GroupSellingAppliedEQ.
+func GroupSellingApplied(v bool) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldGroupSellingApplied, v))
+}
+
 // UserIDEQ applies the EQ predicate on the "user_id" field.
 func UserIDEQ(v int64) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldUserID, v))
@@ -2858,6 +2868,76 @@ func CreatedAtLT(v time.Time) predicate.UsageLog {
 // CreatedAtLTE applies the LTE predicate on the "created_at" field.
 func CreatedAtLTE(v time.Time) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldLTE(FieldCreatedAt, v))
+}
+
+// BaseTotalCostEQ applies the EQ predicate on the "base_total_cost" field.
+func BaseTotalCostEQ(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBaseTotalCost, v))
+}
+
+// BaseTotalCostNEQ applies the NEQ predicate on the "base_total_cost" field.
+func BaseTotalCostNEQ(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldBaseTotalCost, v))
+}
+
+// BaseTotalCostIn applies the In predicate on the "base_total_cost" field.
+func BaseTotalCostIn(vs ...float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldBaseTotalCost, vs...))
+}
+
+// BaseTotalCostNotIn applies the NotIn predicate on the "base_total_cost" field.
+func BaseTotalCostNotIn(vs ...float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldBaseTotalCost, vs...))
+}
+
+// BaseTotalCostGT applies the GT predicate on the "base_total_cost" field.
+func BaseTotalCostGT(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldBaseTotalCost, v))
+}
+
+// BaseTotalCostGTE applies the GTE predicate on the "base_total_cost" field.
+func BaseTotalCostGTE(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldBaseTotalCost, v))
+}
+
+// BaseTotalCostLT applies the LT predicate on the "base_total_cost" field.
+func BaseTotalCostLT(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldBaseTotalCost, v))
+}
+
+// BaseTotalCostLTE applies the LTE predicate on the "base_total_cost" field.
+func BaseTotalCostLTE(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldBaseTotalCost, v))
+}
+
+// BaseTotalCostIsNil applies the IsNil predicate on the "base_total_cost" field.
+func BaseTotalCostIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldBaseTotalCost))
+}
+
+// BaseTotalCostNotNil applies the NotNil predicate on the "base_total_cost" field.
+func BaseTotalCostNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldBaseTotalCost))
+}
+
+// BaseCostBreakdownIsNil applies the IsNil predicate on the "base_cost_breakdown" field.
+func BaseCostBreakdownIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldBaseCostBreakdown))
+}
+
+// BaseCostBreakdownNotNil applies the NotNil predicate on the "base_cost_breakdown" field.
+func BaseCostBreakdownNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldBaseCostBreakdown))
+}
+
+// GroupSellingAppliedEQ applies the EQ predicate on the "group_selling_applied" field.
+func GroupSellingAppliedEQ(v bool) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldGroupSellingApplied, v))
+}
+
+// GroupSellingAppliedNEQ applies the NEQ predicate on the "group_selling_applied" field.
+func GroupSellingAppliedNEQ(v bool) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldGroupSellingApplied, v))
 }
 
 // HasUser applies the HasEdge predicate on the "user" edge.

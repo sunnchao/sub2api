@@ -245,6 +245,27 @@ type CostBreakdown struct {
 	ActualCost                float64 // 应用倍率后的实际费用
 	BillingMode               string  // 计费模式（"token"/"per_request"/"image"），由 CalculateCostUnified 填充
 	LongContextBillingApplied bool
+	// GroupSellingApplied 标记本次费用是否叠加了渠道级「分组售价」规则。
+	GroupSellingApplied bool
+}
+
+// costBreakdownMap 把费用明细序列化为 usage_logs.base_cost_breakdown 的 JSON 结构。
+// 键名与 usage_logs 的分项费用列保持一致，便于前端直接按列名取值。
+func costBreakdownMap(cost *CostBreakdown) map[string]float64 {
+	if cost == nil {
+		return nil
+	}
+	return map[string]float64{
+		"input_cost":            cost.InputCost,
+		"image_input_cost":      cost.ImageInputCost,
+		"audio_input_cost":      cost.AudioInputCost,
+		"output_cost":           cost.OutputCost,
+		"image_output_cost":     cost.ImageOutputCost,
+		"audio_output_cost":     cost.AudioOutputCost,
+		"cache_creation_cost":   cost.CacheCreationCost,
+		"cache_read_cost":       cost.CacheReadCost,
+		"image_cache_read_cost": cost.ImageCacheReadCost,
+	}
 }
 
 func applyCostBreakdownMultiplier(cost *CostBreakdown, multiplier float64) {
@@ -2051,6 +2072,7 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 		if breakdown.BillingMode == "" {
 			breakdown.BillingMode = string(BillingModeToken)
 		}
+		breakdown.GroupSellingApplied = resolved.GroupSellingApplied
 	}
 	return breakdown, err
 }

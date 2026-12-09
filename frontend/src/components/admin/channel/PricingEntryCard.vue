@@ -132,7 +132,11 @@
               />
             </div>
             <div class="flex-1">
-              <p class="text-xs text-gray-400">{{ t('admin.channels.form.modelRateMultiplierHint') }}</p>
+              <p class="text-xs text-gray-400">
+                {{ t(props.multiplierOnlyPricing
+                  ? 'admin.channels.form.modelRateMultiplierHintMultiplierOnly'
+                  : 'admin.channels.form.modelRateMultiplierHint') }}
+              </p>
               <p
                 v-if="!isValidPositiveMultiplier(entry.rate_multiplier)"
                 role="alert"
@@ -392,11 +396,13 @@ const props = withDefaults(defineProps<{
   enableTimePricing?: boolean
   enableTierMultipliers?: boolean
   showRateMultiplier?: boolean
+  multiplierOnlyPricing?: boolean
 }>(), {
   hideTokenIntervals: false,
   enableTimePricing: false,
   enableTierMultipliers: false,
   showRateMultiplier: false,
+  multiplierOnlyPricing: false,
 })
 
 const emit = defineEmits<{
@@ -429,7 +435,9 @@ function isSetPrice(price: string | number | null | undefined): boolean {
 
 const hasConfiguredPrice = computed(() => {
   const entry = props.entry
-  if (props.showRateMultiplier && entry.billing_mode === 'token' && isSetPrice(entry.rate_multiplier)) return true
+  const multiplierIsPrice = props.showRateMultiplier &&
+    (entry.billing_mode === 'token' || props.multiplierOnlyPricing)
+  if (multiplierIsPrice && isSetPrice(entry.rate_multiplier)) return true
   const prices = [entry, ...(entry.intervals ?? [])]
   if (entry.billing_mode !== 'token') {
     return prices.some(price => isSetPrice(price.per_request_price))

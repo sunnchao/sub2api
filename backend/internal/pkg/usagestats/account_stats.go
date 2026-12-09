@@ -2,8 +2,8 @@ package usagestats
 
 // AccountStats 账号使用统计
 //
-// cost: 账号口径费用（使用 total_cost * account_rate_multiplier）
-// standard_cost: 标准费用（使用 total_cost，不含倍率）
+// cost: 账号口径费用（使用 account_stats_cost，缺失时回退 base_total_cost/total_cost，再乘 account_rate_multiplier）
+// standard_cost: 标准费用（使用 base_total_cost，缺失时回退 total_cost，不含倍率与分组售价）
 // user_cost: 用户/API Key 口径费用（使用 actual_cost，受分组倍率影响）
 type AccountStats struct {
 	Requests     int64   `json:"requests"`

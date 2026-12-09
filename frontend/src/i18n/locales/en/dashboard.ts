@@ -486,6 +486,7 @@ export default {
     serviceTierStandard: 'Standard',
     rate: 'Rate',
     original: 'Original',
+    groupSelling: 'Group selling price',
     billed: 'Billed',
     noRecords: 'No usage records found. Try adjusting your filters.',
     statsUnavailable: 'Usage statistics unavailable',

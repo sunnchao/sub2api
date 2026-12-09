@@ -124,6 +124,12 @@ const (
 	FieldCacheTTLOverridden = "cache_ttl_overridden"
 	// FieldCreatedAt holds the string denoting the created_at field in the database.
 	FieldCreatedAt = "created_at"
+	// FieldBaseTotalCost holds the string denoting the base_total_cost field in the database.
+	FieldBaseTotalCost = "base_total_cost"
+	// FieldBaseCostBreakdown holds the string denoting the base_cost_breakdown field in the database.
+	FieldBaseCostBreakdown = "base_cost_breakdown"
+	// FieldGroupSellingApplied holds the string denoting the group_selling_applied field in the database.
+	FieldGroupSellingApplied = "group_selling_applied"
 	// EdgeUser holds the string denoting the user edge name in mutations.
 	EdgeUser = "user"
 	// EdgeAPIKey holds the string denoting the api_key edge name in mutations.
@@ -231,6 +237,9 @@ var Columns = []string{
 	FieldVideoDurationSeconds,
 	FieldCacheTTLOverridden,
 	FieldCreatedAt,
+	FieldBaseTotalCost,
+	FieldBaseCostBreakdown,
+	FieldGroupSellingApplied,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -330,6 +339,8 @@ var (
 	DefaultCacheTTLOverridden bool
 	// DefaultCreatedAt holds the default value on creation for the "created_at" field.
 	DefaultCreatedAt func() time.Time
+	// DefaultGroupSellingApplied holds the default value on creation for the "group_selling_applied" field.
+	DefaultGroupSellingApplied bool
 )
 
 // OrderOption defines the ordering options for the UsageLog queries.
@@ -608,6 +619,16 @@ func ByCacheTTLOverridden(opts ...sql.OrderTermOption) OrderOption {
 // ByCreatedAt orders the results by the created_at field.
 func ByCreatedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCreatedAt, opts...).ToFunc()
+}
+
+// ByBaseTotalCost orders the results by the base_total_cost field.
+func ByBaseTotalCost(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBaseTotalCost, opts...).ToFunc()
+}
+
+// ByGroupSellingApplied orders the results by the group_selling_applied field.
+func ByGroupSellingApplied(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldGroupSellingApplied, opts...).ToFunc()
 }
 
 // ByUserField orders the results by user field.

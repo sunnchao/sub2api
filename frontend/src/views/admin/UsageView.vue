@@ -205,6 +205,7 @@ import type { OpsErrorLog } from '@/api/admin/ops'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'; import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'; import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { baseCostDetail, accountBilledCost } from '@/utils/billingMode'
 import type { AdminUsageLog, TrendDataPoint, ModelStat, GroupStat, EndpointStat, AdminUser } from '@/types'; import type { AdminUsageStatsResponse, AdminUsageQueryParams } from '@/api/admin/usage'
 
 const { t } = useI18n()
@@ -608,12 +609,12 @@ const exportToExcel = async () => {
         log.billing_type === 1 ? (log.subscription?.template_name?.trim() || log.group?.name?.trim() || '') : '',
         log.input_tokens, log.output_tokens, log.cache_read_tokens, log.cache_creation_tokens,
         log.image_input_tokens ?? 0, log.image_cache_read_tokens ?? 0, log.image_output_tokens ?? 0, log.audio_input_tokens ?? 0, log.audio_output_tokens ?? 0,
-        log.input_cost ?? 0, log.output_cost ?? 0,
-        log.cache_read_cost ?? 0, log.cache_creation_cost ?? 0,
-        log.image_input_cost ?? 0, log.image_cache_read_cost ?? 0, log.image_output_cost ?? 0, log.audio_input_cost ?? 0, log.audio_output_cost ?? 0,
+        baseCostDetail(log, 'input_cost'), baseCostDetail(log, 'output_cost'),
+        baseCostDetail(log, 'cache_read_cost'), baseCostDetail(log, 'cache_creation_cost'),
+        baseCostDetail(log, 'image_input_cost'), baseCostDetail(log, 'image_cache_read_cost'), baseCostDetail(log, 'image_output_cost'), baseCostDetail(log, 'audio_input_cost'), baseCostDetail(log, 'audio_output_cost'),
         log.rate_multiplier?.toPrecision(4) || '1.00', (log.account_rate_multiplier ?? 1).toPrecision(4),
         log.total_cost?.toFixed(6) || '0.000000', log.actual_cost?.toFixed(6) || '0.000000',
-        ((log.account_stats_cost ?? log.total_cost) * (log.account_rate_multiplier ?? 1)).toFixed(6), log.first_token_ms ?? '', log.duration_ms,
+        accountBilledCost(log).toFixed(6), log.first_token_ms ?? '', log.duration_ms,
         log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || ''
       ])
       if (rows.length) {

@@ -24,7 +24,16 @@ vi.mock('vue-i18n', async () => ({
   useI18n: () => ({ t: (key: string) => key })
 }))
 
-function mountView() {
+// 真实 <select> 替身：默认的 Select 桩不转发 update:modelValue，无法切换计费模式。
+const SelectStub = defineComponent({
+  props: ['modelValue', 'options'],
+  emits: ['update:modelValue'],
+  template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)">
+    <option v-for="opt in options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+  </select>`,
+})
+
+function mountView(extraStubs: Record<string, unknown> = {}) {
   return mount(ChannelsView, {
     global: {
       stubs: {
@@ -39,7 +48,8 @@ function mountView() {
           props: ['data'], template: '<div v-for="row in data" :key="row.id"><slot name="cell-actions" :row="row" /></div>'
         }),
         Pagination: true, ConfirmDialog: true, EmptyState: true,
-        Select: true, Icon: true, PlatformIcon: true
+        Select: true, Icon: true, PlatformIcon: true,
+        ...extraStubs
       }
     }
   })
@@ -144,6 +154,48 @@ describe('ChannelsView group selling pricing', () => {
     expect(create).toHaveBeenCalledOnce()
     expect(create.mock.calls[0][0].group_selling_pricing_rules).toEqual([{
       name: '', group_ids: [22], rate_multiplier: 1.8, pricing: [],
+    }])
+    wrapper.unmount()
+  })
+
+  it('saves a per-request group selling card with only a multiplier', async () => {
+    const wrapper = mountView({ Select: SelectStub })
+    await flushPromises()
+    await wrapper.findAll('button').find(item => item.text() === 'admin.channels.createChannel')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('input[required]').setValue('Per-request pricing channel')
+    await wrapper.findAll('label').find(label => label.text() === 'admin.groups.platforms.openai')!
+      .get('input[type="checkbox"]').setValue(true)
+    await wrapper.findAll('button').filter(item => item.text() === 'admin.groups.platforms.openai').at(-1)!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('label').find(label => label.text().includes('OpenAI group'))!
+      .get('input[type="checkbox"]').setValue(true)
+
+    await openGroupSellingRule(wrapper)
+    await wrapper.findAll('button').filter(item => item.text() === '+ common.add').at(-1)!.trigger('click')
+    await flushPromises()
+
+    const modelInput = wrapper.get('input[placeholder="admin.channels.form.modelsPlaceholder"]')
+    await modelInput.setValue('gemini-3.8-flash-c')
+    await modelInput.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    const billingMode = wrapper.findAll('select')
+      .find(select => select.findAll('option').some(option => option.attributes('value') === 'per_request'))!
+    expect(billingMode).toBeDefined()
+    await billingMode.setValue('per_request')
+    await flushPromises()
+    await wrapper.get('[data-testid="model-rate-multiplier"]').setValue('1.5')
+    await wrapper.get('#channel-form').trigger('submit')
+    await flushPromises()
+
+    expect(showError).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0][0].group_selling_pricing_rules).toEqual([{
+      name: '', group_ids: [22], rate_multiplier: null,
+      pricing: [expect.objectContaining({
+        models: ['gemini-3.8-flash-c'], billing_mode: 'per_request', rate_multiplier: 1.5, per_request_price: null,
+      })],
     }])
     wrapper.unmount()
   })

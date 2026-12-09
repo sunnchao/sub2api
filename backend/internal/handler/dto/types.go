@@ -101,14 +101,15 @@ type APIKey struct {
 }
 
 type Group struct {
-	ID               int64   `json:"id"`
-	Name             string  `json:"name"`
-	Description      string  `json:"description"`
-	Platform         string  `json:"platform"`
-	RateMultiplier   float64 `json:"rate_multiplier"`
-	IsExclusive      bool    `json:"is_exclusive"`
-	ShowInModelPlaza bool    `json:"show_in_model_plaza"`
-	Status           string  `json:"status"`
+	ID                 int64    `json:"id"`
+	Name               string   `json:"name"`
+	Description        string   `json:"description"`
+	Platform           string   `json:"platform"`
+	SupportedPlatforms []string `json:"supported_platforms,omitempty"`
+	RateMultiplier     float64  `json:"rate_multiplier"`
+	IsExclusive        bool     `json:"is_exclusive"`
+	ShowInModelPlaza   bool     `json:"show_in_model_plaza"`
+	Status             string   `json:"status"`
 
 	// I18n 名称与描述的各语言译文。只有管理端输出；用户侧接口经 Localized 把
 	// name/description 换成请求语言的版本后清空本字段。
@@ -651,14 +652,17 @@ type UsageLog struct {
 	CacheCreation30mTokens int `json:"cache_creation_30m_tokens"`
 	CacheCreation12hTokens int `json:"cache_creation_12h_tokens"`
 
-	InputCost                 float64 `json:"input_cost"`
-	OutputCost                float64 `json:"output_cost"`
-	CacheCreationCost         float64 `json:"cache_creation_cost"`
-	CacheReadCost             float64 `json:"cache_read_cost"`
-	TotalCost                 float64 `json:"total_cost"`
-	ActualCost                float64 `json:"actual_cost"`
-	RateMultiplier            float64 `json:"rate_multiplier"`
-	LongContextBillingApplied bool    `json:"long_context_billing_applied"`
+	InputCost                 float64            `json:"input_cost"`
+	OutputCost                float64            `json:"output_cost"`
+	CacheCreationCost         float64            `json:"cache_creation_cost"`
+	CacheReadCost             float64            `json:"cache_read_cost"`
+	TotalCost                 float64            `json:"total_cost"`
+	ActualCost                float64            `json:"actual_cost"`
+	RateMultiplier            float64            `json:"rate_multiplier"`
+	LongContextBillingApplied bool               `json:"long_context_billing_applied"`
+	BaseTotalCost             *float64           `json:"base_total_cost"`
+	BaseCostBreakdown         map[string]float64 `json:"base_cost_breakdown"`
+	GroupSellingApplied       bool               `json:"group_selling_applied"`
 
 	BillingType  int8   `json:"billing_type"`
 	RequestType  string `json:"request_type"`

@@ -4,6 +4,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
@@ -18,15 +19,125 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// CompositeGroupPlatformResolver 解析组合分组实际覆盖的具体上游平台列表。
+type CompositeGroupPlatformResolver interface {
+	ResolveCompositeGroupPlatforms(ctx context.Context, groups []service.Group) (map[int64][]string, error)
+}
+
 // APIKeyHandler handles API key-related requests
 type APIKeyHandler struct {
-	apiKeyService *service.APIKeyService
+	apiKeyService         *service.APIKeyService
+	groupPlatformResolver CompositeGroupPlatformResolver
 }
 
 // NewAPIKeyHandler creates a new APIKeyHandler
 func NewAPIKeyHandler(apiKeyService *service.APIKeyService) *APIKeyHandler {
 	return &APIKeyHandler{
 		apiKeyService: apiKeyService,
+	}
+}
+
+// SetGroupPlatformResolver 注入组合分组平台解析器，为组合分组补齐 supported_platforms。
+func (h *APIKeyHandler) SetGroupPlatformResolver(resolver CompositeGroupPlatformResolver) {
+	h.groupPlatformResolver = resolver
+}
+
+func (h *APIKeyHandler) enrichGroupsSupportedPlatforms(ctx context.Context, groups []service.Group) {
+	if h == nil || h.groupPlatformResolver == nil || len(groups) == 0 {
+		return
+	}
+	hasComposite := false
+	for i := range groups {
+		if groups[i].ID > 0 && groups[i].Platform == service.PlatformComposite {
+			hasComposite = true
+			break
+		}
+	}
+	if !hasComposite {
+		return
+	}
+	resolved, err := h.groupPlatformResolver.ResolveCompositeGroupPlatforms(ctx, groups)
+	if err != nil {
+		slog.Warn("api_key_resolve_composite_platforms_failed", "error", err)
+		return
+	}
+	for i := range groups {
+		if groups[i].Platform != service.PlatformComposite {
+			continue
+		}
+		if platforms := resolved[groups[i].ID]; len(platforms) > 0 {
+			groups[i].SupportedPlatforms = append([]string(nil), platforms...)
+		}
+	}
+}
+
+func collectCompositeGroupRefs(
+	key *service.APIKey,
+	seen map[int64]struct{},
+	unique *[]service.Group,
+	refs *[]*service.Group,
+) {
+	if key == nil {
+		return
+	}
+	visit := func(g *service.Group) {
+		if g == nil || g.ID <= 0 || g.Platform != service.PlatformComposite {
+			return
+		}
+		*refs = append(*refs, g)
+		if _, ok := seen[g.ID]; ok {
+			return
+		}
+		seen[g.ID] = struct{}{}
+		*unique = append(*unique, *g)
+	}
+	visit(key.Group)
+	for _, g := range key.Groups {
+		visit(g)
+	}
+}
+
+func (h *APIKeyHandler) enrichAPIKeysSupportedPlatforms(ctx context.Context, keys []service.APIKey) {
+	if h == nil || h.groupPlatformResolver == nil || len(keys) == 0 {
+		return
+	}
+	seen := make(map[int64]struct{})
+	var unique []service.Group
+	var refs []*service.Group
+	for i := range keys {
+		collectCompositeGroupRefs(&keys[i], seen, &unique, &refs)
+	}
+	h.applyResolvedCompositePlatforms(ctx, unique, refs)
+}
+
+func (h *APIKeyHandler) enrichAPIKeySupportedPlatforms(ctx context.Context, key *service.APIKey) {
+	if h == nil || h.groupPlatformResolver == nil || key == nil {
+		return
+	}
+	seen := make(map[int64]struct{})
+	var unique []service.Group
+	var refs []*service.Group
+	collectCompositeGroupRefs(key, seen, &unique, &refs)
+	h.applyResolvedCompositePlatforms(ctx, unique, refs)
+}
+
+func (h *APIKeyHandler) applyResolvedCompositePlatforms(
+	ctx context.Context,
+	unique []service.Group,
+	refs []*service.Group,
+) {
+	if len(unique) == 0 {
+		return
+	}
+	resolved, err := h.groupPlatformResolver.ResolveCompositeGroupPlatforms(ctx, unique)
+	if err != nil {
+		slog.Warn("api_key_resolve_composite_platforms_failed", "error", err)
+		return
+	}
+	for _, ref := range refs {
+		if platforms := resolved[ref.ID]; len(platforms) > 0 {
+			ref.SupportedPlatforms = append([]string(nil), platforms...)
+		}
 	}
 }
 
@@ -142,6 +253,7 @@ func (h *APIKeyHandler) List(c *gin.Context) {
 		return
 	}
 
+	h.enrichAPIKeysSupportedPlatforms(c.Request.Context(), keys)
 	out := make([]dto.APIKey, 0, len(keys))
 	for i := range keys {
 		out = append(out, *dto.APIKeyFromService(&keys[i]).Localized(c.GetHeader("Accept-Language")))
@@ -176,6 +288,7 @@ func (h *APIKeyHandler) GetByID(c *gin.Context) {
 		return
 	}
 
+	h.enrichAPIKeySupportedPlatforms(c.Request.Context(), key)
 	response.Success(c, dto.APIKeyFromService(key).Localized(c.GetHeader("Accept-Language")))
 }
 
@@ -225,6 +338,7 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 		if err != nil {
 			return nil, err
 		}
+		h.enrichAPIKeySupportedPlatforms(ctx, key)
 		return dto.APIKeyFromService(key).Localized(c.GetHeader("Accept-Language")), nil
 	})
 }
@@ -294,6 +408,7 @@ func (h *APIKeyHandler) Update(c *gin.Context) {
 		return
 	}
 
+	h.enrichAPIKeySupportedPlatforms(c.Request.Context(), key)
 	response.Success(c, dto.APIKeyFromService(key).Localized(c.GetHeader("Accept-Language")))
 }
 
@@ -336,6 +451,7 @@ func (h *APIKeyHandler) GetAvailableGroups(c *gin.Context) {
 		return
 	}
 
+	h.enrichGroupsSupportedPlatforms(c.Request.Context(), groups)
 	out := make([]dto.Group, 0, len(groups))
 	for i := range groups {
 		out = append(out, *dto.GroupFromService(&groups[i]).Localized(c.GetHeader("Accept-Language")))

@@ -1434,3 +1434,130 @@ func TestListPlazaGroups_CompositeGroupIncludesCustomPlatformAccountModels(t *te
 	require.Equal(t, "acme_ai", out[0].Models[0].Platform)
 	require.Equal(t, "acme-v1", out[0].Models[0].Name)
 }
+
+func TestResolveCompositeGroupPlatforms_SkipsRepoWhenNoCompositeGroups(t *testing.T) {
+	called := false
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			called = true
+			return nil, errors.New("should not be called")
+		},
+	}
+	svc := NewModelPlazaService(repo, nil, nil, nil, nil, nil, nil)
+	got, err := svc.ResolveCompositeGroupPlatforms(context.Background(), []Group{
+		{ID: 1, Name: "anthropic-only", Platform: PlatformAnthropic},
+		{ID: 2, Name: "openai-only", Platform: PlatformOpenAI},
+	})
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.False(t, called, "非 composite 分组不应触发渠道仓储查询")
+}
+
+func TestResolveCompositeGroupPlatforms_MatchesListGroupsAndCatalogOrder(t *testing.T) {
+	require.NoError(t, domain.SetDynamicPlatforms([]domain.PlatformSpec{{
+		ID:          "acme_ai",
+		DisplayName: "Acme AI",
+		Gateway:     domain.PlatformGatewayOpenAI,
+	}}))
+	t.Cleanup(domain.ResetDynamicPlatforms)
+
+	channels := []Channel{
+		{
+			ID:       1,
+			Name:     "ch-main",
+			Status:   StatusActive,
+			GroupIDs: []int64{10, 20},
+			ModelPricing: []ChannelModelPricing{
+				{Platform: PlatformDeepseek, Models: []string{"deepseek-flash"}, InputPrice: testPtrFloat64(1e-6)},
+				{Platform: PlatformOpenAI, Models: []string{"gpt-5.4", "gpt-5.3"}, InputPrice: testPtrFloat64(2e-6)},
+				{Platform: PlatformGemini, Models: []string{"gemini-2.5-pro"}, InputPrice: testPtrFloat64(1e-6)},
+			},
+		},
+		{
+			ID:             2,
+			Name:           "ch-restricted",
+			Status:         StatusActive,
+			GroupIDs:       []int64{30},
+			RestrictModels: true,
+			ModelPricing: []ChannelModelPricing{
+				{Platform: PlatformKimi, Models: []string{"kimi-k2"}, InputPrice: testPtrFloat64(1e-6)},
+			},
+			ModelMapping: map[string]map[string]string{
+				PlatformOpenAI: {"gpt-unlisted": "gpt-unlisted"},
+			},
+		},
+	}
+	groups := []Group{
+		{
+			ID:             10,
+			Name:           "comp-main",
+			Platform:       PlatformComposite,
+			RateMultiplier: 1,
+			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"deepseek-flash", "gpt-5.4", "my-route", "acme-v1"}},
+		},
+		{
+			ID:             20,
+			Name:           "ordinary-openai",
+			Platform:       PlatformOpenAI,
+			RateMultiplier: 1,
+		},
+		{
+			ID:             30,
+			Name:           "comp-restricted",
+			Platform:       PlatformComposite,
+			RateMultiplier: 1,
+		},
+	}
+	accounts := []Account{
+		{
+			ID: 1, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs: []int64{10},
+		},
+		{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs:    []int64{10, 20},
+			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.4": "gpt-5.4"}},
+		},
+		{
+			ID: 3, Platform: "acme_ai", Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs:    []int64{10},
+			Credentials: map[string]any{"model_mapping": map[string]any{"acme-v1": "acme-v1"}},
+		},
+		{
+			ID: 4, Platform: PlatformKimi, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs: []int64{30},
+		},
+	}
+	routes := map[int64][]CompositeModelRoute{
+		10: {{
+			ID: 1, GroupID: 10, PublicModel: "my-route", MatchType: CompositeRouteMatchExact,
+			TargetPlatform: PlatformOpenAI, UpstreamModel: "gpt-5.4", Endpoint: CompositeRouteEndpointAny, Enabled: true,
+		}},
+	}
+
+	svc := newPlazaServiceWithAccess(channels, groups, accounts, routes)
+	plazaGroups, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	resolved, err := svc.ResolveCompositeGroupPlatforms(context.Background(), groups)
+	require.NoError(t, err)
+
+	// 验证与 ListGroups 实际产出的模型平台集合完全一致，且按 domain.Platforms() 顺序排列。
+	plazaPlatformsByGroup := make(map[int64]map[string]struct{})
+	for _, pg := range plazaGroups {
+		if pg.Platform != PlatformComposite {
+			continue
+		}
+		set := make(map[string]struct{})
+		for _, m := range pg.Models {
+			set[m.Platform] = struct{}{}
+		}
+		plazaPlatformsByGroup[pg.ID] = set
+	}
+
+	require.Equal(t, []string{PlatformOpenAI, PlatformDeepseek, "acme_ai"}, resolved[10])
+	require.Equal(t, []string{PlatformKimi}, resolved[30])
+	require.NotContains(t, resolved, int64(20), "普通非 composite 分组不返回在结果中")
+	for _, gid := range []int64{10, 30} {
+		require.Equal(t, sortPlatformsByCatalogOrder(plazaPlatformsByGroup[gid]), resolved[gid])
+	}
+}

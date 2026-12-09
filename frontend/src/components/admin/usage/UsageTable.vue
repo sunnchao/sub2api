@@ -283,7 +283,7 @@
               </div>
             </div>
             <div v-if="showAccountBilling && row.account_rate_multiplier != null" class="mt-0.5 text-[11px] text-orange-500 dark:text-orange-400">
-              A ${{ accountBilled(row).toFixed(6) }}
+              A ${{ accountBilledCost(row).toFixed(6) }}
             </div>
           </div>
         </template>
@@ -494,59 +494,59 @@
           <!-- Cost Breakdown -->
           <div class="mb-2 border-b border-gray-700 pb-1.5">
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.costDetails') }}</div>
-            <div v-if="tooltipData && tooltipData.input_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'input_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.inputCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.input_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ costDetail(tooltipData, 'input_cost').toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && hasImageInputCost(tooltipData)" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'image_input_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageInputCost') }}</span>
-              <span class="font-medium text-fuchsia-300">${{ tooltipData.image_input_cost.toFixed(8) }}</span>
+              <span class="font-medium text-fuchsia-300">${{ costDetail(tooltipData, 'image_input_cost').toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && hasAudioInputCost(tooltipData)" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'audio_input_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.audioInputCost') }}</span>
-              <span class="font-medium text-teal-300">${{ (tooltipData.audio_input_cost ?? 0).toFixed(8) }}</span>
+              <span class="font-medium text-teal-300">${{ costDetail(tooltipData, 'audio_input_cost').toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && tooltipData.output_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'output_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.outputCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.output_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ costDetail(tooltipData, 'output_cost').toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && hasImageOutputCost(tooltipData)" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'image_output_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageOutputCost') }}</span>
-              <span class="font-medium text-pink-300">${{ tooltipData.image_output_cost.toFixed(8) }}</span>
+              <span class="font-medium text-pink-300">${{ costDetail(tooltipData, 'image_output_cost').toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && hasAudioOutputCost(tooltipData)" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'audio_output_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.audioOutputCost') }}</span>
-              <span class="font-medium text-amber-300">${{ (tooltipData.audio_output_cost ?? 0).toFixed(8) }}</span>
+              <span class="font-medium text-amber-300">${{ costDetail(tooltipData, 'audio_output_cost').toFixed(8) }}</span>
             </div>
             <!-- Token billing: show unit prices per 1M tokens -->
             <template v-if="tooltipData && !isImageUsage(tooltipData) && (!tooltipData.billing_mode || tooltipData.billing_mode === BILLING_MODE_TOKEN)">
               <div v-if="tooltipData && textInputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.inputTokenPrice') }}</span>
-                <span class="font-medium text-sky-300">{{ formatTokenPricePerMillion(tooltipData.input_cost, textInputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-sky-300">{{ formatTokenPricePerMillion(costDetail(tooltipData, 'input_cost'), textInputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
               <div v-if="tooltipData && hasImageInputTokens(tooltipData)" class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.imageInputTokenPrice') }}</span>
-                <span class="font-medium text-fuchsia-300">{{ formatTokenPricePerMillion(tooltipData.image_input_cost ?? 0, tooltipData.image_input_tokens) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-fuchsia-300">{{ formatTokenPricePerMillion(costDetail(tooltipData, 'image_input_cost'), tooltipData.image_input_tokens) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
               <div v-if="tooltipData && hasAudioInputTokens(tooltipData)" class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.audioInputTokenPrice') }}</span>
-                <span class="font-medium text-teal-300">{{ formatTokenPricePerMillion(tooltipData.audio_input_cost ?? 0, tooltipData.audio_input_tokens ?? 0) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-teal-300">{{ formatTokenPricePerMillion(costDetail(tooltipData, 'audio_input_cost'), tooltipData.audio_input_tokens ?? 0) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
               <div v-if="tooltipData && hasImageCacheReadTokens(tooltipData)" class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.imageCacheReadTokenPrice') }}</span>
-                <span class="font-medium text-cyan-300">{{ formatTokenPricePerMillion(tooltipData.image_cache_read_cost ?? 0, tooltipData.image_cache_read_tokens ?? 0) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-cyan-300">{{ formatTokenPricePerMillion(costDetail(tooltipData, 'image_cache_read_cost'), tooltipData.image_cache_read_tokens ?? 0) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
-              <div v-if="tooltipData && tooltipData.output_cost > 0 && textOutputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
+              <div v-if="costDetail(tooltipData, 'output_cost') > 0 && textOutputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.outputTokenPrice') }}</span>
-                <span class="font-medium text-violet-300">{{ formatTokenPricePerMillion(tooltipData.output_cost, textOutputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-violet-300">{{ formatTokenPricePerMillion(costDetail(tooltipData, 'output_cost'), textOutputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
               <div v-if="tooltipData && hasImageOutputTokens(tooltipData)" class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.imageOutputTokenPrice') }}</span>
-                <span class="font-medium text-pink-300">{{ formatTokenPricePerMillion(tooltipData.image_output_cost ?? 0, tooltipData.image_output_tokens) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-pink-300">{{ formatTokenPricePerMillion(costDetail(tooltipData, 'image_output_cost'), tooltipData.image_output_tokens) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
               <div v-if="tooltipData && hasAudioOutputTokens(tooltipData)" class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.audioOutputTokenPrice') }}</span>
-                <span class="font-medium text-amber-300">{{ formatTokenPricePerMillion(tooltipData.audio_output_cost ?? 0, tooltipData.audio_output_tokens ?? 0) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-amber-300">{{ formatTokenPricePerMillion(costDetail(tooltipData, 'audio_output_cost'), tooltipData.audio_output_tokens ?? 0) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
             </template>
             <template v-else-if="tooltipData && isImageUsage(tooltipData)">
@@ -580,24 +580,24 @@
               </div>
               <div class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.imageTotalPrice') }}</span>
-                <span class="font-medium text-white">${{ tooltipData.total_cost?.toFixed(8) || '0.00000000' }}</span>
+                <span class="font-medium text-white">${{ baseTotalCost(tooltipData).toFixed(8) }}</span>
               </div>
             </template>
             <div v-else class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.unitPrice') }}</span>
-              <span class="font-medium text-sky-300">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
+              <span class="font-medium text-sky-300">${{ baseTotalCost(tooltipData).toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && tooltipData.cache_creation_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'cache_creation_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheCreationCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.cache_creation_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ costDetail(tooltipData, 'cache_creation_cost').toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && tooltipData.cache_read_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'cache_read_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheReadCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.cache_read_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ costDetail(tooltipData, 'cache_read_cost').toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && hasImageCacheReadCost(tooltipData)" class="flex items-center justify-between gap-4">
+            <div v-if="costDetail(tooltipData, 'image_cache_read_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageCacheReadCost') }}</span>
-              <span class="font-medium text-cyan-300">${{ (tooltipData.image_cache_read_cost ?? 0).toFixed(8) }}</span>
+              <span class="font-medium text-cyan-300">${{ costDetail(tooltipData, 'image_cache_read_cost').toFixed(8) }}</span>
             </div>
           </div>
           <!-- Rate and Summary -->
@@ -611,7 +611,20 @@
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.original') }}</span>
-            <span class="font-medium text-white">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
+            <span class="font-medium text-white">${{ baseTotalCost(tooltipData).toFixed(8) }}</span>
+          </div>
+          <div
+            v-if="hasGroupSelling(tooltipData)"
+            class="flex items-center justify-between gap-6"
+            data-testid="cost-tooltip-group-selling"
+          >
+            <span class="text-gray-400">{{ t('usage.groupSelling') }}</span>
+            <span class="font-semibold text-amber-300">
+              {{ groupSellingAdjustment(tooltipData) >= 0 ? '+' : '-' }}${{ Math.abs(groupSellingAdjustment(tooltipData)).toFixed(8) }}
+              <template v-if="groupSellingMultiplier(tooltipData) != null">
+                (&times;{{ formatMultiplier(groupSellingMultiplier(tooltipData) ?? 0) }})
+              </template>
+            </span>
           </div>
           <div class="flex items-center justify-between gap-6" data-testid="cost-tooltip-billing-source">
             <span class="text-gray-400">{{ t('usage.billingSource') }}</span>
@@ -639,13 +652,15 @@
               <span class="text-gray-400">{{ t('usage.accountMultiplier') }}</span>
               <span class="font-semibold text-blue-400">{{ formatMultiplier(tooltipData?.account_rate_multiplier ?? 1) }}x</span>
             </div>
-            <div class="flex items-center justify-between gap-6">
+            <div class="flex items-center justify-between gap-6" data-testid="cost-tooltip-account-billed">
               <span class="text-gray-400">{{ t('usage.accountBilled') }}</span>
               <span class="font-semibold text-green-400">
-                ${{ accountBilled({
+                ${{ accountBilledCost({
                   total_cost: tooltipData?.total_cost,
+                  base_total_cost: tooltipData?.base_total_cost,
                   account_stats_cost: tooltipData?.account_stats_cost,
                   account_rate_multiplier: tooltipData?.account_rate_multiplier,
+                  group_selling_applied: tooltipData?.group_selling_applied,
                 }).toFixed(8) }}
               </span>
             </div>
@@ -683,6 +698,9 @@ import {
   isImageUsage,
   getDisplayBillingMode,
   imageUnitPrice,
+  baseTotalCost,
+  baseCostDetail,
+  accountBilledCost,
 } from '@/utils/billingMode'
 import {
   formatImageBillingSize,
@@ -692,24 +710,30 @@ import {
   formatImageSizeSource,
   hasImageOutputTokens,
   textOutputTokens,
-  hasImageOutputCost,
   hasImageInputTokens,
   textInputTokens,
-  hasImageInputCost,
   hasImageCacheReadTokens,
   textCacheReadTokens,
-  hasImageCacheReadCost,
   hasAudioInputTokens,
-  hasAudioInputCost,
   hasAudioOutputTokens,
-  hasAudioOutputCost,
 } from '@/utils/imageUsage'
 
-/** Compute the account-billed cost for display: (account_stats_cost ?? total_cost) * rate_multiplier */
-function accountBilled(row: { total_cost?: number | null; account_stats_cost?: number | null; account_rate_multiplier?: number | null }): number {
-  const base = row.account_stats_cost != null ? row.account_stats_cost : (row.total_cost ?? 0)
-  const result = base * (row.account_rate_multiplier ?? 1)
-  return Number.isNaN(result) ? 0 : result
+const costDetail = baseCostDetail
+
+function hasGroupSelling(row: { group_selling_applied?: boolean; base_total_cost?: number | null; total_cost?: number | null } | null | undefined): boolean {
+  if (row?.group_selling_applied !== true || row.base_total_cost == null) return false
+  return Math.abs((row.total_cost ?? 0) - row.base_total_cost) > 1e-12
+}
+
+function groupSellingAdjustment(row: { total_cost?: number | null; base_total_cost?: number | null } | null | undefined): number {
+  return (row?.total_cost ?? 0) - (row?.base_total_cost ?? 0)
+}
+
+function groupSellingMultiplier(row: { total_cost?: number | null; base_total_cost?: number | null } | null | undefined): number | null {
+  const base = row?.base_total_cost ?? 0
+  if (base <= 0) return null
+  const multiplier = (row?.total_cost ?? 0) / base
+  return Number.isFinite(multiplier) ? multiplier : null
 }
 
 function isSubscriptionBilled(row: { billing_type?: number | null } | null | undefined): boolean {

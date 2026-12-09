@@ -253,6 +253,16 @@ func ProvideCheckinHandler(
 	return NewCheckinHandler(checkinService)
 }
 
+// ProvideAPIKeyHandler 创建 APIKeyHandler 并注入组合分组平台解析器。
+func ProvideAPIKeyHandler(
+	apiKeyService *service.APIKeyService,
+	plazaService *service.ModelPlazaService,
+) *APIKeyHandler {
+	h := NewAPIKeyHandler(apiKeyService)
+	h.SetGroupPlatformResolver(plazaService)
+	return h
+}
+
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
 	authHandler *AuthHandler,
@@ -319,7 +329,7 @@ var ProviderSet = wire.NewSet(
 	ProvideAuthHandler,
 	ProvideUserHandler,
 	NewMCPOAuthHandler,
-	NewAPIKeyHandler,
+	ProvideAPIKeyHandler,
 	NewUsageHandler,
 	NewRedeemHandler,
 	NewNewAPIMigrationHandler,

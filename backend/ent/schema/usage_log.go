@@ -205,6 +205,21 @@ func (UsageLog) Fields() []ent.Field {
 			Default(time.Now).
 			Immutable().
 			SchemaType(map[string]string{dialect.Postgres: "timestamptz"}),
+
+		// BaseTotalCost is the total before group selling pricing rules were
+		// applied. NULL for historical rows and rows without group selling.
+		field.Float("base_total_cost").
+			Optional().
+			Nillable().
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}),
+		// BaseCostBreakdown keeps the per-component base-price costs.
+		field.JSON("base_cost_breakdown", map[string]float64{}).
+			Optional().
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}),
+		// GroupSellingApplied reports whether group selling pricing changed the
+		// customer-facing total for this row.
+		field.Bool("group_selling_applied").
+			Default(false),
 	}
 }
 

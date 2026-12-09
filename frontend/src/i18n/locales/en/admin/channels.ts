@@ -184,6 +184,7 @@ export default {
         multiplierPlaceholder: 'Not set',
         modelRateMultiplier: 'Model multiplier',
         modelRateMultiplierHint: 'Final cost = card price × model multiplier, then × group multiplier. In Token mode, blank prices use the official base price; per-request/image/video cards still require a price or tier. Leave empty for 1×.',
+        modelRateMultiplierHintMultiplierOnly: 'Final cost = original channel model pricing × model multiplier, then × group multiplier. A multiplier alone also works for per-request/image modes, using the original card\'s per-request price; if the channel has no pricing for the model, Token mode falls back to the official base price. Leave empty for 1×.',
         modelRateMultiplierPositive: 'The model multiplier must be a finite number greater than 0',
         multiplierPositive: 'Fast/Flex multipliers must be finite numbers greater than 0',
         inputMultiplier: 'Input Mult.',

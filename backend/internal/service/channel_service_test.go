@@ -2553,6 +2553,13 @@ func TestValidateGroupSellingPricingRules(t *testing.T) {
 			RateMultiplier: testPtrFloat64(1.5),
 		}},
 	}}), "per-model multiplier cards may omit explicit prices and use the channel base price")
+	require.NoError(t, validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ChannelModelPricing{{
+			Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+			RateMultiplier: testPtrFloat64(1.5),
+		}},
+	}}), "per-request multiplier cards use the channel per-request base price")
 	require.Equal(t, "GROUP_SELLING_RULE_PRICE_REQUIRED", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
 		GroupIDs: []int64{10},
 		Pricing: []ChannelModelPricing{{

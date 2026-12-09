@@ -51,6 +51,7 @@ const messages: Record<string, string> = {
   'usage.rate': 'Rate',
   'usage.accountMultiplier': 'Account rate',
   'usage.original': 'Original',
+  'usage.groupSelling': 'Group selling price',
   'usage.userBilled': 'User billed',
   'usage.accountBilled': 'Account billed',
   'usage.imageUnit': ' images',
@@ -384,6 +385,208 @@ describe('admin UsageTable tooltip', () => {
     expect(text).toContain('$5.0000 / 1M tokens')
     expect(text).toContain('$30.0000 / 1M tokens')
     expect(text).toContain('$0.069568')
+  })
+
+  it('shows base-price cost details and the group selling adjustment separately', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-group-selling',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 12_000,
+      output_tokens: 4_000,
+      input_cost: 0.075,
+      output_cost: 0.05,
+      total_cost: 0.125,
+      base_total_cost: 0.1,
+      base_cost_breakdown: { input_cost: 0.06, output_cost: 0.04 },
+      group_selling_applied: true,
+      actual_cost: 0.125,
+      account_rate_multiplier: 1,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const triggers = wrapper.findAll('.group.relative')
+      await triggers[triggers.length - 1].trigger('mouseenter')
+      await nextTick()
+
+      const tooltip = wrapper.get('.fixed')
+      const text = tooltip.text()
+      expect(text).toContain('$0.06000000')
+      expect(text).toContain('$0.04000000')
+      expect(text).toContain('$5.0000 / 1M tokens')
+      expect(text).toContain('$10.0000 / 1M tokens')
+      expect(text).toContain('Original$0.10000000')
+      expect(tooltip.get('[data-testid="cost-tooltip-group-selling"]').text()).toContain('+$0.02500000')
+      expect(tooltip.get('[data-testid="cost-tooltip-group-selling"]').text()).toContain('1.25')
+      expect(text).toContain('$0.12500000')
+      expect(tooltip.get('[data-testid="cost-tooltip-account-billed"]').text()).toContain('$0.10000000')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('falls back to stored costs for historical rows without a base snapshot', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-historical',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 1_000,
+      input_cost: 0.01,
+      output_cost: 0,
+      total_cost: 0.01,
+      actual_cost: 0.01,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const triggers = wrapper.findAll('.group.relative')
+      await triggers[triggers.length - 1].trigger('mouseenter')
+      await nextTick()
+
+      const text = wrapper.get('.fixed').text()
+      expect(text).toContain('$0.01000000')
+      expect(text).toContain('$10.0000 / 1M tokens')
+      expect(text).toContain('Original$0.01000000')
+      expect(wrapper.find('[data-testid="cost-tooltip-group-selling"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('hides the group selling row when the multiplier is exactly 1', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-group-selling-same-price',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 1_000,
+      input_cost: 0.01,
+      total_cost: 0.01,
+      base_total_cost: 0.01,
+      base_cost_breakdown: { input_cost: 0.01 },
+      group_selling_applied: true,
+      actual_cost: 0.01,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const triggers = wrapper.findAll('.group.relative')
+      await triggers[triggers.length - 1].trigger('mouseenter')
+      await nextTick()
+
+      expect(wrapper.find('[data-testid="cost-tooltip-group-selling"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows the adjustment without a multiplier when the base total is zero', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-group-selling-zero-base',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 1_000,
+      input_cost: 0.01,
+      total_cost: 0.01,
+      base_total_cost: 0,
+      base_cost_breakdown: { input_cost: 0 },
+      group_selling_applied: true,
+      actual_cost: 0.01,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const triggers = wrapper.findAll('.group.relative')
+      await triggers[triggers.length - 1].trigger('mouseenter')
+      await nextTick()
+
+      const groupSellingRow = wrapper.get('[data-testid="cost-tooltip-group-selling"]')
+      expect(groupSellingRow.text()).toContain('+$0.01000000')
+      expect(groupSellingRow.text()).not.toContain('×1')
+      expect(groupSellingRow.text()).not.toContain('(×')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('does not fall back to marked-up row costs when the base snapshot lacks a key', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-group-selling-partial-snapshot',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 1_000,
+      input_cost: 0.0125,
+      output_cost: 0,
+      total_cost: 0.0125,
+      base_total_cost: 0.01,
+      base_cost_breakdown: { output_cost: 0 },
+      group_selling_applied: true,
+      actual_cost: 0.0125,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const triggers = wrapper.findAll('.group.relative')
+      await triggers[triggers.length - 1].trigger('mouseenter')
+      await nextTick()
+
+      const text = wrapper.get('.fixed').text()
+      expect(text).not.toContain('Input Cost')
+      expect(text).not.toContain('$10.0000 / 1M tokens')
+      expect(text).toContain('Original$0.01000000')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows zero base costs and account billing when group selling snapshot is missing', async () => {
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-group-selling-missing-base',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 1_000,
+      input_cost: 0.025,
+      output_cost: 0,
+      total_cost: 0.025,
+      base_total_cost: null,
+      base_cost_breakdown: null,
+      group_selling_applied: true,
+      actual_cost: 0.025,
+      account_rate_multiplier: 1.5,
+      account_stats_cost: null,
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      const triggers = wrapper.findAll('.group.relative')
+      await triggers[triggers.length - 1].trigger('mouseenter')
+      await nextTick()
+
+      const text = wrapper.get('.fixed').text()
+      expect(text).not.toContain('$25.0000 / 1M tokens')
+      expect(text).toContain('Original$0.00000000')
+      expect(wrapper.get('[data-testid="cost-tooltip-account-billed"]').text()).toContain('$0.00000000')
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it.each(['token', 'image', 'per_request'])('keeps eight decimal places in %s cost details', async (billingMode) => {

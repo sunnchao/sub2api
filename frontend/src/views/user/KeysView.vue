@@ -166,6 +166,7 @@
                   <GroupBadge
                     :name="getKeyGroups(row)[0].name"
                     :platform="getKeyGroups(row)[0].platform"
+                    :supported-platforms="resolveGroupSupportedPlatforms(getKeyGroups(row)[0])"
                     :subscription-type="getKeyGroups(row)[0].subscription_type"
                     :rate-multiplier="getKeyGroups(row)[0].rate_multiplier"
                     :user-rate-multiplier="userGroupRates[getKeyGroups(row)[0].id]"
@@ -187,6 +188,8 @@
                     <GroupBadge
                       :name="g.name"
                       :platform="g.platform"
+                      :supported-platforms="resolveGroupSupportedPlatforms(g)"
+                      :max-supported-platforms="3"
                       :subscription-type="g.subscription_type"
                       :rate-multiplier="g.rate_multiplier"
                       :user-rate-multiplier="userGroupRates[g.id]"
@@ -652,6 +655,7 @@
                 <GroupOptionItem
                   :name="option.label"
                   :platform="option.platform"
+                  :supported-platforms="option.supportedPlatforms"
                   :subscription-type="option.subscriptionType"
                   :rate-multiplier="option.rate"
                   :user-rate-multiplier="option.userRate"
@@ -723,6 +727,7 @@
                     v-if="item.option"
                     :name="item.option.label"
                     :platform="item.option.platform"
+                    :supported-platforms="item.option.supportedPlatforms"
                     :subscription-type="item.option.subscriptionType"
                     :rate-multiplier="item.option.rate"
                     :user-rate-multiplier="item.option.userRate"
@@ -1365,6 +1370,7 @@
             <GroupOptionItem
               :name="option.label"
               :platform="option.platform"
+              :supported-platforms="option.supportedPlatforms"
               :subscription-type="option.subscriptionType"
               :rate-multiplier="option.rate"
               :user-rate-multiplier="option.userRate"
@@ -1433,6 +1439,7 @@ import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass, platformLabel } from '@/utils/platformColors'
 import { GROUP_PLATFORM_OPTIONS } from '@/constants/platforms'
+import { listEnabledPlatforms } from '@/constants/platformCatalog'
 import { VueDraggable } from 'vue-draggable-plus'
 import {
   CC_SWITCH_USAGE_SCRIPT,
@@ -1465,6 +1472,7 @@ interface GroupOption {
   peakRateMultiplier: number
   subscriptionType: SubscriptionType
   platform: GroupPlatform
+  supportedPlatforms: GroupPlatform[]
 }
 
 const appStore = useAppStore()
@@ -1729,6 +1737,27 @@ const onStatusFilterChange = (value: string | number | boolean | null) => {
   onFilterChange()
 }
 
+const availableGroupsById = computed(() => new Map(groups.value.map((g) => [g.id, g])))
+
+const resolveGroupSupportedPlatforms = (group: Group): GroupPlatform[] | undefined =>
+  group.supported_platforms?.length
+    ? group.supported_platforms
+    : availableGroupsById.value.get(group.id)?.supported_platforms
+
+const getGroupPlatforms = (
+  platform: GroupPlatform,
+  supportedPlatforms?: GroupPlatform[]
+): GroupPlatform[] => {
+  if (platform !== 'composite') {
+    return platform ? [platform] : []
+  }
+  const set = new Set<GroupPlatform>(['composite'])
+  for (const p of supportedPlatforms ?? []) {
+    if (p && p !== 'composite') set.add(p)
+  }
+  return [...set]
+}
+
 // Convert groups to Select options format with rate multiplier and subscription type
 const groupOption = (group: Group): GroupOption => ({
     value: group.id,
@@ -1741,18 +1770,28 @@ const groupOption = (group: Group): GroupOption => ({
     peakEnd: group.peak_end,
     peakRateMultiplier: group.peak_rate_multiplier,
     subscriptionType: group.subscription_type,
-    platform: group.platform
+    platform: group.platform,
+    supportedPlatforms: resolveGroupSupportedPlatforms(group) ?? []
 })
 const groupOptions = computed(() => groups.value.map(groupOption))
 
 const selectedProviderFilter = ref<GroupPlatform | 'all'>('all')
 const formGroupSearchQuery = ref('')
 
+/** 后台登记的自定义平台：即便当前没有可绑定分组也要作为平台类型出现在下拉里。 */
+const selectableCustomPlatforms = computed(() =>
+  new Set(listEnabledPlatforms().filter(spec => spec.custom === true).map(spec => spec.id))
+)
+const isSelectableCustomPlatform = (platform: string): boolean =>
+  selectableCustomPlatforms.value.has(platform)
+
 const providerFilterOptions = computed<ProviderOption[]>(() => {
   if (groups.value.length === 0) return []
   const counts = new Map<GroupPlatform, number>()
   for (const group of groups.value) {
-    counts.set(group.platform, (counts.get(group.platform) ?? 0) + 1)
+    for (const platform of getGroupPlatforms(group.platform, group.supported_platforms)) {
+      counts.set(platform, (counts.get(platform) ?? 0) + 1)
+    }
   }
   const options: ProviderOption[] = [
     { value: 'all', label: t('keys.allProviders'), count: groups.value.length }
@@ -1760,7 +1799,10 @@ const providerFilterOptions = computed<ProviderOption[]>(() => {
   const seen = new Set<GroupPlatform>()
   for (const opt of GROUP_PLATFORM_OPTIONS) {
     const count = counts.get(opt.value) ?? 0
-    if (count > 0) {
+    // 后台登记的自定义平台始终作为平台类型列出：没有可绑定分组（未建分组、
+    // 分组停用、专属分组未授权）时平台会从下拉里静默消失，用户无法判断是
+    // 平台没登记还是分组不可用。选中后由分组列表的空态说明原因。
+    if (count > 0 || isSelectableCustomPlatform(opt.value)) {
       options.push({ value: opt.value, label: opt.label, count })
       seen.add(opt.value)
     }
@@ -1776,7 +1818,10 @@ const providerFilterOptions = computed<ProviderOption[]>(() => {
 const filteredFormGroupOptions = computed(() => {
   const query = formGroupSearchQuery.value.trim().toLowerCase()
   return groupOptions.value.filter((group) => {
-    if (selectedProviderFilter.value !== 'all' && group.platform !== selectedProviderFilter.value) {
+    if (
+      selectedProviderFilter.value !== 'all' &&
+      !getGroupPlatforms(group.platform, group.supportedPlatforms).includes(selectedProviderFilter.value)
+    ) {
       return false
     }
     if (!query) return true

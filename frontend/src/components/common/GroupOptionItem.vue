@@ -9,6 +9,8 @@
       <GroupBadge
         :name="name"
         :platform="platform"
+        :supported-platforms="supportedPlatforms"
+        :max-supported-platforms="6"
         :subscription-type="subscriptionType"
         :show-rate="false"
         class="groupOptionItemBadge"
@@ -71,6 +73,7 @@ const { t } = useI18n()
 interface Props {
   name: string
   platform: GroupPlatform
+  supportedPlatforms?: GroupPlatform[]
   subscriptionType?: SubscriptionType
   rateMultiplier?: number
   userRateMultiplier?: number | null

@@ -31,9 +31,18 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 	privateGroup := &service.Group{ID: 9, Name: "private-group-name", Description: "private-group-description", RateMultiplier: 7}
 	privateSub := &service.UserSubscription{ID: 10, User: privateUser, Group: privateGroup, DailyUsageUSD: 100}
 	privateAccount := &service.Account{ID: 11, Name: "private-account-name", Credentials: map[string]any{"access_token": "private-account-token"}}
+	baseTotalCost := 1.0
 	for _, scoped := range []bool{true, false} {
 		t.Run(map[bool]string{true: "受限用量读取", false: "完整管理员保留响应"}[scoped], func(t *testing.T) {
-			repo := &scopedUsageResponseRepo{records: []service.UsageLog{{ID: 12, UserID: 7, APIKeyID: 8, AccountID: 11, RequestID: "request-public", RequestedModel: "requested-model", Model: "effective-model", InputTokens: 123, OutputTokens: 456, TotalCost: 1.25, ActualCost: 1, User: privateUser, APIKey: privateKey, Group: privateGroup, Subscription: privateSub, Account: privateAccount}}}
+			repo := &scopedUsageResponseRepo{records: []service.UsageLog{{
+				ID: 12, UserID: 7, APIKeyID: 8, AccountID: 11, RequestID: "request-public",
+				RequestedModel: "requested-model", Model: "effective-model",
+				InputTokens: 123, OutputTokens: 456, TotalCost: 1.25, ActualCost: 1,
+				BaseTotalCost:       &baseTotalCost,
+				BaseCostBreakdown:   map[string]float64{"input_cost": 1.0},
+				GroupSellingApplied: true,
+				User:                privateUser, APIKey: privateKey, Group: privateGroup, Subscription: privateSub, Account: privateAccount,
+			}}}
 			h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), nil, nil, nil)
 			r := gin.New()
 			r.Use(func(c *gin.Context) {
@@ -60,6 +69,9 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 			require.JSONEq(t, `1.25`, string(item["total_cost"]))
 			require.JSONEq(t, `"requested-model"`, string(item["model"]))
 			require.JSONEq(t, `8`, string(item["api_key_id"]))
+			require.JSONEq(t, `1`, string(item["base_total_cost"]))
+			require.JSONEq(t, `{"input_cost":1}`, string(item["base_cost_breakdown"]))
+			require.JSONEq(t, `true`, string(item["group_selling_applied"]))
 			if scoped {
 				require.NotContains(t, w.Body.String(), "private-")
 				require.NotContains(t, w.Body.String(), "97531")

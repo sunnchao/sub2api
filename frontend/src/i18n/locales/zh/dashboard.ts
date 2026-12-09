@@ -491,6 +491,7 @@ export default {
     serviceTierStandard: 'Standard',
     rate: '倍率',
     original: '原始',
+    groupSelling: '分组售价',
     billed: '计费',
     noRecords: '未找到使用记录，请尝试调整筛选条件。',
     statsUnavailable: '用量统计暂不可用',

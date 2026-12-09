@@ -7,16 +7,17 @@ import (
 )
 
 // resolveAccountStatsCost 计算账号统计定价费用。
-// 返回 nil 表示不覆盖，使用默认公式（total_cost × account_rate_multiplier）。
+// 返回 nil 表示不覆盖，使用默认公式（base_total_cost × account_rate_multiplier；
+// 仅未命中分组售价的历史行回退 total_cost）。
 //
 // 优先级（先命中为准）：
 //  1. 自定义规则（始终尝试，不依赖 ApplyPricingToAccountStats 开关）
 //  2. ApplyPricingToAccountStats 启用时，直接使用本次请求的客户计费（倍率前的 totalCost）
 //  3. 模型定价文件（LiteLLM）中上游模型的默认价格
-//  4. nil → 走默认公式（total_cost × account_rate_multiplier）
+//  4. nil → 走默认公式（base_total_cost × account_rate_multiplier）
 //
 // upstreamModel 是最终发往上游的模型 ID。
-// totalCost 是本次请求的客户计费（倍率前），用于优先级 2。
+// totalCost 是本次请求的基准计费（倍率前、不含分组售价），用于优先级 2。
 // serviceTier 是最终参与用户计费的 OpenAI 服务层级，用于优先级 3。
 // pricingAt 与本次客户计费使用同一时刻，避免跨峰谷请求的成本与售价错位。
 // longContextPricingEnabled 表示上游是否对本次请求收取长上下文费率，用于优先级 3；

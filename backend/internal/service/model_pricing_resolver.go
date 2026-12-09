@@ -36,6 +36,11 @@ type ResolvedPricing struct {
 	// PriceMultiplier 模型级售价倍率，在最终费用上叠乘；1 表示不调整。
 	PriceMultiplier float64
 
+	// GroupSellingApplied 标记本次定价是否命中了渠道级「分组售价」规则。
+	// 只有 Channel.GroupSellingPricingRules 视为分组售价；分组自身的
+	// Group.ModelPricing 属于分组定价，不计入此标记。
+	GroupSellingApplied bool
+
 	// 来源标识
 	Source string // "channel", "litellm", "fallback"
 
@@ -46,6 +51,26 @@ type ResolvedPricing struct {
 	channelPricing *ChannelModelPricing
 
 	longContextPricingEnabled bool
+}
+
+// ignoreGroupSellingPricingKey 是 context 中跳过分组售价规则的标记键。
+type ignoreGroupSellingPricingKey struct{}
+
+// withIgnoreGroupSellingPricing 返回跳过渠道级分组售价规则的 context。
+// 用于重算「基准售价」快照和账号计费统计，使解析结果只受渠道定价/目录价影响。
+func withIgnoreGroupSellingPricing(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, ignoreGroupSellingPricingKey{}, true)
+}
+
+func ignoreGroupSellingPricing(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	ignored, _ := ctx.Value(ignoreGroupSellingPricingKey{}).(bool)
+	return ignored
 }
 
 // ModelPricingResolver 统一模型定价解析器。
@@ -109,7 +134,7 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 	}
 
 	// Check channel-level per-group selling price rules (between Group.ModelPricing and global Channel.ModelPricing).
-	if input.GroupID != nil && r.channelService != nil {
+	if input.GroupID != nil && r.channelService != nil && !ignoreGroupSellingPricing(ctx) {
 		if rule := r.channelService.GetGroupSellingPricingRule(ctx, *input.GroupID); rule != nil {
 			if rule.RateMultiplier != nil {
 				// 一键倍率模式先解析渠道价或目录回退价，再缩放最终实收价。
@@ -128,6 +153,7 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 				}
 				scaleResolvedPricing(resolved, *rule.RateMultiplier)
 				resolved.Source = PricingSourceChannel
+				resolved.GroupSellingApplied = true
 				resolved.longContextPricingEnabled = longContextPricingEnabled
 				return resolved
 			} else if len(rule.Pricing) > 0 {
@@ -144,6 +170,7 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 					}
 					resolved := r.resolveConfiguredPricing(config, input.Model, provider, PricingSourceChannel)
 					resolved.PriceMultiplier = channelModelPricingRateMultiplier(rulePricing)
+					resolved.GroupSellingApplied = true
 					resolved.longContextPricingEnabled = longContextPricingEnabled
 					return resolved
 				}
@@ -217,7 +244,9 @@ func (r *ModelPricingResolver) resolveConfiguredPricing(config *ChannelModelPric
 
 // groupSellingRuleBaseCard 为「只配置倍率、未配置模型单价」的分组售价卡查找
 // 渠道原「模型定价」作为基准价卡。倍率应作用在原模型定价上，而不是仅回退到
-// 官方基础价；渠道未配置该模型时返回 nil，沿用现有目录/兜底价逻辑。
+// 官方基础价；按次/图片/视频模式同样以原价卡的按次价（含档位）为基准。
+// 渠道未配置该模型、基准价卡本身无价、或计费模式与售价卡不一致时返回 nil，
+// 沿用现有目录/兜底价逻辑。
 func (r *ModelPricingResolver) groupSellingRuleBaseCard(
 	ctx context.Context,
 	groupID int64,
@@ -227,21 +256,26 @@ func (r *ModelPricingResolver) groupSellingRuleBaseCard(
 	if rulePricing == nil || !channelModelPricingHasValidRateMultiplier(rulePricing) {
 		return nil
 	}
-	if rulePricing.BillingMode != "" && rulePricing.BillingMode != BillingModeToken {
-		return nil
-	}
 	if !pricingNeedsFallback(rulePricing) {
 		return nil
+	}
+	ruleMode := rulePricing.BillingMode
+	if ruleMode == "" {
+		ruleMode = BillingModeToken
 	}
 	base := r.lookupChannelPricingNormalized(ctx, groupID, model)
 	if base == nil || pricingNeedsFallback(base) {
 		return nil
 	}
-	if base.BillingMode != "" && base.BillingMode != BillingModeToken {
+	baseMode := base.BillingMode
+	if baseMode == "" {
+		baseMode = BillingModeToken
+	}
+	if baseMode != ruleMode {
 		return nil
 	}
 	merged := base.Clone()
-	merged.BillingMode = BillingModeToken
+	merged.BillingMode = baseMode
 	merged.RateMultiplier = nil
 	if !rulePricing.TimePricing.IsEmpty() {
 		merged.TimePricing = rulePricing.TimePricing
