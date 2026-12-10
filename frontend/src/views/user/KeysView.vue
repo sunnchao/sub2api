@@ -166,7 +166,6 @@
                   <GroupBadge
                     :name="getKeyGroups(row)[0].name"
                     :platform="getKeyGroups(row)[0].platform"
-                    :supported-platforms="resolveGroupSupportedPlatforms(getKeyGroups(row)[0])"
                     :subscription-type="getKeyGroups(row)[0].subscription_type"
                     :rate-multiplier="getKeyGroups(row)[0].rate_multiplier"
                     :user-rate-multiplier="userGroupRates[getKeyGroups(row)[0].id]"
@@ -188,8 +187,6 @@
                     <GroupBadge
                       :name="g.name"
                       :platform="g.platform"
-                      :supported-platforms="resolveGroupSupportedPlatforms(g)"
-                      :max-supported-platforms="3"
                       :subscription-type="g.subscription_type"
                       :rate-multiplier="g.rate_multiplier"
                       :user-rate-multiplier="userGroupRates[g.id]"
@@ -655,7 +652,6 @@
                 <GroupOptionItem
                   :name="option.label"
                   :platform="option.platform"
-                  :supported-platforms="option.supportedPlatforms"
                   :subscription-type="option.subscriptionType"
                   :rate-multiplier="option.rate"
                   :user-rate-multiplier="option.userRate"
@@ -727,7 +723,6 @@
                     v-if="item.option"
                     :name="item.option.label"
                     :platform="item.option.platform"
-                    :supported-platforms="item.option.supportedPlatforms"
                     :subscription-type="item.option.subscriptionType"
                     :rate-multiplier="item.option.rate"
                     :user-rate-multiplier="item.option.userRate"
@@ -1370,7 +1365,6 @@
             <GroupOptionItem
               :name="option.label"
               :platform="option.platform"
-              :supported-platforms="option.supportedPlatforms"
               :subscription-type="option.subscriptionType"
               :rate-multiplier="option.rate"
               :user-rate-multiplier="option.userRate"
@@ -1737,13 +1731,6 @@ const onStatusFilterChange = (value: string | number | boolean | null) => {
   onFilterChange()
 }
 
-const availableGroupsById = computed(() => new Map(groups.value.map((g) => [g.id, g])))
-
-const resolveGroupSupportedPlatforms = (group: Group): GroupPlatform[] | undefined =>
-  group.supported_platforms?.length
-    ? group.supported_platforms
-    : availableGroupsById.value.get(group.id)?.supported_platforms
-
 const getGroupPlatforms = (
   platform: GroupPlatform,
   supportedPlatforms?: GroupPlatform[]
@@ -1771,7 +1758,7 @@ const groupOption = (group: Group): GroupOption => ({
     peakRateMultiplier: group.peak_rate_multiplier,
     subscriptionType: group.subscription_type,
     platform: group.platform,
-    supportedPlatforms: resolveGroupSupportedPlatforms(group) ?? []
+    supportedPlatforms: group.supported_platforms ?? []
 })
 const groupOptions = computed(() => groups.value.map(groupOption))
 

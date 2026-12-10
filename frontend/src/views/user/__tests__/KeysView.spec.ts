@@ -284,8 +284,8 @@ const mountView = async () => {
         BulkEditKeysModal: true,
         EndpointPopover: true,
         GroupBadge: {
-          props: ['name', 'platform', 'supportedPlatforms', 'maxSupportedPlatforms', 'subscriptionType', 'rateMultiplier'],
-          template: '<span data-test="group-badge" :data-platform="platform" :data-supported-platforms="(supportedPlatforms || []).join(\',\')">{{ name }}</span>',
+          props: ['name', 'platform', 'subscriptionType', 'rateMultiplier'],
+          template: '<span data-test="group-badge" :data-platform="platform">{{ name }}</span>',
         },
         GroupOptionItem: true,
         Teleport: true,
@@ -824,36 +824,6 @@ describe('user KeysView column settings', () => {
       } finally {
         resetPlatformCatalog()
       }
-    })
-
-    it('passes composite group supported_platforms to GroupBadge in the API keys table', async () => {
-      const compositeGroup = {
-        id: 99,
-        name: 'CN Mix',
-        platform: 'composite',
-        supported_platforms: ['kimi', 'deepseek'],
-        rate_multiplier: 1,
-        subscription_type: 'standard',
-      }
-      getAvailableGroups.mockResolvedValue([compositeGroup])
-      listKeys.mockResolvedValue({
-        items: [{
-          ...createApiKey(),
-          group_id: 99,
-          group: compositeGroup,
-          group_ids: [99],
-          groups: [compositeGroup],
-        }],
-        total: 1,
-        page: 1,
-        page_size: 20,
-        pages: 1,
-      })
-
-      const wrapper = await mountView()
-      const badge = wrapper.get('[data-test="key-group"] [data-test="group-badge"]')
-      expect(badge.attributes('data-platform')).toBe('composite')
-      expect(badge.attributes('data-supported-platforms')).toBe('kimi,deepseek')
     })
 
     it('omits a disabled custom platform from the provider list', async () => {

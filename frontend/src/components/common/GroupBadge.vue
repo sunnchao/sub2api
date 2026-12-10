@@ -9,26 +9,6 @@
     <PlatformIcon v-if="platform" :platform="platform" size="sm" />
     <!-- Group name -->
     <span :class="truncate ? 'truncate' : 'min-w-0 whitespace-normal [overflow-wrap:anywhere]'">{{ name }}</span>
-    <!-- Composite concrete platforms -->
-    <span
-      v-if="concreteSupportedPlatforms.length > 0"
-      data-test="composite-supported-platforms"
-      :title="supportedPlatformsTitle"
-      class="inline-flex shrink-0 items-center gap-0.5 rounded bg-black/5 px-1 py-0.5 dark:bg-white/10"
-    >
-      <PlatformIcon
-        v-for="p in visibleSupportedPlatforms"
-        :key="p"
-        :platform="p"
-        size="xs"
-      />
-      <span
-        v-if="overflowSupportedPlatformsCount > 0"
-        class="ml-0.5 text-[10px] font-semibold leading-none tabular-nums opacity-80"
-      >
-        +{{ overflowSupportedPlatformsCount }}
-      </span>
-    </span>
     <!-- Right side label -->
     <span v-if="showLabel" :class="labelClass">
       <template v-if="hasCustomRate">
@@ -52,14 +32,11 @@ import { useI18n } from 'vue-i18n'
 import type { SubscriptionType, GroupPlatform } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
-import { platformDisplayName } from '@/constants/platformCatalog'
 import PlatformIcon from './PlatformIcon.vue'
 
 interface Props {
   name: string
   platform?: GroupPlatform
-  supportedPlatforms?: GroupPlatform[]
-  maxSupportedPlatforms?: number
   subscriptionType?: SubscriptionType
   rateMultiplier?: number
   userRateMultiplier?: number | null // 用户专属倍率
@@ -81,7 +58,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   subscriptionType: 'standard',
-  maxSupportedPlatforms: 4,
   showRate: true,
   truncate: true,
   daysRemaining: null,
@@ -89,30 +65,6 @@ const props = withDefaults(defineProps<Props>(), {
   peakRateEnabled: false,
   alwaysShowRate: false
 })
-
-const concreteSupportedPlatforms = computed<GroupPlatform[]>(() => {
-  if (props.platform !== 'composite' || !props.supportedPlatforms?.length) return []
-  const seen = new Set<GroupPlatform>()
-  const out: GroupPlatform[] = []
-  for (const p of props.supportedPlatforms) {
-    if (!p || p === 'composite' || seen.has(p)) continue
-    seen.add(p)
-    out.push(p)
-  }
-  return out
-})
-
-const visibleSupportedPlatforms = computed<GroupPlatform[]>(() =>
-  concreteSupportedPlatforms.value.slice(0, Math.max(0, props.maxSupportedPlatforms))
-)
-
-const overflowSupportedPlatformsCount = computed<number>(() =>
-  Math.max(0, concreteSupportedPlatforms.value.length - visibleSupportedPlatforms.value.length)
-)
-
-const supportedPlatformsTitle = computed<string>(() =>
-  concreteSupportedPlatforms.value.map((p) => platformDisplayName(p)).join(' / ')
-)
 
 const { t } = useI18n()
 
