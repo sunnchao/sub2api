@@ -141,10 +141,18 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 	}
 
+	responseModel := clientResponseModelOr(ctx, originalModel, upstreamModel)
+	var result *OpenAIForwardResult
+	var handleErr error
 	if clientStream {
-		return s.handleResponsesStreamingFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
+		result, handleErr = s.handleResponsesStreamingFromNativeAnthropic(resp, c, responseModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
+	} else {
+		result, handleErr = s.handleResponsesBufferedFromNativeAnthropic(resp, c, responseModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
 	}
-	return s.handleResponsesBufferedFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
+	if result != nil {
+		result.Model = originalModel
+	}
+	return result, handleErr
 }
 
 // handleResponsesBufferedFromNativeAnthropic reads Anthropic SSE events, assembles

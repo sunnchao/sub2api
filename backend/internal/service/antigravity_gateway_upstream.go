@@ -109,6 +109,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 	var firstTokenMs *int
 	var clientDisconnect bool
 
+	targetClientModel := clientResponseTargetModel(ctx, originalModel, originalModel)
 	if claudeReq.Stream {
 		// 流式响应：透传
 		c.Header("Content-Type", "text/event-stream")
@@ -117,7 +118,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		c.Header("X-Accel-Buffering", "no")
 		c.Status(http.StatusOK)
 
-		streamRes := s.streamUpstreamResponse(c, resp, startTime)
+		streamRes := s.streamUpstreamResponseWithClientModel(c, resp, startTime, targetClientModel)
 		usage = streamRes.usage
 		firstTokenMs = streamRes.firstTokenMs
 		clientDisconnect = streamRes.clientDisconnect
@@ -131,6 +132,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 		// 提取 usage
 		upstreamResponseModelObserverFromContext(c).ObserveAnthropic(respBody)
 		usage = s.extractClaudeUsage(respBody)
+		respBody = rewriteAnthropicResponseModelBytes(respBody, targetClientModel)
 
 		c.Header("Content-Type", resp.Header.Get("Content-Type"))
 		c.Status(http.StatusOK)
@@ -156,6 +158,10 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 
 // streamUpstreamResponse 透传上游 SSE 流并提取 Claude usage
 func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp *http.Response, startTime time.Time) *antigravityStreamResult {
+	return s.streamUpstreamResponseWithClientModel(c, resp, startTime, "")
+}
+
+func (s *AntigravityGatewayService) streamUpstreamResponseWithClientModel(c *gin.Context, resp *http.Response, startTime time.Time, targetClientModel string) *antigravityStreamResult {
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
 
@@ -267,6 +273,7 @@ func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp 
 
 			// 尝试从 message_delta 或 message_stop 事件提取 usage
 			s.extractSSEUsage(line, usage)
+			line = rewriteAnthropicSSELineMessageStartModel(line, targetClientModel)
 
 			// 透传行
 			cw.Fprintf("%s\n", line)

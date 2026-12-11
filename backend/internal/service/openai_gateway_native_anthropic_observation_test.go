@@ -67,6 +67,7 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tt := range []struct {
 		name       string
+		unmapped   bool
 		stream     bool
 		model      string
 		speed      string
@@ -80,9 +81,11 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 		{name: "buffered matching", model: " k3 ", speed: "standard", wantModel: "k3", wantSpeed: "standard"},
 		{name: "buffered mismatch", model: "reported-k3", speed: "fast", wantModel: "reported-k3", wantSpeed: "fast"},
 		{name: "buffered undeclared", speed: "fast"},
+		{name: "unmapped buffered mismatch", unmapped: true, model: "reported-k3", speed: "fast", wantModel: "reported-k3", wantSpeed: "fast"},
 		{name: "stream matching", stream: true, model: "k3", speed: "standard", wantModel: "k3", wantSpeed: "standard"},
 		{name: "stream mismatch", stream: true, model: "reported-k3", speed: "fast", wantModel: "reported-k3", wantSpeed: "fast"},
 		{name: "stream undeclared", stream: true, speed: "fast"},
+		{name: "unmapped stream mismatch", unmapped: true, stream: true, model: "reported-k3", speed: "fast", wantModel: "reported-k3", wantSpeed: "fast"},
 		{name: "stream conflicting declarations", stream: true, model: "reported-k3", speed: "fast", conflict: true, wantModel: "reported-k3"},
 		{name: "stream truncated", stream: true, model: "reported-k3", speed: "standard", partial: true, wantModel: "reported-k3", wantSpeed: "standard"},
 		{name: "stream read error", stream: true, model: "reported-k3", speed: "standard", partial: true, readError: true, wantModel: "reported-k3", wantSpeed: "standard"},
@@ -92,8 +95,14 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			resp, wire := nativeObservationResponse(t, tt.stream, tt.model, tt.speed, tt.conflict, tt.partial, tt.readError)
 			upstream := &httpUpstreamRecorder{resp: resp}
 			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+			reqModel := "client-model"
+			mappedOverride := "k3"
+			if tt.unmapped {
+				reqModel = "k3"
+				mappedOverride = ""
+			}
 			body, err := json.Marshal(map[string]any{
-				"model": "client-model", "max_tokens": 32, "stream": tt.stream,
+				"model": reqModel, "max_tokens": 32, "stream": tt.stream,
 				"messages": []map[string]string{{"role": "user", "content": "hi"}},
 			})
 			require.NoError(t, err)
@@ -106,7 +115,7 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			// A previous attempt must not leak its declaration into an undeclared response.
 			beginUpstreamResponseModelObservation(c).Observe("stale-model", false)
 			account := nativeAnthropicTestAccount()
-			result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "k3")
+			result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", mappedOverride)
 			if tt.partial {
 				require.Error(t, err)
 			} else {
@@ -114,7 +123,7 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			}
 			require.NotNil(t, result)
 			require.Equal(t, "k3", gjson.GetBytes(upstream.lastBody, "model").String())
-			require.Equal(t, "client-model", result.Model)
+			require.Equal(t, reqModel, result.Model)
 			require.Equal(t, "k3", result.BillingModel)
 			require.Equal(t, "k3", result.UpstreamModel)
 			require.Equal(t, 20, result.Usage.InputTokens)
@@ -127,7 +136,21 @@ func TestNativeAnthropicResponseObservationReachesUsage(t *testing.T) {
 			require.Equal(t, wantOutput, result.Usage.OutputTokens)
 			require.Equal(t, tt.disconnect, result.ClientDisconnect)
 			if !tt.disconnect {
-				require.Equal(t, wire, rec.Body.String(), "observation must preserve the upstream response bytes")
+				if tt.unmapped {
+					require.Equal(t, wire, rec.Body.String(), "unmapped observation must preserve upstream response bytes verbatim")
+				} else {
+					wantWire := wire
+					if tt.model != "" {
+						_, wantWire = nativeObservationResponse(t, tt.stream, "client-model", tt.speed, false, tt.partial, false)
+						if tt.conflict {
+							_, secondStart := nativeObservationResponse(t, true, "client-model", "standard", false, true, false)
+							firstEventEnd := strings.Index(secondStart, "\n\n") + 2
+							insertAt := strings.Index(wantWire, "\n\n") + 2
+							wantWire = wantWire[:insertAt] + secondStart[:firstEventEnd] + wantWire[insertAt:]
+						}
+					}
+					require.Equal(t, wantWire, rec.Body.String(), "mapped response must restore client model while preserving all other bytes")
+				}
 			}
 			require.Equal(t, tt.wantModel, observedUpstreamResponseModel(c), "the observer already saw the declaration")
 

@@ -1029,11 +1029,12 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	clientDisconnect := false
 	streamFinished := false
 	if req.Stream {
+		responseModel := clientResponseModelOr(ctx, originalModel, mappedModel)
 		var streamRes *geminiStreamResult
 		if renderWithAntigravity {
-			streamRes, err = s.handleStreamingResponseWithAntigravity(c, resp, startTime, originalModel)
+			streamRes, err = s.handleStreamingResponseWithAntigravity(c, resp, startTime, responseModel)
 		} else {
-			streamRes, err = s.handleStreamingResponse(c, resp, startTime, originalModel)
+			streamRes, err = s.handleStreamingResponse(c, resp, startTime, responseModel)
 		}
 		if err != nil {
 			return nil, err
@@ -1043,6 +1044,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 		clientDisconnect = streamRes.clientDisconnect
 		streamFinished = streamRes.finished
 	} else {
+		responseModel := clientResponseModelOr(ctx, originalModel, mappedModel)
 		if useUpstreamStream {
 			collected, usageObj, err := collectGeminiSSE(s.cfg, resp.Body, true)
 			if err != nil {
@@ -1051,14 +1053,14 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			collectedBytes, _ := json.Marshal(collected)
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(collectedBytes)
 			observeGeminiImageOutputs(c, collectedBytes)
-			claudeResp, usageObj2 := convertGeminiToClaudeMessage(collected, originalModel, collectedBytes, false)
+			claudeResp, usageObj2 := convertGeminiToClaudeMessage(collected, responseModel, collectedBytes, false)
 			c.JSON(http.StatusOK, claudeResp)
 			usage = usageObj2
 			if usageObj != nil && (usageObj.InputTokens > 0 || usageObj.OutputTokens > 0) {
 				usage = usageObj
 			}
 		} else {
-			usage, err = s.handleNonStreamingResponse(c, resp, originalModel, renderWithAntigravity)
+			usage, err = s.handleNonStreamingResponse(c, resp, responseModel, renderWithAntigravity)
 			if err != nil {
 				return nil, err
 			}
@@ -1138,6 +1140,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
 		mappedModel, accountMapped = account.ResolveMappedModel(originalModel)
 	}
+	targetClientModel := clientResponseTargetModel(ctx, originalModel, mappedModel)
 	trustedMapped := accountMapped || isTrustedMappedGeminiModel(ctx)
 	if action != "countTokens" && geminiImageGenerationDenied(c, body, originalModel, mappedModel) {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
@@ -1569,7 +1572,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	streamFinished := false
 
 	if stream {
-		streamRes, err := s.handleNativeStreamingResponse(c, resp, startTime, isOAuth, account, requestID)
+		streamRes, err := s.handleNativeStreamingResponseWithClientModel(c, resp, startTime, isOAuth, account, requestID, targetClientModel)
 		if err != nil {
 			return nil, err
 		}
@@ -1592,10 +1595,11 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			b, _ := json.Marshal(collected)
 			upstreamResponseModelObserverFromContext(c).ObserveGemini(b)
 			observeGeminiImageOutputs(c, b)
+			b = rewriteGeminiResponseModelVersionBytes(b, targetClientModel)
 			c.Data(http.StatusOK, "application/json", b)
 			usage = usageObj
 		} else {
-			usageResp, err := s.handleNativeNonStreamingResponse(c, resp, isOAuth, account, requestID)
+			usageResp, err := s.handleNativeNonStreamingResponseWithClientModel(c, resp, isOAuth, account, requestID, targetClientModel)
 			if err != nil {
 				return nil, err
 			}
@@ -2937,6 +2941,10 @@ type UpstreamHTTPResult struct {
 }
 
 func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Context, resp *http.Response, isOAuth bool, account *Account, upstreamRequestID string) (*ClaudeUsage, error) {
+	return s.handleNativeNonStreamingResponseWithClientModel(c, resp, isOAuth, account, upstreamRequestID, "")
+}
+
+func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponseWithClientModel(c *gin.Context, resp *http.Response, isOAuth bool, account *Account, upstreamRequestID string, targetClientModel string) (*ClaudeUsage, error) {
 	if s.cfg != nil && s.cfg.Gateway.GeminiDebugResponseHeaders {
 		logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiAPI] ========== Response Headers ==========")
 		for key, values := range resp.Header {
@@ -2976,15 +2984,21 @@ func (s *GeminiMessagesCompatService) handleNativeNonStreamingResponse(c *gin.Co
 	if contentType == "" {
 		contentType = "application/json"
 	}
-	c.Data(resp.StatusCode, contentType, respBody)
+	usage := extractGeminiUsage(respBody)
+	clientBody := rewriteGeminiResponseModelVersionBytes(respBody, targetClientModel)
+	c.Data(resp.StatusCode, contentType, clientBody)
 
-	if u := extractGeminiUsage(respBody); u != nil {
-		return u, nil
+	if usage != nil {
+		return usage, nil
 	}
 	return &ClaudeUsage{}, nil
 }
 
 func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Context, resp *http.Response, startTime time.Time, isOAuth bool, account *Account, upstreamRequestID string) (*geminiNativeStreamResult, error) {
+	return s.handleNativeStreamingResponseWithClientModel(c, resp, startTime, isOAuth, account, upstreamRequestID, "")
+}
+
+func (s *GeminiMessagesCompatService) handleNativeStreamingResponseWithClientModel(c *gin.Context, resp *http.Response, startTime time.Time, isOAuth bool, account *Account, upstreamRequestID string, targetClientModel string) (*geminiNativeStreamResult, error) {
 	if s.cfg != nil && s.cfg.Gateway.GeminiDebugResponseHeaders {
 		logger.LegacyPrintf("service.gemini_messages_compat", "[GeminiAPI] ========== Streaming Response Headers ==========")
 		for key, values := range resp.Header {
@@ -3074,10 +3088,16 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 					}
 
 					if isOAuth {
+						if targetClientModel != "" {
+							rawToWrite = string(rewriteGeminiResponseModelVersionBytes([]byte(rawToWrite), targetClientModel))
+						}
 						// SSE format requires double newline (\n\n) to separate events
 						_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", rawToWrite)
 					} else {
 						// Pass-through for AI Studio responses.
+						if targetClientModel != "" {
+							line = rewriteGeminiSSELineModelVersion(line, targetClientModel)
+						}
 						_, _ = io.WriteString(c.Writer, line)
 					}
 					flusher.Flush()

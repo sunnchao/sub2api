@@ -253,8 +253,9 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	var usage *ClaudeUsage
 	var firstTokenMs *int
 	var clientDisconnect bool
+	targetClientModel := clientResponseTargetModel(ctx, input.OriginalModel, input.RequestModel)
 	if input.RequestStream {
-		streamResult, err := s.handleStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account, input.StartTime, input.RequestModel)
+		streamResult, err := s.handleStreamingResponseAnthropicAPIKeyPassthroughWithClientModel(ctx, resp, c, account, input.StartTime, input.RequestModel, targetClientModel)
 		if err != nil {
 			// 流中断时保留已观测到的 usage 与错误一起返回，避免上游已计量的请求
 			// 完全漏记漏计费（issue #5148）。
@@ -267,7 +268,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		firstTokenMs = streamResult.firstTokenMs
 		clientDisconnect = streamResult.clientDisconnect
 	} else {
-		usage, err = s.handleNonStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account)
+		usage, err = s.handleNonStreamingResponseAnthropicAPIKeyPassthroughWithClientModel(ctx, resp, c, account, targetClientModel)
 		if err != nil {
 			return nil, err
 		}
@@ -384,6 +385,18 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	account *Account,
 	startTime time.Time,
 	model string,
+) (*streamingResult, error) {
+	return s.handleStreamingResponseAnthropicAPIKeyPassthroughWithClientModel(ctx, resp, c, account, startTime, model, "")
+}
+
+func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthroughWithClientModel(
+	ctx context.Context,
+	resp *http.Response,
+	c *gin.Context,
+	account *Account,
+	startTime time.Time,
+	model string,
+	targetClientModel string,
 ) (*streamingResult, error) {
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -508,7 +521,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		keepaliveTimer.Reset(keepaliveInterval)
 	}
 	inPartialEvent := false
-	clientModel := compositeClientModel(ctx, "")
+	if targetClientModel == "" {
+		targetClientModel = compositeClientModel(ctx, "")
+	}
 
 	for {
 		select {
@@ -568,11 +583,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				}
 			}
 
-			if data, ok := extractAnthropicSSEDataLine(line); ok && clientModel != "" && gjson.Get(data, "type").String() == "message_start" && gjson.Get(data, "message.model").Exists() {
-				if rewritten, err := sjson.Set(data, "message.model", clientModel); err == nil {
-					line = "data: " + rewritten
-				}
-			}
+			line = rewriteAnthropicSSELineMessageStartModel(line, targetClientModel)
 
 			if !clientDisconnected {
 				restored := reverseToolNamesIfPresentString(c, line)
@@ -826,6 +837,16 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	c *gin.Context,
 	account *Account,
 ) (*ClaudeUsage, error) {
+	return s.handleNonStreamingResponseAnthropicAPIKeyPassthroughWithClientModel(ctx, resp, c, account, "")
+}
+
+func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthroughWithClientModel(
+	ctx context.Context,
+	resp *http.Response,
+	c *gin.Context,
+	account *Account,
+	targetClientModel string,
+) (*ClaudeUsage, error) {
 	if s.rateLimitService != nil {
 		s.rateLimitService.UpdateSessionWindow(ctx, account, resp.Header)
 	}
@@ -860,7 +881,10 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	if contentType == "" {
 		contentType = "application/json"
 	}
-	body = restoreCompositeClientModel(ctx, body)
+	if targetClientModel == "" {
+		targetClientModel = compositeClientModel(ctx, "")
+	}
+	body = rewriteAnthropicResponseModelBytes(body, targetClientModel)
 	body = reverseToolNamesIfPresent(c, body)
 	c.Data(resp.StatusCode, contentType, body)
 	return usage, nil

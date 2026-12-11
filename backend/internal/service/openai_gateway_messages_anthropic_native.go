@@ -310,6 +310,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicBufferedResponse(
 	if contentType == "" {
 		contentType = "application/json"
 	}
+	body = rewriteAnthropicResponseModelBytes(body, clientResponseTargetModel(ctx, originalModel, upstreamModel))
 	body = reverseToolNamesIfPresent(c, body)
 	c.Data(resp.StatusCode, contentType, body)
 
@@ -380,6 +381,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 	var firstTokenMs *int
 	clientDisconnected := false
 	sawTerminalEvent := false
+	targetClientModel := clientResponseTargetModel(ctx, originalModel, upstreamModel)
 
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -522,6 +524,8 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 					sawTerminalEvent = true
 				}
 			}
+
+			line = rewriteAnthropicSSELineMessageStartModel(line, targetClientModel)
 
 			if !clientDisconnected {
 				restored := reverseToolNamesIfPresentString(c, line)

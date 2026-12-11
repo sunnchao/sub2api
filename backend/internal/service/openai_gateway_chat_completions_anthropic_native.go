@@ -143,10 +143,18 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	reasoningEffort := NormalizeClaudeOutputEffort(gjson.GetBytes(forwardedBody, "output_config.effort").String())
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, forwardedBody, upstreamModel)
 
+	responseModel := clientResponseModelOr(ctx, originalModel, upstreamModel)
+	var result *OpenAIForwardResult
+	var handleErr error
 	if clientStream {
-		return s.handleCCStreamingFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+		result, handleErr = s.handleCCStreamingFromNativeAnthropic(resp, c, responseModel, billingModel, upstreamModel, reasoningEffort, startTime)
+	} else {
+		result, handleErr = s.handleCCBufferedFromNativeAnthropic(resp, c, responseModel, billingModel, upstreamModel, reasoningEffort, startTime)
 	}
-	return s.handleCCBufferedFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+	if result != nil {
+		result.Model = originalModel
+	}
+	return result, handleErr
 }
 
 // handleCCBufferedFromNativeAnthropic reads Anthropic SSE events, assembles the

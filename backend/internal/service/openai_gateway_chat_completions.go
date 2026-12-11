@@ -464,10 +464,14 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	// 9. Handle normal response
 	var result *OpenAIForwardResult
 	var handleErr error
+	responseModel := clientResponseModelOr(ctx, originalModel, upstreamModel)
 	if clientStream {
-		result, handleErr = s.handleChatStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime, len(body))
+		result, handleErr = s.handleChatStreamingResponse(resp, c, account, responseModel, billingModel, upstreamModel, startTime, len(body))
 	} else {
-		result, handleErr = s.handleChatBufferedStreamingResponse(resp, c, account, originalModel, billingModel, upstreamModel, startTime)
+		result, handleErr = s.handleChatBufferedStreamingResponse(resp, c, account, responseModel, billingModel, upstreamModel, startTime)
+	}
+	if result != nil {
+		result.Model = originalModel
 	}
 	stampOpenAIResponsesUpstreamEndpoint(c, result)
 

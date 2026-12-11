@@ -1089,6 +1089,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			if attemptChannelMapping.Mapped {
 				// 选号按客户端模型，转发按渠道映射后的模型：模型级账号状态按选号模型记录。
 				requestCtx = service.WithGatewaySchedulingModel(requestCtx, reqModel)
+				requestCtx = service.WithChannelOriginalModel(requestCtx, reqModel, attemptChannelMapping.MappedModel)
 			}
 			// 只记利润门准入的账号：准入时本请求自己写过绑定，failover 后可能留在键里；
 			// 不开门时每次转发前选号都已把键写成当前账号，键里的失败账号只能是别的请求写的

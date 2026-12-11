@@ -765,6 +765,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		if adminMappedModel {
 			requestCtx = service.WithTrustedMappedGeminiModel(requestCtx)
 		}
+		if channelMapping.Mapped {
+			requestCtx = service.WithChannelOriginalModel(requestCtx, reqModel, channelMapping.MappedModel)
+		}
 		if fs.SwitchCount > 0 {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}

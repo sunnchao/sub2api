@@ -142,8 +142,9 @@ func (s *GatewayService) forwardBedrock(
 	var usage *ClaudeUsage
 	var firstTokenMs *int
 	var clientDisconnect bool
+	targetClientModel := clientResponseTargetModel(ctx, reqModel, mappedModel)
 	if reqStream {
-		streamResult, err := s.handleBedrockStreamingResponse(ctx, resp, c, account, startTime, reqModel)
+		streamResult, err := s.handleBedrockStreamingResponseWithClientModel(ctx, resp, c, account, startTime, reqModel, targetClientModel)
 		if err != nil {
 			// 流中断时保留已观测到的 usage 与错误一起返回，handler 照常提交 usage 记录。
 			if partial := partialStreamUsageResult(c, resp, streamResult, reqModel, mappedModel, startTime, err); partial != nil {
@@ -155,7 +156,7 @@ func (s *GatewayService) forwardBedrock(
 		firstTokenMs = streamResult.firstTokenMs
 		clientDisconnect = streamResult.clientDisconnect
 	} else {
-		usage, err = s.handleBedrockNonStreamingResponse(ctx, resp, c, account)
+		usage, err = s.handleBedrockNonStreamingResponseWithClientModel(ctx, resp, c, account, targetClientModel)
 		if err != nil {
 			return nil, err
 		}
@@ -402,6 +403,16 @@ func (s *GatewayService) handleBedrockNonStreamingResponse(
 	c *gin.Context,
 	account *Account,
 ) (*ClaudeUsage, error) {
+	return s.handleBedrockNonStreamingResponseWithClientModel(ctx, resp, c, account, "")
+}
+
+func (s *GatewayService) handleBedrockNonStreamingResponseWithClientModel(
+	ctx context.Context,
+	resp *http.Response,
+	c *gin.Context,
+	account *Account,
+	targetClientModel string,
+) (*ClaudeUsage, error) {
 	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, anthropicTooLargeError)
 	if err != nil {
 		return nil, err
@@ -412,6 +423,7 @@ func (s *GatewayService) handleBedrockNonStreamingResponse(
 	body = transformBedrockInvocationMetrics(body)
 
 	usage := parseClaudeUsageFromResponseBody(body)
+	body = rewriteAnthropicResponseModelBytes(body, targetClientModel)
 
 	c.Header("Content-Type", "application/json")
 	if v := resp.Header.Get("x-amzn-requestid"); v != "" {

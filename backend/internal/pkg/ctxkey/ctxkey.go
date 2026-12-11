@@ -17,6 +17,9 @@ const (
 	// RequestedPublicModel 是客户端原始请求中的公开模型名。
 	RequestedPublicModel Key = "ctx_requested_public_model"
 
+	// ChannelOriginalModel 是渠道模型映射改写请求体之前客户端请求的原始模型名。
+	ChannelOriginalModel Key = "ctx_channel_original_model"
+
 	// CompositeRouteSource 标识 composite 解析结果来自显式路由还是内置模型探测。
 	CompositeRouteSource Key = "ctx_composite_route_source"
 

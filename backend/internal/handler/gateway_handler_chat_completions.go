@@ -444,6 +444,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		if isPoolRequest {
 			attemptCtx = compositePoolAttemptContext(attemptCtx, account)
 		}
+		if attemptChannelMapping.Mapped {
+			attemptCtx = service.WithChannelOriginalModel(attemptCtx, reqModel, attemptChannelMapping.MappedModel)
+		}
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				h.chatCompletionsErrorResponse(c, http.StatusBadGateway, "upstream_error", "Gemini compatibility service is not configured")

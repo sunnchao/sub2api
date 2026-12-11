@@ -901,8 +901,8 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		flusher.Flush()
 	}
 
-	needModelReplace := originalModel != mappedModel
-	clientModel := compositeClientModel(ctx, "")
+	clientModel := clientResponseTargetModel(ctx, originalModel, mappedModel)
+	needModelReplace := clientModel != ""
 	clientDisconnected := false // 客户端断开标志，断开后继续读取上游以获取完整usage
 	toolNameRestorer := newToolNameStreamRestorer(toolNameRewriteFromContext(c))
 	sawTerminalEvent := false
@@ -1052,17 +1052,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			}
 		}
 
-		if needModelReplace {
-			if msg, ok := event["message"].(map[string]any); ok {
-				if model, ok := msg["model"].(string); ok && model == mappedModel {
-					msg["model"] = originalModel
-					eventChanged = true
-				}
-			}
-		}
 		if clientModel != "" && eventType == "message_start" {
 			if msg, ok := event["message"].(map[string]any); ok {
-				if _, ok := msg["model"].(string); ok {
+				if cur, ok := msg["model"].(string); ok && cur != clientModel {
 					msg["model"] = clientModel
 					eventChanged = true
 				}
@@ -1645,10 +1637,9 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 	}
 
 	// 如果有模型映射，替换响应中的model字段
-	if originalModel != mappedModel {
-		body = s.replaceModelInResponseBody(body, mappedModel, originalModel)
+	if targetModel := clientResponseTargetModel(ctx, originalModel, mappedModel); targetModel != "" {
+		body = rewriteAnthropicResponseModelBytes(body, targetModel)
 	}
-	body = restoreCompositeClientModel(ctx, body)
 
 	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 
@@ -1665,19 +1656,6 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 	c.Data(resp.StatusCode, contentType, body)
 
 	return &response.Usage, nil
-}
-
-// replaceModelInResponseBody 替换响应体中的model字段
-// 使用 gjson/sjson 精确替换，避免全量 JSON 反序列化
-func (s *GatewayService) replaceModelInResponseBody(body []byte, fromModel, toModel string) []byte {
-	if m := gjson.GetBytes(body, "model"); m.Exists() && m.Str == fromModel {
-		newBody, err := sjson.SetBytes(body, "model", toModel)
-		if err != nil {
-			return body
-		}
-		return newBody
-	}
-	return body
 }
 
 // reconcileCachedTokens 兼容 Kimi 等上游：

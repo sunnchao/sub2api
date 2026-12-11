@@ -495,6 +495,9 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		if isPoolRequest {
 			attemptCtx = compositePoolAttemptContext(attemptCtx, account)
 		}
+		if attemptChannelMapping.Mapped {
+			attemptCtx = service.WithChannelOriginalModel(attemptCtx, reqModel, attemptChannelMapping.MappedModel)
+		}
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				h.responsesErrorResponse(c, http.StatusBadGateway, "upstream_error", "Gemini compatibility service is not configured")

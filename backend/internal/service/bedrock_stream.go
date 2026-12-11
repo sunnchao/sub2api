@@ -30,6 +30,18 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 	startTime time.Time,
 	model string,
 ) (*streamingResult, error) {
+	return s.handleBedrockStreamingResponseWithClientModel(ctx, resp, c, account, startTime, model, "")
+}
+
+func (s *GatewayService) handleBedrockStreamingResponseWithClientModel(
+	ctx context.Context,
+	resp *http.Response,
+	c *gin.Context,
+	account *Account,
+	startTime time.Time,
+	model string,
+	targetClientModel string,
+) (*streamingResult, error) {
 	w := c.Writer
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -151,6 +163,13 @@ func (s *GatewayService) handleBedrockStreamingResponse(
 
 			// 确定 SSE event type
 			eventType := gjson.GetBytes(sseData, "type").String()
+			if targetClientModel != "" && eventType == "message_start" {
+				if m := gjson.GetBytes(sseData, "message.model"); m.Type == gjson.String && m.Str != targetClientModel {
+					if rewritten, setErr := sjson.SetBytes(sseData, "message.model", targetClientModel); setErr == nil {
+						sseData = rewritten
+					}
+				}
+			}
 
 			// 写入标准 SSE 格式
 			if !clientDisconnected {

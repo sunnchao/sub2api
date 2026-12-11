@@ -159,10 +159,18 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	}
 
 	// 5. Convert response
+	responseModel := clientResponseModelOr(ctx, originalModel, upstreamModel)
+	var result *OpenAIForwardResult
+	var handleErr error
 	if clientStream {
-		return s.streamChatCompletionsAsAnthropic(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		result, handleErr = s.streamChatCompletionsAsAnthropic(c, resp, account, responseModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+	} else {
+		result, handleErr = s.bufferChatCompletionsAsAnthropic(c, resp, account, responseModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
 	}
-	return s.bufferChatCompletionsAsAnthropic(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+	if result != nil {
+		result.Model = originalModel
+	}
+	return result, handleErr
 }
 
 func (s *OpenAIGatewayService) bufferChatCompletionsAsAnthropic(

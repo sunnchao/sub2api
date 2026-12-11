@@ -997,6 +997,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if isPoolAttempt {
 				forwardCtx = attemptPolicy.AttemptCtx
 			}
+			if attemptPolicy.Mapping.Mapped {
+				forwardCtx = service.WithChannelOriginalModel(forwardCtx, reqModel, attemptPolicy.Mapping.MappedModel)
+			}
 			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
 		}()
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
@@ -1662,6 +1665,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			forwardCtx := c.Request.Context()
 			if isPoolAttemptMsg {
 				forwardCtx = attemptPolicyMsg.AttemptCtx
+			}
+			if attemptPolicyMsg.Mapping.Mapped {
+				forwardCtx = service.WithChannelOriginalModel(forwardCtx, reqModel, attemptPolicyMsg.Mapping.MappedModel)
 			}
 			return h.gatewayService.ForwardAsAnthropic(forwardCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
 		}()
