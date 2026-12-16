@@ -53,6 +53,7 @@ func cloneGroupForDuplicateTest(group *Group) *Group {
 	cloned.ImagePrice1K = cloneGroupValuePointer(group.ImagePrice1K)
 	cloned.ImagePrice2K = cloneGroupValuePointer(group.ImagePrice2K)
 	cloned.ImagePrice4K = cloneGroupValuePointer(group.ImagePrice4K)
+	cloned.ImagePrice8K = cloneGroupValuePointer(group.ImagePrice8K)
 	cloned.VideoPrice480P = cloneGroupValuePointer(group.VideoPrice480P)
 	cloned.VideoPrice720P = cloneGroupValuePointer(group.VideoPrice720P)
 	cloned.VideoPrice1080P = cloneGroupValuePointer(group.VideoPrice1080P)
@@ -148,6 +149,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		ImagePrice1K:                 groupDuplicateTestPointer(0.01),
 		ImagePrice2K:                 groupDuplicateTestPointer(0.02),
 		ImagePrice4K:                 groupDuplicateTestPointer(0.04),
+		ImagePrice8K:                 groupDuplicateTestPointer(0.08),
 		BatchImageDiscountMultiplier: 0.4,
 		BatchImageHoldMultiplier:     0.7,
 		VideoRateIndependent:         true,
@@ -213,6 +215,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 	require.Equal(t, source.PeakRateMultiplier, duplicate.PeakRateMultiplier)
 	require.Equal(t, source.DefaultValidityDays, duplicate.DefaultValidityDays)
 	require.Equal(t, source.ImagePrice4K, duplicate.ImagePrice4K)
+	require.Equal(t, source.ImagePrice8K, duplicate.ImagePrice8K)
 	require.Equal(t, source.VideoModelPrices, duplicate.VideoModelPrices)
 	require.Equal(t, source.WebSearchPricePerCall, duplicate.WebSearchPricePerCall)
 	require.Equal(t, source.FallbackGroupID, duplicate.FallbackGroupID)

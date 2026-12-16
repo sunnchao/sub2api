@@ -897,6 +897,19 @@ describe('admin UsageTable tooltip', () => {
       expected: ['4K', 'Upstream output', '1024x1024', '3840x2160', '4K x 1'],
     },
     {
+      name: 'output-sourced 8K row',
+      row: {
+        ...baseImageRow,
+        request_id: 'req-admin-output-image-8k',
+        image_size: '8K',
+        image_input_size: '4096x4096',
+        image_output_size: '7680x4320',
+        image_size_source: 'output',
+        image_size_breakdown: { '4K': 1, '8K': 1 },
+      },
+      expected: ['8K', 'Upstream output', '4096x4096', '7680x4320', '4K x 1, 8K x 1'],
+    },
+    {
       name: 'input-sourced row',
       row: {
         ...baseImageRow,

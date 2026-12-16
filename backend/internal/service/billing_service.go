@@ -2672,6 +2672,7 @@ type ImagePriceConfig struct {
 	Price1K *float64 // 1K 尺寸价格（nil 表示使用默认值）
 	Price2K *float64 // 2K 尺寸价格（nil 表示使用默认值）
 	Price4K *float64 // 4K 尺寸价格（nil 表示使用默认值）
+	Price8K *float64 // 8K 尺寸价格（nil 表示使用默认值）
 }
 
 // VideoPriceConfig 视频生成计费配置。所有价格均为**每秒**单价（USD/s），与 xAI 官方计费口径一致。
@@ -2815,7 +2816,7 @@ func (s *BillingService) CalculateAudioCost(mode string, durationOrUnits float64
 
 // CalculateImageCost 计算图片生成费用
 // model: 请求的模型名称（用于获取 LiteLLM 默认价格）
-// imageSize: 图片尺寸 "1K", "2K", "4K"
+// imageSize: 图片尺寸 "1K", "2K", "4K", "8K"
 // imageCount: 生成的图片数量
 // groupConfig: 分组配置的价格（可能为 nil，表示使用默认值）
 // rateMultiplier: 费率倍数
@@ -2890,6 +2891,10 @@ func (s *BillingService) getImageUnitPrice(model string, imageSize string, group
 			if groupConfig.Price4K != nil {
 				return *groupConfig.Price4K
 			}
+		case "8K":
+			if groupConfig.Price8K != nil {
+				return *groupConfig.Price8K
+			}
 		}
 	}
 
@@ -2943,12 +2948,15 @@ func (s *BillingService) getDefaultImagePrice(model string, imageSize string) fl
 		basePrice = defaultImageGenerationPrice
 	}
 
-	// 2K 尺寸 1.5 倍，4K 尺寸翻倍
+	// 2K 尺寸 1.5 倍，4K 尺寸翻倍，8K 尺寸 4 倍
 	if imageSize == "2K" {
 		return basePrice * 1.5
 	}
 	if imageSize == "4K" {
 		return basePrice * 2
+	}
+	if imageSize == "8K" {
+		return basePrice * 4
 	}
 
 	return basePrice
@@ -2996,7 +3004,7 @@ func getGrokImagineImageTierPrice(imageSize string, price1K float64, price2K flo
 	switch NormalizeImageBillingTierOrDefault(imageSize) {
 	case ImageBillingSize1K:
 		return price1K
-	case ImageBillingSize2K, ImageBillingSize4K:
+	case ImageBillingSize2K, ImageBillingSize4K, ImageBillingSize8K:
 		return price2K
 	default:
 		return price2K

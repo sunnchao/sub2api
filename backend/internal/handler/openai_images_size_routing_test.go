@@ -110,12 +110,27 @@ func TestOpenAIGatewayHandlerImages_SizeTierRoutesToAllowedAccounts(t *testing.T
 		newOpenAIImagesSizeRoutingAccount(1, "1K", "2K"),
 		newOpenAIImagesSizeRoutingAccount(2, "4K"),
 		newOpenAIImagesSizeRoutingAccount(3, "4K"),
+		newOpenAIImagesSizeRoutingAccount(4, "8K"),
 	}, upstream)
 
 	rec, _ := serveOpenAIImagesSizeRoutingRequest(handler, 3141, `{"model":"gpt-image-1","prompt":"draw a cat","size":"2880x2880"}`)
 
 	require.Equal(t, http.StatusBadGateway, rec.Code, "the stub upstream fails every attempt")
 	require.Equal(t, []int64{2, 3}, upstream.calls(), "4K requests fail over only across 4K accounts")
+}
+
+func TestOpenAIGatewayHandlerImages_SizeTier8KRoutesToAllowedAccounts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := &openAIImagesFailoverHTTPUpstream{}
+	handler := newOpenAIImagesSizeRoutingTestHandler(t, []service.Account{
+		newOpenAIImagesSizeRoutingAccount(1, "1K", "2K", "4K"),
+		newOpenAIImagesSizeRoutingAccount(2, "8K"),
+	}, upstream)
+
+	rec, _ := serveOpenAIImagesSizeRoutingRequest(handler, 3144, `{"model":"gpt-image-1","prompt":"draw a cat","size":"7680x4320"}`)
+
+	require.Equal(t, http.StatusBadGateway, rec.Code, "the stub upstream fails every attempt")
+	require.Equal(t, []int64{2}, upstream.calls(), "8K requests route only to 8K accounts")
 }
 
 func serveOpenAIResponsesSizeRoutingRequest(handler *OpenAIGatewayHandler, groupID int64, body string) (*httptest.ResponseRecorder, *gin.Context) {

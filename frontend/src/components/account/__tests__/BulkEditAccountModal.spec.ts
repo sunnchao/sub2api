@@ -499,6 +499,7 @@ describe('BulkEditAccountModal', () => {
     })
     await restricted.get('#bulk-edit-openai-image-size-tiers-enabled').setValue(true)
     await restricted.get('[data-testid="bulk-edit-openai-image-size-tier-4K"]').setValue(false)
+    await restricted.get('[data-testid="bulk-edit-openai-image-size-tier-8K"]').setValue(false)
     await restricted.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
 

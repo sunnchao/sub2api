@@ -28,7 +28,7 @@ const testId = (tier: OpenAIImageSizeTier) => `${props.testIdPrefix ?? 'openai-i
 <template>
   <div>
     <label v-if="!hideLabel" class="input-label mb-2 block">{{ t('admin.accounts.openai.imageSizeTiers') }}</label>
-    <div class="grid grid-cols-3 gap-2">
+    <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <label
         v-for="tier in OPENAI_IMAGE_SIZE_TIERS"
         :key="tier"

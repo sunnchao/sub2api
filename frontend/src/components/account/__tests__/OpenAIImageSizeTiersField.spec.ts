@@ -17,24 +17,24 @@ vi.mock('vue-i18n', async () => {
 
 describe('openaiImageSizeTiers helpers', () => {
   it('reads unrestricted extra as all tiers', () => {
-    expect(readOpenAIImageSizeTiers(undefined)).toEqual(['1K', '2K', '4K'])
-    expect(readOpenAIImageSizeTiers({ openai_image_size_tiers: [] })).toEqual(['1K', '2K', '4K'])
-    expect(readOpenAIImageSizeTiers({ openai_image_size_tiers: ['8K'] })).toEqual(['1K', '2K', '4K'])
+    expect(readOpenAIImageSizeTiers(undefined)).toEqual(['1K', '2K', '4K', '8K'])
+    expect(readOpenAIImageSizeTiers({ openai_image_size_tiers: [] })).toEqual(['1K', '2K', '4K', '8K'])
+    expect(readOpenAIImageSizeTiers({ openai_image_size_tiers: ['16K'] })).toEqual(['1K', '2K', '4K', '8K'])
   })
 
   it('reads restricted tiers in canonical order', () => {
-    expect(readOpenAIImageSizeTiers({ openai_image_size_tiers: ['4k', ' 1K'] })).toEqual(['1K', '4K'])
+    expect(readOpenAIImageSizeTiers({ openai_image_size_tiers: ['8k', '4k', ' 1K'] })).toEqual(['1K', '4K', '8K'])
   })
 
   it('omits the key when every tier is allowed', () => {
-    expect(openAIImageSizeTiersPayload(['4K', '1K', '2K'])).toBeNull()
+    expect(openAIImageSizeTiersPayload(['8K', '4K', '1K', '2K'])).toBeNull()
     expect(openAIImageSizeTiersPayload(['2K', '1K'])).toEqual(['1K', '2K'])
 
     const extra: Record<string, unknown> = { openai_image_size_tiers: ['4K'] }
-    applyOpenAIImageSizeTiersToExtra(extra, ['1K', '2K', '4K'])
+    applyOpenAIImageSizeTiersToExtra(extra, ['1K', '2K', '4K', '8K'])
     expect(extra).not.toHaveProperty('openai_image_size_tiers')
-    applyOpenAIImageSizeTiersToExtra(extra, ['4K'])
-    expect(extra.openai_image_size_tiers).toEqual(['4K'])
+    applyOpenAIImageSizeTiersToExtra(extra, ['4K', '8K'])
+    expect(extra.openai_image_size_tiers).toEqual(['4K', '8K'])
   })
 })
 
@@ -42,11 +42,13 @@ describe('OpenAIImageSizeTiersField', () => {
   it('toggles tiers and keeps at least one selected', async () => {
     const wrapper = mount(OpenAIImageSizeTiersField, {
       props: {
-        modelValue: ['1K', '2K', '4K'],
+        modelValue: ['1K', '2K', '4K', '8K'],
         'onUpdate:modelValue': (value: string[]) => wrapper.setProps({ modelValue: value as never })
       }
     })
 
+    await wrapper.get('[data-testid="openai-image-size-tier-8K"]').setValue(false)
+    expect(wrapper.props('modelValue')).toEqual(['1K', '2K', '4K'])
     await wrapper.get('[data-testid="openai-image-size-tier-4K"]').setValue(false)
     expect(wrapper.props('modelValue')).toEqual(['1K', '2K'])
     await wrapper.get('[data-testid="openai-image-size-tier-1K"]').setValue(false)
@@ -58,6 +60,7 @@ describe('OpenAIImageSizeTiersField', () => {
     expect(wrapper.props('modelValue')).toEqual(['2K'])
 
     await wrapper.get('[data-testid="openai-image-size-tier-4K"]').setValue(true)
-    expect(wrapper.props('modelValue')).toEqual(['2K', '4K'])
+    await wrapper.get('[data-testid="openai-image-size-tier-8K"]').setValue(true)
+    expect(wrapper.props('modelValue')).toEqual(['2K', '4K', '8K'])
   })
 })

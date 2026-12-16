@@ -10,15 +10,43 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/stretchr/testify/require"
 )
 
 // newPlazaService 构造 ListGroups 测试用的 ModelPlazaService（不接计费服务：展示定价原样透传）。
 func newPlazaService(channels []Channel, groups []Group, pricing *PricingService) *ModelPlazaService {
-	repo := &mockChannelRepository{
-		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
+	svc := newPlazaServiceWithAccess(channels, groups, plazaPricingAccounts(groups), nil)
+	svc.pricingService = pricing
+	return svc
+}
+
+func plazaTestGroups(groups []Group) []Group {
+	result := append([]Group(nil), groups...)
+	for index := range result {
+		if result[index].Status == "" {
+			result[index].Status = StatusActive
+		}
 	}
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, nil, nil, pricing, nil, nil)
+	return result
+}
+
+func plazaPricingAccounts(groups []Group) []Account {
+	var accounts []Account
+	for _, group := range groups {
+		platforms := []string{group.Platform}
+		if group.Platform == PlatformComposite {
+			platforms = domain.ConcretePlatformIDs()
+		}
+		for _, platform := range platforms {
+			accounts = append(accounts, Account{
+				ID: int64(len(accounts) + 1), Platform: platform, Type: AccountTypeAPIKey,
+				Status: StatusActive, Schedulable: true, GroupIDs: []int64{group.ID},
+				Credentials: map[string]any{"model_mapping": map[string]any{"*": "*"}},
+			})
+		}
+	}
+	return accounts
 }
 
 func plazaPricedChannel(id int64, name string, groupIDs []int64, platform string, models ...string) Channel {
@@ -274,6 +302,7 @@ func TestListPlazaGroups_GroupImagePriceOverridesChannelPricing(t *testing.T) {
 	perReq := 0.2
 	tier4K := 0.3
 	imgPrice := 0.02
+	imgPrice8K := 0.5
 	channels := []Channel{{
 		ID: 1, Name: "img-ch", Status: StatusActive, GroupIDs: []int64{10, 20},
 		ModelPricing: []ChannelModelPricing{{
@@ -286,7 +315,7 @@ func TestListPlazaGroups_GroupImagePriceOverridesChannelPricing(t *testing.T) {
 	}}
 	groups := []Group{
 		{ID: 10, Name: "g-media", Platform: "openai", RateMultiplier: 1,
-			ImagePrice1K: &imgPrice, ImageRateIndependent: true, ImageRateMultiplier: 1,
+			ImagePrice1K: &imgPrice, ImagePrice8K: &imgPrice8K, ImageRateIndependent: true, ImageRateMultiplier: 1,
 			VideoRateIndependent: true, VideoRateMultiplier: 0.7},
 		{ID: 20, Name: "g-plain", Platform: "openai", RateMultiplier: 0.1},
 	}
@@ -307,7 +336,7 @@ func TestListPlazaGroups_GroupImagePriceOverridesChannelPricing(t *testing.T) {
 	require.Len(t, media.Models, 1)
 	p := media.Models[0].Pricing
 	require.NotNil(t, p)
-	require.Len(t, p.Intervals, 3)
+	require.Len(t, p.Intervals, 4)
 	tierPrices := map[string]float64{}
 	for _, iv := range p.Intervals {
 		require.NotNil(t, iv.PerRequestPrice)
@@ -316,6 +345,7 @@ func TestListPlazaGroups_GroupImagePriceOverridesChannelPricing(t *testing.T) {
 	require.InDelta(t, 0.02, tierPrices["1K"], 1e-9, "1K 用分组图片价")
 	require.InDelta(t, 0.2, tierPrices["2K"], 1e-9, "2K 分组未配,回落渠道默认按次价")
 	require.InDelta(t, 0.3, tierPrices["4K"], 1e-9, "4K 分组未配,回落渠道档位价")
+	require.InDelta(t, 0.5, tierPrices["8K"], 1e-9, "8K 用分组图片价")
 
 	plain := byName["g-plain"]
 	require.False(t, plain.ImageRateIndependent)
@@ -542,7 +572,7 @@ func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {
 	require.ErrorIs(t, err2, sentinel)
 
 	ch := plazaPricedChannel(1, "ch", []int64{10}, PlatformAnthropic, "claude-sonnet")
-	grp := []Group{{ID: 10, Name: "g", Platform: PlatformAnthropic, RateMultiplier: 1}}
+	grp := []Group{{ID: 10, Name: "g", Status: StatusActive, Platform: PlatformAnthropic, RateMultiplier: 1}}
 	svc3 := NewModelPlazaService(
 		&mockChannelRepository{listAllFn: func(ctx context.Context) ([]Channel, error) { return []Channel{ch}, nil }},
 		&stubGroupRepoForAvailable{activeGroups: grp},
@@ -553,12 +583,11 @@ func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {
 	require.Nil(t, out3)
 	require.ErrorIs(t, err3, sentinel)
 
-	compGrp := []Group{{ID: 10, Name: "comp", Platform: PlatformComposite, RateMultiplier: 1}}
-	compAcc := Account{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true, GroupIDs: []int64{10}}
+	compGrp := []Group{{ID: 10, Name: "comp", Status: StatusActive, Platform: PlatformComposite, RateMultiplier: 1}}
 	svc4 := NewModelPlazaService(
 		&mockChannelRepository{listAllFn: func(ctx context.Context) ([]Channel, error) { return []Channel{ch}, nil }},
 		&stubGroupRepoForAvailable{activeGroups: compGrp},
-		&plazaAccountRepoStub{accounts: []Account{compAcc}},
+		&plazaAccountRepoStub{accounts: plazaPricingAccounts(grp)},
 		&plazaCompositeRouteRepoStub{err: sentinel},
 		nil, nil, nil,
 	)
@@ -577,7 +606,8 @@ func newPlazaServiceWithBilling(channels []Channel, groups []Group, groupPlatfor
 	}
 	cs := NewChannelService(repo, nil, nil, nil, nil)
 	bs := NewBillingService(&config.Config{}, catalog)
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, nil, nil, catalog, bs, NewModelPricingResolver(cs, bs))
+	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: plazaTestGroups(groups)},
+		&plazaAccountRepoStub{accounts: plazaPricingAccounts(groups)}, nil, catalog, bs, NewModelPricingResolver(cs, bs))
 }
 
 func plazaModelsByName(models []PlazaModel) map[string]PlazaModel {
@@ -688,9 +718,11 @@ func TestListGroups_ImageModelKeepsTierSynthesisWithBilling(t *testing.T) {
 	m := out[0].Models[0]
 	require.Equal(t, BillingModeImage, m.Pricing.BillingMode)
 	require.Empty(t, m.LongContextBasis)
-	require.Len(t, m.Pricing.Intervals, 3)
+	require.Len(t, m.Pricing.Intervals, 4)
 	require.InDelta(t, 0.02, *m.Pricing.Intervals[0].PerRequestPrice, 1e-12)
 	require.InDelta(t, 0.04, *m.Pricing.Intervals[1].PerRequestPrice, 1e-12)
+	require.InDelta(t, 0.04, *m.Pricing.Intervals[2].PerRequestPrice, 1e-12)
+	require.InDelta(t, 0.04, *m.Pricing.Intervals[3].PerRequestPrice, 1e-12)
 }
 
 func TestListGroups_CatalogMissingStillShowsChannelFlatPricing(t *testing.T) {
@@ -851,7 +883,7 @@ func newPlazaServiceWithAccess(
 	}
 	return NewModelPlazaService(
 		repo,
-		&stubGroupRepoForAvailable{activeGroups: groups},
+		&stubGroupRepoForAvailable{activeGroups: plazaTestGroups(groups)},
 		&plazaAccountRepoStub{accounts: accounts},
 		routeRepo,
 		nil, nil, nil,
@@ -935,7 +967,7 @@ func TestListPlazaGroups_FiltersByGroupAccountSupportedModelsAndAllowlistInterse
 	require.Equal(t, []string{"claude-sonnet-4-6"}, plazaModelNames(out[1].Models))
 }
 
-func TestListPlazaGroups_FallsBackToChannelAndAllowlistWhenNoActiveSchedulableAccounts(t *testing.T) {
+func TestListPlazaGroups_HidesGroupsWithoutActiveSchedulableAccounts(t *testing.T) {
 	channels := []Channel{
 		plazaPricedChannel(1, "ch", []int64{10, 20}, PlatformOpenAI, "gpt-5.4", "gpt-5.3"),
 	}
@@ -947,26 +979,74 @@ func TestListPlazaGroups_FallsBackToChannelAndAllowlistWhenNoActiveSchedulableAc
 			ID: 20, Name: "paused-account-with-allowlist", Platform: PlatformOpenAI, RateMultiplier: 2,
 			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-5.4"}},
 		},
+		{
+			ID: 30, Name: "group-pricing-only", Platform: PlatformOpenAI,
+			ModelPricing: []ChannelModelPricing{{Models: []string{"gpt-5.4"}}},
+		},
 	}
-	// 仅存在已停用或不可调度的账号，应视为无活跃可调度账号并回退
 	accounts := []Account{
 		{
 			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusDisabled, Schedulable: true,
-			GroupIDs:    []int64{10, 20},
-			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.3": "gpt-5.3"}},
+			GroupIDs:    []int64{20},
+			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.4": "gpt-5.4"}},
 		},
 		{
 			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: false,
+			GroupIDs:    []int64{20},
+			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.4": "gpt-5.4"}},
+		},
+	}
+
+	svc := newPlazaServiceWithAccess(channels, groups, accounts, nil)
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, out)
+
+	svc.accountRepo = nil
+	out, err = svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, out)
+}
+
+func TestListPlazaGroups_RequiresConfiguredModelInActiveGroup(t *testing.T) {
+	channels := []Channel{
+		plazaPricedChannel(1, "shared", []int64{10, 20, 30, 40}, PlatformOpenAI, "gpt-5.4", "gpt-5.3", "gpt-5.2", "gpt-5.1"),
+	}
+	groups := []Group{
+		{ID: 10, Status: StatusActive, Platform: PlatformOpenAI, RateMultiplier: 1},
+		{ID: 20, Status: StatusActive, Platform: PlatformOpenAI, RateMultiplier: 2},
+		{ID: 30, Status: StatusDisabled, Platform: PlatformOpenAI},
+		{ID: 40, Status: StatusActive, Platform: PlatformOpenAI},
+	}
+	accounts := []Account{
+		{
+			ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs:    []int64{10, 30},
+			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.4": "upstream", "gpt-5.1": " "}},
+		},
+		{
+			ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			AccountGroups: []AccountGroup{{GroupID: 20}},
+			Credentials:   map[string]any{"model_mapping": map[string]any{"gpt-5.3*": "upstream"}},
+		},
+		{
+			ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusDisabled, Schedulable: true,
 			GroupIDs:    []int64{10, 20},
-			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.3": "gpt-5.3"}},
+			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.2": "gpt-5.2"}},
+		},
+		{
+			ID: 4, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs: []int64{10, 40},
 		},
 	}
 
 	out, err := newPlazaServiceWithAccess(channels, groups, accounts, nil).ListGroups(context.Background())
 	require.NoError(t, err)
 	require.Len(t, out, 2)
-	require.Equal(t, []string{"gpt-5.3", "gpt-5.4"}, plazaModelNames(out[0].Models), "无活跃可调度账号时回退保留渠道全量模型")
-	require.Equal(t, []string{"gpt-5.4"}, plazaModelNames(out[1].Models), "无活跃可调度账号回退时仍应遵循分组白名单")
+	require.Equal(t, int64(10), out[0].ID)
+	require.Equal(t, []string{"gpt-5.4"}, plazaModelNames(out[0].Models))
+	require.Equal(t, int64(20), out[1].ID)
+	require.Equal(t, []string{"gpt-5.3"}, plazaModelNames(out[1].Models))
 }
 
 func TestListPlazaGroups_TransientRateLimitedAccountStillParticipatesInAvailability(t *testing.T) {
@@ -999,9 +1079,9 @@ func TestListPlazaGroups_CompositeGroupFiltersByAccountPlatformsAndModels(t *tes
 		},
 	}}
 	groups := []Group{
-		{ID: 10, Name: "comp-partial", Platform: PlatformComposite, RateMultiplier: 1},
+		{ID: 10, Name: "comp-partial", Platform: PlatformComposite, Status: StatusActive, RateMultiplier: 1},
 		{
-			ID: 20, Name: "comp-empty-fallback", Platform: PlatformComposite, RateMultiplier: 2,
+			ID: 20, Name: "comp-empty", Platform: PlatformComposite, Status: StatusActive, RateMultiplier: 2,
 			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"gpt-5.4", "gemini-2.5-pro"}},
 		},
 	}
@@ -1013,21 +1093,23 @@ func TestListPlazaGroups_CompositeGroupFiltersByAccountPlatformsAndModels(t *tes
 		},
 		{
 			ID: 2, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-			GroupIDs: []int64{10}, // 空 mapping = 允许全部 anthropic 模型
+			GroupIDs:    []int64{10},
+			Credentials: map[string]any{"model_mapping": map[string]any{"claude-*": "claude-sonnet-4-6"}},
 		},
 	}
 
-	out, err := newPlazaServiceWithAccess(channels, groups, accounts, nil).ListGroups(context.Background())
+	svc := newPlazaServiceWithAccess(channels, groups, accounts, nil)
+	out, err := svc.ListGroups(context.Background())
 	require.NoError(t, err)
-	require.Len(t, out, 2)
+	require.Len(t, out, 1)
 
-	// comp-partial 只绑定了 openai(仅 gpt-5.4) 和 anthropic(全量)，不展示 gemini/grok 与 gpt-5.3
 	require.Equal(t, "comp-partial", out[0].Name)
 	require.Equal(t, []string{"claude-opus-4-6", "claude-sonnet-4-6", "gpt-5.4"}, plazaModelNames(out[0].Models))
 
-	// comp-empty-fallback 无活跃可调度账号：回退为渠道配置 + 分组白名单
-	require.Equal(t, "comp-empty-fallback", out[1].Name)
-	require.Equal(t, []string{"gemini-2.5-pro", "gpt-5.4"}, plazaModelNames(out[1].Models))
+	platforms, err := svc.ResolveCompositeGroupPlatforms(context.Background(), groups)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{PlatformAnthropic, PlatformOpenAI}, platforms[10])
+	require.NotContains(t, platforms, int64(20))
 }
 
 func TestListPlazaGroups_CompositeRoutesHonorTargetPlatformAndUpstreamModel(t *testing.T) {
@@ -1047,7 +1129,8 @@ func TestListPlazaGroups_CompositeRoutesHonorTargetPlatformAndUpstreamModel(t *t
 		},
 		{
 			ID: 2, Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-			GroupIDs: []int64{10},
+			GroupIDs:    []int64{10},
+			Credentials: map[string]any{"model_mapping": map[string]any{"my-fast": "claude-sonnet-4-6", "claude-sonnet-4-6": "claude-sonnet-4-6"}},
 		},
 	}
 	routes := map[int64][]CompositeModelRoute{
@@ -1059,6 +1142,10 @@ func TestListPlazaGroups_CompositeRoutesHonorTargetPlatformAndUpstreamModel(t *t
 			{
 				ID: 2, GroupID: 10, PublicModel: "claude-sonnet-4-6", MatchType: CompositeRouteMatchExact,
 				TargetPlatform: PlatformOpenAI, UpstreamModel: "gpt-5.3", Endpoint: CompositeRouteEndpointAny, Enabled: false,
+			},
+			{
+				ID: 3, GroupID: 10, PublicModel: "unavailable", MatchType: CompositeRouteMatchExact,
+				TargetPlatform: PlatformOpenAI, UpstreamModel: "gpt-5.3", Endpoint: CompositeRouteEndpointAny, Enabled: true,
 			},
 		},
 	}
@@ -1109,11 +1196,9 @@ func TestListPlazaGroups_MixedAntigravityAccountServesAnthropicAndGemini(t *test
 
 	out, err := newPlazaServiceWithAccess(channels, groups, accounts, nil).ListGroups(context.Background())
 	require.NoError(t, err)
-	require.Len(t, out, 2)
-	// 分组 10 启用了混合调度的 Antigravity 账号，按该账号支持的模型收敛
+	require.Len(t, out, 1)
+	require.Equal(t, int64(10), out[0].ID)
 	require.Equal(t, []string{"claude-sonnet-4-6"}, plazaModelNames(out[0].Models))
-	// 分组 20 的 Antigravity 未启用混合调度，不构成有效 gemini 账号 → 回退为渠道全量模型
-	require.Equal(t, []string{"gemini-2.5-flash", "gemini-2.5-pro"}, plazaModelNames(out[1].Models))
 }
 
 func TestListPlazaGroups_ChannelMappingCheckedBeforeOpenAIAccountSupport(t *testing.T) {
@@ -1144,7 +1229,7 @@ func TestListPlazaGroups_ChannelMappingCheckedBeforeOpenAIAccountSupport(t *test
 
 func TestListPlazaGroups_OpenAIOAuthRetiredAndPassthroughFilter(t *testing.T) {
 	channels := []Channel{
-		plazaPricedChannel(1, "ch", []int64{10, 20, 30}, PlatformOpenAI, "gpt-5.4", "gpt-5.5", "deepseek-chat"),
+		plazaPricedChannel(1, "ch", []int64{10, 20, 30}, PlatformOpenAI, "gpt-5.4", "gpt-5.5", "deepseek-chat", "gpt-not-configured"),
 	}
 	groups := []Group{
 		{ID: 10, Name: "g-oauth", Platform: PlatformOpenAI, RateMultiplier: 1},
@@ -1172,13 +1257,11 @@ func TestListPlazaGroups_OpenAIOAuthRetiredAndPassthroughFilter(t *testing.T) {
 
 	out, err := newPlazaServiceWithAccess(channels, groups, accounts, nil).ListGroups(context.Background())
 	require.NoError(t, err)
-	require.Len(t, out, 3)
-	// OpenAI OAuth 排除已下线的 gpt-5.5 与非 OpenAI 家族模型 deepseek-chat
+	require.Len(t, out, 2)
+	require.Equal(t, int64(10), out[0].ID)
 	require.Equal(t, []string{"gpt-5.4"}, plazaModelNames(out[0].Models))
-	// 透传未开过滤忽略残留 model_mapping
-	require.Equal(t, []string{"deepseek-chat", "gpt-5.4", "gpt-5.5"}, plazaModelNames(out[1].Models))
-	// 透传开启过滤时按 model_mapping 源模型筛选
-	require.Equal(t, []string{"gpt-5.4"}, plazaModelNames(out[2].Models))
+	require.Equal(t, int64(30), out[1].ID)
+	require.Equal(t, []string{"gpt-5.4"}, plazaModelNames(out[1].Models))
 }
 
 func TestListPlazaGroups_AnthropicBedrockFiltersUnsupportedModels(t *testing.T) {
@@ -1196,6 +1279,59 @@ func TestListPlazaGroups_AnthropicBedrockFiltersUnsupportedModels(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	require.Equal(t, []string{"claude-sonnet-4-5"}, plazaModelNames(out[0].Models))
+}
+
+func TestListPlazaGroups_AccountModelDeclarations(t *testing.T) {
+	previous := xai.RuntimeModelMappingOptions()
+	xai.SetRuntimeModelMappingOptions(xai.ModelMappingOptions{EnableCrossClientMap: true})
+	t.Cleanup(func() { xai.SetRuntimeModelMappingOptions(previous) })
+
+	channels := []Channel{
+		plazaPricedChannel(1, "gemini", []int64{10}, PlatformGemini, "gemini-2.5-pro", "gemini-3.8-flash"),
+		plazaPricedChannel(2, "grok", []int64{20}, PlatformGrok, "grok-4.6", "gpt-5.4"),
+		plazaPricedChannel(3, "ollama", []int64{30}, PlatformOllamaCloud, "unconfigured"),
+		plazaPricedChannel(4, "claude", []int64{40}, PlatformAnthropic, "claude-sonnet-4-5", "claude-unknown"),
+	}
+	groups := []Group{
+		{ID: 10, Platform: PlatformGemini, RateMultiplier: 1},
+		{ID: 20, Platform: PlatformGrok, RateMultiplier: 2},
+		{ID: 30, Platform: PlatformOllamaCloud, RateMultiplier: 3},
+		{ID: 40, Platform: PlatformAnthropic, RateMultiplier: 4},
+	}
+	accounts := []Account{
+		{
+			ID: 1, Platform: PlatformAntigravity, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			GroupIDs:    []int64{10},
+			Extra:       map[string]any{"mixed_scheduling": true},
+			Credentials: map[string]any{"model_mapping": map[string]any{"gemini-2.5-pro": "gemini-2.5-pro"}},
+		},
+		{
+			ID: 2, Platform: PlatformGrok, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs: []int64{20},
+		},
+		{
+			ID: 3, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+			GroupIDs: []int64{30}, Extra: map[string]any{OllamaCloudAllowedModelsExtraKey: []any{"qwen3.5:397b"}},
+		},
+		{
+			ID: 4, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			GroupIDs:    []int64{40},
+			Credentials: map[string]any{"model_mapping": map[string]any{"claude-sonnet-4-5-20250929": "claude-sonnet-4-5-20250929"}},
+		},
+	}
+
+	out, err := newPlazaServiceWithAccess(channels, groups, accounts, nil).ListGroups(context.Background())
+	require.NoError(t, err)
+	byGroup := make(map[int64][]string)
+	for _, group := range out {
+		byGroup[group.ID] = plazaModelNames(group.Models)
+	}
+	require.Equal(t, map[int64][]string{
+		10: {"gemini-2.5-pro"},
+		20: {"grok-4.6"},
+		30: {"qwen3.5:397b"},
+		40: {"claude-sonnet-4-5", "claude-sonnet-4-5-20250929"},
+	}, byGroup)
 }
 
 func TestListPlazaGroups_CustomPlatformAccountModelsWithoutChannel(t *testing.T) {
@@ -1447,6 +1583,7 @@ func TestResolveCompositeGroupPlatforms_SkipsRepoWhenNoCompositeGroups(t *testin
 	got, err := svc.ResolveCompositeGroupPlatforms(context.Background(), []Group{
 		{ID: 1, Name: "anthropic-only", Platform: PlatformAnthropic},
 		{ID: 2, Name: "openai-only", Platform: PlatformOpenAI},
+		{ID: 3, Status: StatusDisabled, Platform: PlatformComposite},
 	})
 	require.NoError(t, err)
 	require.Nil(t, got)
@@ -1491,6 +1628,7 @@ func TestResolveCompositeGroupPlatforms_MatchesListGroupsAndCatalogOrder(t *test
 		{
 			ID:             10,
 			Name:           "comp-main",
+			Status:         StatusActive,
 			Platform:       PlatformComposite,
 			RateMultiplier: 1,
 			ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"deepseek-flash", "gpt-5.4", "my-route", "acme-v1"}},
@@ -1504,6 +1642,7 @@ func TestResolveCompositeGroupPlatforms_MatchesListGroupsAndCatalogOrder(t *test
 		{
 			ID:             30,
 			Name:           "comp-restricted",
+			Status:         StatusActive,
 			Platform:       PlatformComposite,
 			RateMultiplier: 1,
 		},
@@ -1525,7 +1664,8 @@ func TestResolveCompositeGroupPlatforms_MatchesListGroupsAndCatalogOrder(t *test
 		},
 		{
 			ID: 4, Platform: PlatformKimi, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-			GroupIDs: []int64{30},
+			GroupIDs:    []int64{30},
+			Credentials: map[string]any{"model_mapping": map[string]any{"kimi-k2": "kimi-k2"}},
 		},
 	}
 	routes := map[int64][]CompositeModelRoute{

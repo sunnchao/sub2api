@@ -38,6 +38,7 @@ func selectAuthGroupFields(q *dbent.GroupQuery) {
 		group.FieldImagePrice1k,
 		group.FieldImagePrice2k,
 		group.FieldImagePrice4k,
+		group.FieldImagePrice8k,
 		group.FieldVideoRateIndependent,
 		group.FieldVideoRateMultiplier,
 		group.FieldVideoPrice480p,

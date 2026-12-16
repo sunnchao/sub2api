@@ -11,21 +11,22 @@ import (
 )
 
 // AccountExtraOpenAIImageSizeTiers 是账号允许承接的生图尺寸档位列表，档位口径与
-// ClassifyImageBillingTier 一致（1K/2K/4K）。缺省、空列表或三档齐全表示不限。
+// ClassifyImageBillingTier 一致（1K/2K/4K/8K）。缺省、空列表或四档齐全表示不限。
 const AccountExtraOpenAIImageSizeTiers = "openai_image_size_tiers"
 
 const openAIImageSizeTierUnsupportedReason = "image_size_tier_unsupported"
 
-var openAIImageSizeTierOrder = []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K}
+var openAIImageSizeTierOrder = []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K, ImageBillingSize8K}
 
 // openAIImageSizeTestSizes 是测试连接按账号最低允许档位发送的尺寸，各档取该档内的常用尺寸。
 var openAIImageSizeTestSizes = map[string]string{
 	ImageBillingSize1K: "1024x1024",
 	ImageBillingSize2K: "1536x1024",
 	ImageBillingSize4K: "3840x2160",
+	ImageBillingSize8K: "7680x4320",
 }
 
-// OpenAIImageSizeTiers 按 1K、2K、4K 顺序返回账号限定的尺寸档位；不限时返回 nil。
+// OpenAIImageSizeTiers 按 1K、2K、4K、8K 顺序返回账号限定的尺寸档位；不限时返回 nil。
 func (a *Account) OpenAIImageSizeTiers() []string {
 	if a == nil || a.Extra == nil {
 		return nil
@@ -143,20 +144,22 @@ func (p *openAIImageSizePass) noteLaterRank(rank int) {
 }
 
 // openAIImageSizePreferenceRanks 是未指定尺寸请求的选号层级数，见 openAIImageSizePreferenceRank。
-const openAIImageSizePreferenceRanks = 4
+const openAIImageSizePreferenceRanks = 5
 
 // openAIImageSizePreferenceRank 返回账号在未指定尺寸请求中的偏好层级：
-// 不限档位为 0，允许 4K 为 1，允许 2K（不含 4K）为 2，仅 1K 为 3。
+// 不限档位为 0，允许 8K 为 1，允许 4K（不含 8K）为 2，允许 2K（不含 8K/4K）为 3，仅 1K 为 4。
 func openAIImageSizePreferenceRank(tiers []string) int {
 	switch {
 	case tiers == nil:
 		return 0
-	case slices.Contains(tiers, ImageBillingSize4K):
+	case slices.Contains(tiers, ImageBillingSize8K):
 		return 1
-	case slices.Contains(tiers, ImageBillingSize2K):
+	case slices.Contains(tiers, ImageBillingSize4K):
 		return 2
-	default:
+	case slices.Contains(tiers, ImageBillingSize2K):
 		return 3
+	default:
+		return 4
 	}
 }
 
@@ -235,7 +238,7 @@ type openAIAccountSelectFunc func(ctx context.Context) (*AccountSelectionResult,
 
 // selectOpenAIAccountByImageSizePasses 按尺寸档位约束选号，ctx 未记录生图尺寸时直接选号。
 // 可识别档位的请求只选一轮，只放行允许该档位的账号。未传、auto 或无法识别的尺寸按偏好层级逐层选号：
-// 先选不限档位的账号，再依次降级到允许 4K、2K、1K 的账号，跳过本轮未见到账号的层级。
+// 先选不限档位的账号，再依次降级到允许 8K、4K、2K、1K 的账号，跳过本轮未见到账号的层级。
 // 较早轮次抢到槽位的结果优先；某轮只能排队时把该账号留作后备并继续尝试后续层级，
 // 都抢不到槽位时返回最早的排队结果。返回的 LatencyMs 是各轮合计耗时。
 func selectOpenAIAccountByImageSizePasses(ctx context.Context, selectFn openAIAccountSelectFunc) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {

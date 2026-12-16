@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
@@ -86,8 +87,7 @@ type PlazaGroup struct {
 // ModelPlazaService 聚合模型广场数据。
 //
 // 模型枚举来自渠道配置，并按分组的实际访问权限收敛（分组模型白名单 + 分组内活跃
-// 可调度账号实际支持的平台与模型；当分组暂无活跃可调度账号时回退为渠道配置 +
-// 分组模型白名单）；token 模型的展示单价与阶梯由 BillingService 的阶梯表查询给出
+// 可调度账号实际支持的平台与模型）；token 模型的展示单价与阶梯由 BillingService 的阶梯表查询给出
 // （与扣费走同一条解析链与计费函数），图片/按次模型沿用渠道/分组档位价。
 type ModelPlazaService struct {
 	channelRepo        ChannelRepository
@@ -135,7 +135,7 @@ func (s *ModelPlazaService) ResolveCompositeGroupPlatforms(
 	order := make([]int64, 0)
 	for i := range groups {
 		g := &groups[i]
-		if g.ID <= 0 || g.Platform != PlatformComposite {
+		if g.ID <= 0 || !g.IsActive() || g.Platform != PlatformComposite {
 			continue
 		}
 		if _, exists := groupEnt[g.ID]; exists {
@@ -317,9 +317,8 @@ func sortPlatformsByCatalogOrder(set map[string]struct{}) []string {
 // 模型枚举在渠道配置（Active 渠道、SupportedModels ∪ 全局定价回落、平台隔离）基础上，
 // 按分组权限收敛：
 //   - 若分组启用了模型白名单（ModelAllowlist），仅保留命中白名单的模型；
-//   - 若分组绑定了活跃且持久可调度的账号，仅保留能被至少一个合格账号服务的平台与模型
+//   - 仅保留至少一个分组内活跃且持久可调度的账号已配置并支持的平台与模型
 //     （Composite 分组结合显式路由与实际账号平台；anthropic/gemini 兼容混合调度 Antigravity）；
-//   - 若分组暂无活跃可调度账号，回退为渠道配置 + 分组模型白名单展示（保留价格橱窗）；
 //   - 渠道按 lower(name) 排序后遍历，保证同名模型去重结果确定；
 //   - 同分组同名模型保留首个显示名称，定价取首个匹配的活跃渠道并应用分组覆盖；
 //   - token 模型的单价与阶梯按实收口径合成（见 ResolveContextPricingSchedule），
@@ -349,6 +348,9 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 	order := make([]int64, 0, len(groups))
 	for i := range groups {
 		g := &groups[i]
+		if !g.IsActive() {
+			continue
+		}
 		byGroup[g.ID] = &PlazaGroup{
 			ID:                        g.ID,
 			Name:                      g.Name,
@@ -539,7 +541,7 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 		m.Pricing = groupPricing
 		pricingModel = m.Name
 		// 分组模型级固定价就是实收价，不能再被分组图片兜底档位覆盖。
-		// 否则模型广场会显示 image_price_1k/2k/4k，而实际按 model_pricing 扣费。
+		// 否则模型广场会显示 image_price_1k/2k/4k/8k，而实际按 model_pricing 扣费。
 		if groupPricing.BillingMode == BillingModeImage || groupPricing.BillingMode == BillingModePerRequest {
 			return
 		}
@@ -687,14 +689,14 @@ func plazaBasePricing(p *ChannelModelPricing) *ChannelModelPricing {
 }
 
 // plazaImageDisplayPricing 为图片计费模型合成展示定价，使档位价与实收口径一致：
-// 每档（1K/2K/4K）单价 = 分组图片价 > 渠道同档位价 > 渠道默认按次价，无价的档不展示。
+// 每档（1K/2K/4K/8K）单价 = 分组图片价 > 渠道同档位价 > 渠道默认按次价，无价的档不展示。
 // 分组未配任何图片价、或定价非图片模式时原样返回。返回克隆，不修改入参
 // （渠道定价指针指向缓存共享数据）。
 func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPricing {
 	if p == nil || g == nil || p.BillingMode != BillingModeImage {
 		return p
 	}
-	if g.ImagePrice1K == nil && g.ImagePrice2K == nil && g.ImagePrice4K == nil {
+	if g.ImagePrice1K == nil && g.ImagePrice2K == nil && g.ImagePrice4K == nil && g.ImagePrice8K == nil {
 		return p
 	}
 	channelTierPrice := func(label string) *float64 {
@@ -712,6 +714,7 @@ func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPri
 		{"1K", g.ImagePrice1K},
 		{"2K", g.ImagePrice2K},
 		{"4K", g.ImagePrice4K},
+		{"8K", g.ImagePrice8K},
 	}
 	clone := *p
 	clone.Intervals = make([]PricingInterval, 0, len(tiers))
@@ -780,14 +783,66 @@ func (s *ModelPlazaService) lookupOfficialPricing(ctx context.Context, modelName
 	return result
 }
 
+type plazaAccount struct {
+	*Account
+	defaultModels []string
+}
+
+func newPlazaAccount(account *Account) (plazaAccount, bool) {
+	account.PrepareSharedSnapshot()
+	candidate := plazaAccount{Account: account}
+	unfiltered := account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled()
+	if !unfiltered && len(account.GetModelMapping()) > 0 {
+		return candidate, true
+	}
+	switch {
+	case account.IsBedrock(), account.IsOllamaCloud(), account.Platform == PlatformDeepseek:
+		return candidate, true
+	case account.IsOAuth(), account.IsShadow(), account.Platform == PlatformOpenCodeGo, account.Platform == PlatformTypeSafe:
+		candidate.defaultModels = accountDefaultModelCandidates(account, nil)
+		return candidate, len(candidate.defaultModels) > 0
+	default:
+		return plazaAccount{}, false
+	}
+}
+
+func (acc plazaAccount) supportsModel(model string) bool {
+	if !isAccountModelSupported(acc.Account, model) {
+		return false
+	}
+	if acc.IsAnthropic() && acc.Type != AccountTypeAPIKey && !acc.IsBedrock() {
+		model = claude.NormalizeModelID(model)
+		if acc.Type == AccountTypeServiceAccount {
+			model = normalizeVertexAnthropicModelID(model)
+		}
+	}
+	if len(acc.defaultModels) > 0 {
+		return slices.Contains(acc.defaultModels, model)
+	}
+	if len(acc.GetModelMapping()) == 0 {
+		return true
+	}
+	if acc.Platform == PlatformGrok {
+		raw, _ := acc.Credentials["model_mapping"].(map[string]any)
+		if len(raw) == 0 {
+			_, declared := grokNativeDefaultModelMapping()[model]
+			return declared
+		}
+	}
+	if acc.Platform == PlatformAntigravity {
+		model = strings.TrimPrefix(model, "models/")
+	}
+	target, matched := acc.ResolveMappedModel(model)
+	return matched && strings.TrimSpace(target) != "" && !acc.isAntigravityInjectedDefaultPassthrough(model, target)
+}
+
 // loadGroupAvailabilityAccounts 一次性拉取所有活跃且持久可调度的账号，并按分组归类。
 // 复用 ListModelAvailabilityCandidates：只看持久化配置（status=active, schedulable=true），
 // 忽略限流/过载/临时不可调度等瞬态，避免账号短暂 429 导致模型广场展示抖动。
-// accountRepo 为 nil（单测未注入账号仓储）时返回 nil，调用方跳过账号维度过滤。
 func (s *ModelPlazaService) loadGroupAvailabilityAccounts(
 	ctx context.Context,
 	groups map[int64]*Group,
-) (map[int64][]Account, error) {
+) (map[int64][]plazaAccount, error) {
 	if s.accountRepo == nil || len(groups) == 0 {
 		return nil, nil
 	}
@@ -795,10 +850,14 @@ func (s *ModelPlazaService) loadGroupAvailabilityAccounts(
 	if err != nil {
 		return nil, fmt.Errorf("list availability accounts: %w", err)
 	}
-	byGroup := make(map[int64][]Account, len(groups))
+	byGroup := make(map[int64][]plazaAccount, len(groups))
 	for i := range accounts {
 		acc := accounts[i]
 		if !acc.IsActive() || !acc.Schedulable {
+			continue
+		}
+		candidate, ok := newPlazaAccount(&acc)
+		if !ok {
 			continue
 		}
 		for _, gid := range accountAssignedGroupIDs(&acc) {
@@ -809,19 +868,19 @@ func (s *ModelPlazaService) loadGroupAvailabilityAccounts(
 			if !plazaAccountBelongsToGroup(g, &acc) {
 				continue
 			}
-			byGroup[gid] = append(byGroup[gid], acc)
+			byGroup[gid] = append(byGroup[gid], candidate)
 		}
 	}
 	return byGroup, nil
 }
 
 // loadCompositeRoutesByGroup 加载参与模型广场展示且存在活跃可调度账号的 Composite 分组已启用显式路由。
-// compositeRouteRepo 为 nil 或分组无活跃可调度账号（回退模式）时跳过查询。
+// compositeRouteRepo 为 nil 或分组无活跃可调度账号时跳过查询。
 func (s *ModelPlazaService) loadCompositeRoutesByGroup(
 	ctx context.Context,
 	order []int64,
 	activeChannelGroups map[int64]*Group,
-	accountsByGroup map[int64][]Account,
+	accountsByGroup map[int64][]plazaAccount,
 ) (map[int64][]CompositeModelRoute, error) {
 	if s.compositeRouteRepo == nil || len(activeChannelGroups) == 0 {
 		return nil, nil
@@ -887,24 +946,19 @@ func plazaAccountBelongsToGroup(g *Group, acc *Account) bool {
 
 // isModelAccessibleForGroup 判断渠道中的候选模型 m 是否对分组 g 有权访问：
 //  1. 分组模型白名单：开启时必须命中 g.ModelAllowlist.Allows(m.Name)；
-//  2. 分组账号池：当分组存在活跃且持久可调度的合格账号时，仅保留能被至少一个账号
-//     服务的平台与模型；当分组暂无活跃可调度账号（或未注入 accountRepo）时，回退为
-//     按渠道配置 + 分组模型白名单展示（保留价格橱窗）。
+//  2. 分组账号池：至少一个活跃且持久可调度的账号配置并支持该模型。
 func isModelAccessibleForGroup(
 	g *Group,
 	ch *Channel,
 	m SupportedModel,
-	groupAccounts []Account,
+	groupAccounts []plazaAccount,
 	compositeRoutes []CompositeModelRoute,
 ) bool {
-	if g == nil {
+	if g == nil || len(groupAccounts) == 0 {
 		return false
 	}
 	if g.ModelAllowlistEnabled() && !g.ModelAllowlist.Allows(m.Name) {
 		return false
-	}
-	if len(groupAccounts) == 0 {
-		return true
 	}
 
 	candidates := []string{m.Name}
@@ -994,27 +1048,27 @@ func compositePlazaCandidateModels(routes []CompositeModelRoute, model, targetPl
 //   - OpenAI 网关族平台在选号前已应用渠道映射，按映射后的模型名校验；
 //   - Gemini 原生端点按渠道映射后的模型名选号，Messages 兼容端点按原始模型名选号，两者任一命中即可；
 //   - Anthropic / Antigravity / TypeSafe 在选号阶段按原始模型名校验。
-func plazaAccountsSupportModel(accounts []Account, ch *Channel, targetPlatform, model string) bool {
+func plazaAccountsSupportModel(accounts []plazaAccount, ch *Channel, targetPlatform, model string) bool {
 	mappedModel, _ := resolveChannelMappedModelForPlatform(ch, targetPlatform, model)
 	for i := range accounts {
-		if _, ok := plazaAccountRequestModel(&accounts[i], targetPlatform, model, mappedModel); ok {
+		if _, ok := accounts[i].requestModel(targetPlatform, model, mappedModel); ok {
 			return true
 		}
 	}
 	return false
 }
 
-func plazaAccountRequestModel(account *Account, platform, model, mappedModel string) (string, bool) {
-	if !plazaAccountEligibleForPlatform(account, platform) {
+func (acc plazaAccount) requestModel(platform, model, mappedModel string) (string, bool) {
+	if !plazaAccountEligibleForPlatform(acc.Account, platform) {
 		return "", false
 	}
 	if domain.UsesOpenAIGateway(platform) {
-		return mappedModel, account.IsModelSupported(mappedModel)
+		return mappedModel, acc.supportsModel(mappedModel)
 	}
-	if platform == PlatformGemini && mappedModel != model && isAccountModelSupported(account, mappedModel) {
+	if platform == PlatformGemini && mappedModel != model && acc.supportsModel(mappedModel) {
 		return mappedModel, true
 	}
-	return model, isAccountModelSupported(account, model)
+	return model, acc.supportsModel(model)
 }
 
 // resolveChannelMappedModelForPlatform 按指定平台解析渠道级模型映射（精确优先、最长前缀次之）。
@@ -1084,10 +1138,10 @@ func plazaGroupRestrictedByChannel(channels []*Channel) bool {
 func collectGroupAndAccountDeclaredModels(
 	g *Group,
 	groupChannels []*Channel,
-	groupAccounts []Account,
+	groupAccounts []plazaAccount,
 	compositeRoutes []CompositeModelRoute,
 ) []SupportedModel {
-	if g == nil {
+	if g == nil || len(groupAccounts) == 0 {
 		return nil
 	}
 	var primaryChannel *Channel
@@ -1140,7 +1194,7 @@ func collectGroupAndAccountDeclaredModels(
 	}
 
 	for i := range groupAccounts {
-		acc := &groupAccounts[i]
+		acc := groupAccounts[i].Account
 		targetPlatform := g.Platform
 		if g.Platform == PlatformComposite {
 			targetPlatform = acc.Platform
@@ -1162,8 +1216,11 @@ func collectGroupAndAccountDeclaredModels(
 }
 
 func explicitAccountRequestModels(acc *Account) []string {
-	if acc == nil || acc.Credentials == nil {
+	if acc == nil {
 		return nil
+	}
+	if acc.IsOllamaCloud() && len(acc.GetModelMapping()) == 0 {
+		return acc.GetOllamaCloudOutboundModels()
 	}
 	// 透传模式未开启模型过滤时，credentials.model_mapping 为残留数据，不作为账号显式模型列表。
 	if acc.IsOpenAIPassthroughEnabled() && !acc.IsOpenAIPassthroughModelFilterEnabled() {
@@ -1189,7 +1246,7 @@ func explicitAccountRequestModels(acc *Account) []string {
 	return models
 }
 
-func plazaUpstreamModels(g *Group, ch *Channel, model PlazaModel, accounts []Account, routes []CompositeModelRoute) []string {
+func plazaUpstreamModels(g *Group, ch *Channel, model PlazaModel, accounts []plazaAccount, routes []CompositeModelRoute) []string {
 	requests := []string{model.Name}
 	if g.Platform == PlatformComposite && len(routes) > 0 {
 		requests = compositePlazaCandidateModels(routes, model.Name, model.Platform)
@@ -1197,12 +1254,9 @@ func plazaUpstreamModels(g *Group, ch *Channel, model PlazaModel, accounts []Acc
 	var upstreams []string
 	for _, requestModel := range requests {
 		mappedModel, _ := resolveChannelMappedModelForPlatform(ch, model.Platform, requestModel)
-		if len(accounts) == 0 {
-			upstreams = append(upstreams, mappedModel)
-		}
 		for i := range accounts {
-			account := &accounts[i]
-			accountModel, supported := plazaAccountRequestModel(account, model.Platform, requestModel, mappedModel)
+			account := accounts[i].Account
+			accountModel, supported := accounts[i].requestModel(model.Platform, requestModel, mappedModel)
 			if !supported {
 				continue
 			}
@@ -1217,7 +1271,7 @@ func plazaUpstreamModels(g *Group, ch *Channel, model PlazaModel, accounts []Acc
 }
 
 func (s *ModelPlazaService) resolvePlazaPricing(
-	g *Group, model PlazaModel, channels []*Channel, accounts []Account, routes []CompositeModelRoute, pricingIndex *channelCache,
+	g *Group, model PlazaModel, channels []*Channel, accounts []plazaAccount, routes []CompositeModelRoute, pricingIndex *channelCache,
 ) (string, *ChannelModelPricing, bool) {
 	type fallbackModel struct {
 		name  string
@@ -1318,7 +1372,7 @@ func plazaModelPassesChannelRestrictions(
 	g *Group,
 	model PlazaModel,
 	channels []*Channel,
-	accounts []Account,
+	accounts []plazaAccount,
 	routes []CompositeModelRoute,
 	pricingIndex *channelCache,
 ) bool {

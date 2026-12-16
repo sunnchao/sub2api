@@ -62,6 +62,10 @@ func TestExtractImageSize_ValidSizes(t *testing.T) {
 	// 4K
 	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"4K"}}}`)
 	require.Equal(t, "4K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
+
+	// 8K
+	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"8K"}}}`)
+	require.Equal(t, "8K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
 }
 
 // TestExtractImageSize_CaseInsensitive 测试大小写不敏感
@@ -73,6 +77,9 @@ func TestExtractImageSize_CaseInsensitive(t *testing.T) {
 
 	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"4k"}}}`)
 	require.Equal(t, "4K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
+
+	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"8k"}}}`)
+	require.Equal(t, "8K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
 }
 
 // TestExtractImageSize_Default 测试无 imageConfig 返回默认 2K
@@ -122,7 +129,7 @@ func TestExtractImageSize_InvalidSize(t *testing.T) {
 	body := []byte(`{"generationConfig":{"imageConfig":{"imageSize":"3K"}}}`)
 	require.Equal(t, "2K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
 
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"8K"}}}`)
+	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"16K"}}}`)
 	require.Equal(t, "2K", NormalizeImageBillingTierOrDefault(svc.extractImageInputSize(body)))
 
 	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"invalid"}}}`)

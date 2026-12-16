@@ -186,14 +186,15 @@ func TestInflightEstimate_UnpricedIsReportedAndNonMeteredIsNot(t *testing.T) {
 func TestInflightEstimate_MediaKinds(t *testing.T) {
 	groupID := int64(30)
 	p4k := 0.3
+	p8k := 0.8
 	search := 1000.0
-	group := &Group{ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 1, ImagePrice4K: &p4k, SearchPricePer1k: &search}
+	group := &Group{ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 1, ImagePrice4K: &p4k, ImagePrice8K: &p8k, SearchPricePer1k: &search}
 	svc := newInflightEstimateGateway(t, nil)
 	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: group}
 
 	est, priced := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "gpt-image-1", Kind: InflightEstimateImage, Units: 2})
 	require.True(t, priced)
-	require.GreaterOrEqual(t, est, 0.6, "image estimate uses the highest size tier × n")
+	require.GreaterOrEqual(t, est, 1.6, "image estimate uses the highest size tier × n")
 
 	est, priced = svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "grok-web-search", Kind: InflightEstimatePerRequest, SearchCalls: 1})
 	require.True(t, priced)

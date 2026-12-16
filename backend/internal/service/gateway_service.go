@@ -736,7 +736,7 @@ type ForwardResult struct {
 	// 分组 image_count_billing 开关只对这类请求生效，混合的 Responses/Chat/WS
 	// 请求带图片工具时仍按 token 计费。
 	ImageEndpoint      bool
-	ImageSize          string // 最终计费尺寸 "1K", "2K", "4K"
+	ImageSize          string // 最终计费尺寸 "1K", "2K", "4K", "8K"
 	ImageInputSize     string // 请求中的原始图片尺寸
 	ImageOutputSize    string // 上游响应中的图片尺寸
 	ImageOutputSizes   []string

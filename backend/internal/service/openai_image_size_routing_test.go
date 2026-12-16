@@ -18,11 +18,11 @@ func TestAccountOpenAIImageSizeTiers(t *testing.T) {
 	}{
 		{name: "missing", extra: nil, want: nil},
 		{name: "empty", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{}}, want: nil},
-		{name: "all tiers", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"4K", "1K", "2K"}}, want: nil},
-		{name: "unknown only", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"8K", 4}}, want: nil},
+		{name: "all tiers", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"8K", "4K", "1K", "2K"}}, want: nil},
+		{name: "unknown only", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"16K", 4}}, want: nil},
 		{name: "not a list", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: "4K"}, want: nil},
-		{name: "ordered and case-insensitive", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{" 2k", "1K", "2K"}}, want: []string{"1K", "2K"}},
-		{name: "string slice", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []string{"4K"}}, want: []string{"4K"}},
+		{name: "ordered and case-insensitive", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{" 2k", "1K", "2K", "8k"}}, want: []string{"1K", "2K", "8K"}},
+		{name: "string slice", extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []string{"8K"}}, want: []string{"8K"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -34,14 +34,17 @@ func TestAccountOpenAIImageSizeTiers(t *testing.T) {
 	lowOnly := &Account{Extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"1K", "2K"}}}
 	require.True(t, lowOnly.SupportsOpenAIImageSizeTier("2K"))
 	require.False(t, lowOnly.SupportsOpenAIImageSizeTier("4K"))
+	require.False(t, lowOnly.SupportsOpenAIImageSizeTier("8K"))
 	require.True(t, (&Account{}).SupportsOpenAIImageSizeTier("4K"))
+	require.True(t, (&Account{}).SupportsOpenAIImageSizeTier("8K"))
 }
 
 func TestAccountOpenAIImageTestSize(t *testing.T) {
 	require.Empty(t, (&Account{}).OpenAIImageTestSize())
 	require.Equal(t, "1024x1024", (&Account{Extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"2K", "1K"}}}).OpenAIImageTestSize())
 	require.Equal(t, "1536x1024", (&Account{Extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"2K", "4K"}}}).OpenAIImageTestSize())
-	require.Equal(t, "3840x2160", (&Account{Extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"4K"}}}).OpenAIImageTestSize())
+	require.Equal(t, "3840x2160", (&Account{Extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"4K", "8K"}}}).OpenAIImageTestSize())
+	require.Equal(t, "7680x4320", (&Account{Extra: map[string]any{AccountExtraOpenAIImageSizeTiers: []any{"8K"}}}).OpenAIImageTestSize())
 }
 
 func TestOpenAIResponsesImageRequestSize(t *testing.T) {
@@ -164,11 +167,20 @@ func TestSelectAccountWithSchedulerForImages_UnspecifiedSizePreferenceOrder(t *t
 		{
 			name: "unrestricted first",
 			accounts: []Account{
+				newOpenAIImageSizeTestAccount(81020, 0, "8K"),
 				newOpenAIImageSizeTestAccount(81021, 0, "4K"),
 				newOpenAIImageSizeTestAccount(81022, 0, "1K", "2K"),
 				newOpenAIImageSizeTestAccount(81023, 9),
 			},
 			want: 81023,
+		},
+		{
+			name: "then 8K",
+			accounts: []Account{
+				newOpenAIImageSizeTestAccount(81028, 0, "4K"),
+				newOpenAIImageSizeTestAccount(81029, 9, "4K", "8K"),
+			},
+			want: 81029,
 		},
 		{
 			name: "then 4K",
@@ -574,6 +586,9 @@ func TestOpenAIImageSizeTierUnsupported(t *testing.T) {
 	svc.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{lowOnly, highOnly}}
 	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "", OpenAIImagesCapabilityNative)
 	require.False(t, unsupported)
+	tier8K, unsupported := svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "7680x4320", "", OpenAIImagesCapabilityNative)
+	require.True(t, unsupported)
+	require.Equal(t, "8K", tier8K)
 
 	svc.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{textOnly}}
 	_, unsupported = svc.OpenAIImageSizeTierUnsupported(context.Background(), &groupID, "gpt-image-2", "3840x2160", "", OpenAIImagesCapabilityNative)

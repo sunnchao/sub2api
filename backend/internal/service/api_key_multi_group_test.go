@@ -158,6 +158,7 @@ func TestAPIKeyAuthSnapshotV30_MultiGroupRoundtrip(t *testing.T) {
 		ProfitMinMargin:      0.15,
 	}
 	hourlyLimit := 0.25
+	imagePrice8K := 0.536
 	g2 := &Group{
 		ID:                7,
 		Name:              "G2-OpenAI",
@@ -168,6 +169,7 @@ func TestAPIKeyAuthSnapshotV30_MultiGroupRoundtrip(t *testing.T) {
 		RateMultiplier:    1.4,
 		HourlyLimitUSD:    &hourlyLimit,
 		HourlyWindowHours: 2,
+		ImagePrice8K:      &imagePrice8K,
 	}
 	apiKey := &APIKey{
 		ID:       55,
@@ -191,7 +193,7 @@ func TestAPIKeyAuthSnapshotV30_MultiGroupRoundtrip(t *testing.T) {
 
 	snap := svc.snapshotFromAPIKey(context.Background(), apiKey)
 	require.NotNil(t, snap)
-	require.Equal(t, 30, snap.Version)
+	require.Equal(t, apiKeyAuthSnapshotVersion, snap.Version)
 	require.Equal(t, []int64{3, 7}, snap.GroupIDs)
 	require.Len(t, snap.Groups, 2)
 
@@ -211,7 +213,8 @@ func TestAPIKeyAuthSnapshotV30_MultiGroupRoundtrip(t *testing.T) {
 	require.Equal(t, PlatformOpenAI, restored.Groups[1].Platform)
 	require.Equal(t, &hourlyLimit, restored.Groups[1].HourlyLimitUSD)
 	require.Equal(t, 2, restored.Groups[1].HourlyWindowHours)
-	entry.Snapshot.Version = 29
+	require.Equal(t, &imagePrice8K, restored.Groups[1].ImagePrice8K)
+	entry.Snapshot.Version = apiKeyAuthSnapshotVersion - 1
 	_, ok, err = svc.applyAuthCacheEntry(apiKey.Key, &entry)
 	require.NoError(t, err)
 	require.False(t, ok)

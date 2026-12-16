@@ -44,6 +44,18 @@ func TestGroup_GetImagePrice_4K(t *testing.T) {
 	require.InDelta(t, 0.30, *result, 0.0001)
 }
 
+// TestGroup_GetImagePrice_8K 测试 8K 尺寸返回正确价格
+func TestGroup_GetImagePrice_8K(t *testing.T) {
+	price := 0.60
+	group := &Group{
+		ImagePrice8K: &price,
+	}
+
+	result := group.GetImagePrice("8K")
+	require.NotNil(t, result)
+	require.InDelta(t, 0.60, *result, 0.0001)
+}
+
 // TestGroup_GetImagePrice_UnknownSize 测试未知尺寸回退 2K
 func TestGroup_GetImagePrice_UnknownSize(t *testing.T) {
 	price2K := 0.15
@@ -71,6 +83,7 @@ func TestGroup_GetImagePrice_NilValues(t *testing.T) {
 	require.Nil(t, group.GetImagePrice("1K"))
 	require.Nil(t, group.GetImagePrice("2K"))
 	require.Nil(t, group.GetImagePrice("4K"))
+	require.Nil(t, group.GetImagePrice("8K"))
 	require.Nil(t, group.GetImagePrice("unknown"))
 }
 
@@ -79,14 +92,15 @@ func TestGroup_GetImagePrice_PartialConfig(t *testing.T) {
 	price1K := 0.10
 	group := &Group{
 		ImagePrice1K: &price1K,
-		// ImagePrice2K 和 ImagePrice4K 未配置
+		// ImagePrice2K、ImagePrice4K 和 ImagePrice8K 未配置
 	}
 
 	result := group.GetImagePrice("1K")
 	require.NotNil(t, result)
 	require.InDelta(t, 0.10, *result, 0.0001)
 
-	// 2K 和 4K 返回 nil
+	// 2K、4K 和 8K 返回 nil
 	require.Nil(t, group.GetImagePrice("2K"))
 	require.Nil(t, group.GetImagePrice("4K"))
+	require.Nil(t, group.GetImagePrice("8K"))
 }

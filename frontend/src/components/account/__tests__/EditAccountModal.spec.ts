@@ -1335,6 +1335,7 @@ describe('EditAccountModal', () => {
     const wrapper = mountModal(account)
     await wrapper.get('[data-testid="openai-image-size-tier-1K"]').setValue(false)
     await wrapper.get('[data-testid="openai-image-size-tier-2K"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-size-tier-8K"]').setValue(false)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
@@ -1351,8 +1352,11 @@ describe('EditAccountModal', () => {
 
     const wrapper = mountModal(account)
     const tier4K = wrapper.get('[data-testid="openai-image-size-tier-4K"]')
+    const tier8K = wrapper.get('[data-testid="openai-image-size-tier-8K"]')
     expect((tier4K.element as HTMLInputElement).checked).toBe(false)
+    expect((tier8K.element as HTMLInputElement).checked).toBe(false)
     await tier4K.setValue(true)
+    await tier8K.setValue(true)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)

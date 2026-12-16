@@ -29,10 +29,12 @@ func TestCalculateImageCost_GroupCustomPricing(t *testing.T) {
 	price1K := 0.10
 	price2K := 0.15
 	price4K := 0.30
+	price8K := 0.60
 	groupConfig := &ImagePriceConfig{
 		Price1K: &price1K,
 		Price2K: &price2K,
 		Price4K: &price4K,
+		Price8K: &price8K,
 	}
 
 	// 1K 使用分组价格
@@ -46,6 +48,10 @@ func TestCalculateImageCost_GroupCustomPricing(t *testing.T) {
 	// 4K 使用分组价格
 	cost = svc.CalculateImageCost("gemini-3-pro-image", "4K", 1, groupConfig, 1.0)
 	require.InDelta(t, 0.30, cost.TotalCost, 0.0001)
+
+	// 8K 使用分组价格
+	cost = svc.CalculateImageCost("gemini-3-pro-image", "8K", 1, groupConfig, 1.0)
+	require.InDelta(t, 0.60, cost.TotalCost, 0.0001)
 }
 
 func TestCalculateImageCost_NormalizesInvalidSizeTo2K(t *testing.T) {
@@ -63,13 +69,17 @@ func TestCalculateImageCost_NormalizesInvalidSizeTo2K(t *testing.T) {
 	}
 }
 
-// TestCalculateImageCost_4KDoublePrice 测试 4K 默认价格翻倍
+// TestCalculateImageCost_4KDoublePrice 测试 4K 默认价格翻倍及 8K 默认 4 倍
 func TestCalculateImageCost_4KDoublePrice(t *testing.T) {
 	svc := &BillingService{}
 
 	// 4K 尺寸，默认价格翻倍 $0.134 * 2 = $0.268
 	cost := svc.CalculateImageCost("gemini-3-pro-image", "4K", 1, nil, 1.0)
 	require.InDelta(t, 0.268, cost.TotalCost, 0.0001)
+
+	// 8K 尺寸，默认价格 4 倍 $0.134 * 4 = $0.536
+	cost = svc.CalculateImageCost("gemini-3-pro-image", "8K", 1, nil, 1.0)
+	require.InDelta(t, 0.536, cost.TotalCost, 0.0001)
 }
 
 // TestCalculateImageCost_RateMultiplier 测试费率倍数
@@ -150,6 +160,10 @@ func TestGetImageUnitPrice_PartialGroupConfig(t *testing.T) {
 	// 4K 回退默认价格 $0.268 (翻倍)
 	cost = svc.CalculateImageCost("gemini-3-pro-image", "4K", 1, groupConfig, 1.0)
 	require.InDelta(t, 0.268, cost.TotalCost, 0.0001)
+
+	// 8K 回退默认价格 $0.536 (4倍)
+	cost = svc.CalculateImageCost("gemini-3-pro-image", "8K", 1, groupConfig, 1.0)
+	require.InDelta(t, 0.536, cost.TotalCost, 0.0001)
 }
 
 // TestGetDefaultImagePrice_FallbackHardcoded 测试 PricingService 无数据时使用硬编码默认值

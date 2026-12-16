@@ -442,6 +442,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
     await wrapper.get('[data-testid="openai-image-size-tier-1K"]').setValue(false)
     await wrapper.get('[data-testid="openai-image-size-tier-2K"]').setValue(false)
+    await wrapper.get('[data-testid="openai-image-size-tier-8K"]').setValue(false)
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await flushPromises()
 

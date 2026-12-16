@@ -14,7 +14,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 30 // v30: refresh hourly subscription limits for every bound group
+const apiKeyAuthSnapshotVersion = 31 // v31: include group image_price_8k
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -500,6 +500,7 @@ func groupToAuthSnapshot(g *Group) *APIKeyAuthGroupSnapshot {
 		ImagePrice1K:                    g.ImagePrice1K,
 		ImagePrice2K:                    g.ImagePrice2K,
 		ImagePrice4K:                    g.ImagePrice4K,
+		ImagePrice8K:                    g.ImagePrice8K,
 		VideoRateIndependent:            g.VideoRateIndependent,
 		VideoRateMultiplier:             g.VideoRateMultiplier,
 		VideoPrice480P:                  g.VideoPrice480P,
@@ -570,6 +571,7 @@ func authSnapshotToGroup(gs *APIKeyAuthGroupSnapshot) *Group {
 		ImagePrice1K:                    gs.ImagePrice1K,
 		ImagePrice2K:                    gs.ImagePrice2K,
 		ImagePrice4K:                    gs.ImagePrice4K,
+		ImagePrice8K:                    gs.ImagePrice8K,
 		VideoRateIndependent:            gs.VideoRateIndependent,
 		VideoRateMultiplier:             gs.VideoRateMultiplier,
 		VideoPrice480P:                  gs.VideoPrice480P,

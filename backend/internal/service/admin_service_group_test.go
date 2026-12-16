@@ -221,7 +221,7 @@ func TestAdminServiceSimpleModeNormalizesAllUnsupportedCreateFieldsDirectly(t *t
 		ModelPricing:    []ChannelModelPricing{{Models: []string{"claude"}}},
 		PeakRateEnabled: true, PeakStart: "00:00", PeakEnd: "01:00", PeakRateMultiplier: &one,
 		ImageRateIndependent: true, ImageRateMultiplier: &one, VideoRateIndependent: true, VideoRateMultiplier: &one,
-		ImagePrice1K: &one, VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
+		ImagePrice1K: &one, ImagePrice8K: &one, VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
 		AudioRealtimePricePerMin: &one, ClaudeCodeOnly: true, FallbackGroupID: &fallbackID,
 		ModelRouting: map[string][]int64{"claude": {1}}, ModelRoutingEnabled: true,
 		AllowMessagesDispatch: true, AllowLive: true, ForceOpenAIFast: true, RequireOAuthOnly: true,
@@ -259,7 +259,7 @@ func TestAdminServiceSimpleModeNormalizesAllUnsupportedUpdateFieldsDirectly(t *t
 		DailyLimitUSD: &one, LongContextPricingEnabled: &truth, ModelPricing: &pricing,
 		PeakRateEnabled: &truth, PeakRateMultiplier: &one, ImageRateIndependent: &truth,
 		ImageRateMultiplier: &one, VideoRateIndependent: &truth, VideoRateMultiplier: &one,
-		ImagePrice1K: &one, VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
+		ImagePrice1K: &one, ImagePrice8K: &one, VideoPrice720P: &one, WebSearchPricePerCall: &one, SearchPricePer1k: &one,
 		AudioRealtimePricePerMin: &one, ClaudeCodeOnly: &truth, FallbackGroupID: &fallbackID,
 		ModelRouting: map[string][]int64{"claude": {1}}, ModelRoutingEnabled: &truth,
 		AllowMessagesDispatch: &truth, AllowLive: &truth, ForceOpenAIFast: &truth, RequireOAuthOnly: &truth,
@@ -525,6 +525,7 @@ func TestAdminService_CreateGroup_WithImagePricing(t *testing.T) {
 	price1K := 0.10
 	price2K := 0.15
 	price4K := 0.30
+	price8K := 0.60
 
 	input := &CreateGroupInput{
 		Name:           "test-group",
@@ -534,6 +535,7 @@ func TestAdminService_CreateGroup_WithImagePricing(t *testing.T) {
 		ImagePrice1K:   &price1K,
 		ImagePrice2K:   &price2K,
 		ImagePrice4K:   &price4K,
+		ImagePrice8K:   &price8K,
 	}
 
 	group, err := svc.CreateGroup(context.Background(), input)
@@ -545,9 +547,11 @@ func TestAdminService_CreateGroup_WithImagePricing(t *testing.T) {
 	require.NotNil(t, repo.created.ImagePrice1K)
 	require.NotNil(t, repo.created.ImagePrice2K)
 	require.NotNil(t, repo.created.ImagePrice4K)
+	require.NotNil(t, repo.created.ImagePrice8K)
 	require.InDelta(t, 0.10, *repo.created.ImagePrice1K, 0.0001)
 	require.InDelta(t, 0.15, *repo.created.ImagePrice2K, 0.0001)
 	require.InDelta(t, 0.30, *repo.created.ImagePrice4K, 0.0001)
+	require.InDelta(t, 0.60, *repo.created.ImagePrice8K, 0.0001)
 }
 
 func TestAdminService_CreateGroup_WithVideoPricing(t *testing.T) {
@@ -608,6 +612,7 @@ func TestAdminService_CreateGroup_NilImagePricing(t *testing.T) {
 	require.Nil(t, repo.created.ImagePrice1K)
 	require.Nil(t, repo.created.ImagePrice2K)
 	require.Nil(t, repo.created.ImagePrice4K)
+	require.Nil(t, repo.created.ImagePrice8K)
 }
 
 func TestAdminService_CreateGroup_DefaultsGrokMediaGenerationEnabled(t *testing.T) {
@@ -704,11 +709,13 @@ func TestAdminService_UpdateGroup_WithImagePricing(t *testing.T) {
 	price1K := 0.12
 	price2K := 0.18
 	price4K := 0.36
+	price8K := 0.72
 
 	input := &UpdateGroupInput{
 		ImagePrice1K: &price1K,
 		ImagePrice2K: &price2K,
 		ImagePrice4K: &price4K,
+		ImagePrice8K: &price8K,
 	}
 
 	group, err := svc.UpdateGroup(context.Background(), 1, input)
@@ -720,9 +727,11 @@ func TestAdminService_UpdateGroup_WithImagePricing(t *testing.T) {
 	require.NotNil(t, repo.updated.ImagePrice1K)
 	require.NotNil(t, repo.updated.ImagePrice2K)
 	require.NotNil(t, repo.updated.ImagePrice4K)
+	require.NotNil(t, repo.updated.ImagePrice8K)
 	require.InDelta(t, 0.12, *repo.updated.ImagePrice1K, 0.0001)
 	require.InDelta(t, 0.18, *repo.updated.ImagePrice2K, 0.0001)
 	require.InDelta(t, 0.36, *repo.updated.ImagePrice4K, 0.0001)
+	require.InDelta(t, 0.72, *repo.updated.ImagePrice8K, 0.0001)
 }
 
 func TestAdminService_UpdateGroup_WithVideoPricing(t *testing.T) {
@@ -792,6 +801,7 @@ func TestAdminService_UpdateGroup_PartialImagePricing(t *testing.T) {
 	require.NotNil(t, repo.updated.ImagePrice2K)
 	require.InDelta(t, 0.15, *repo.updated.ImagePrice2K, 0.0001) // 原值保持
 	require.Nil(t, repo.updated.ImagePrice4K)
+	require.Nil(t, repo.updated.ImagePrice8K)
 }
 
 func TestAdminService_UpdateGroup_PreservesImageGenerationControlsWhenOmitted(t *testing.T) {
