@@ -496,17 +496,19 @@ func TestBalanceNotify_PostConsumptionTotalBalanceAndNoEmailOnExpiry(t *testing.
 	// Step 1: Total available before deduction = $1.20 (expiring), cost = $0.15 => NewBalance = $1.05 (>= $1.00).
 	p1 := &postUsageBillingParams{User: user, Cost: &CostBreakdown{ActualCost: 0.15}}
 	newBal1 := 1.05
-	old1 := resolveOldBalance(p1, &UsageBillingApplyResult{Applied: true, NewBalance: &newBal1})
-	require.InDelta(t, 1.20, old1, 1e-8)
-	notifySvc.CheckBalanceAfterDeduction(ctx, user, old1, p1.Cost.ActualCost)
+	before, after := resolveBalanceTransition(p1, &UsageBillingApplyResult{Applied: true, NewBalance: &newBal1})
+	require.InDelta(t, 1.20, before, 1e-8)
+	require.Equal(t, newBal1, after)
+	notifySvc.checkBalanceTransitionWithKey(ctx, user, before, after, p1.DeductionKey)
 	require.Equal(t, int32(0), sentCount.Load())
 
 	// Step 2: Next consumption of $0.10 => NewBalance = $0.95 (< $1.00), old = $1.05 (>= $1.00) -> sends 1 email!
 	p2 := &postUsageBillingParams{User: user, Cost: &CostBreakdown{ActualCost: 0.10}}
 	newBal2 := 0.95
-	old2 := resolveOldBalance(p2, &UsageBillingApplyResult{Applied: true, NewBalance: &newBal2})
-	require.InDelta(t, 1.05, old2, 1e-8)
-	notifySvc.CheckBalanceAfterDeduction(ctx, user, old2, p2.Cost.ActualCost)
+	before, after = resolveBalanceTransition(p2, &UsageBillingApplyResult{Applied: true, NewBalance: &newBal2})
+	require.InDelta(t, 1.05, before, 1e-8)
+	require.Equal(t, newBal2, after)
+	notifySvc.checkBalanceTransitionWithKey(ctx, user, before, after, p2.DeductionKey)
 	require.Equal(t, int32(1), sentCount.Load())
 
 	// Step 3: Expiration alone via ExpiringBalanceArchiver only invalidates caches, never sends low-balance emails.
