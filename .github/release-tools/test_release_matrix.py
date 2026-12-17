@@ -125,6 +125,29 @@ class ReleaseMatrixTest(unittest.TestCase):
         self.assertEqual(release.archive_name('9.8.7.6', {'goos': 'linux', 'goarch': 'amd64'}),
                          'sub2api_9.8.7.6_linux_amd64.tar.gz')
 
+    def test_four_component_release_plan_uses_matching_committed_version(self):
+        release.VERSION_FILE.write_text('9.8.7.6\n')
+        args = argparse.Namespace(ref='v9.8.7.6', dry_run=False, simple=False, allow_version_mismatch=False)
+        with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs'}), patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
+            release.plan(args)
+        output = dict(line.split('=', 1) for line in Path('outputs').read_text().splitlines())
+        self.assertEqual(output['tag'], 'v9.8.7.6')
+        self.assertEqual(output['version'], '9.8.7.6')
+        self.assertEqual(release.VERSION_FILE.read_text(), '9.8.7.6\n')
+
+    def test_five_component_versions_are_rejected_before_publication(self):
+        release.VERSION_FILE.write_text('9.8.7.6.5\n')
+        with self.assertRaisesRegex(ValueError, 'invalid release version'):
+            release.archive_name('9.8.7.6.5', {'goos': 'linux', 'goarch': 'amd64'})
+        for allow_version_mismatch in (False, True):
+            with self.subTest(allow_version_mismatch=allow_version_mismatch):
+                args = argparse.Namespace(ref='v9.8.7.6.5', dry_run=False, simple=False,
+                                          allow_version_mismatch=allow_version_mismatch)
+                with patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'):
+                    with self.assertRaisesRegex(ValueError, 'version tag'):
+                        release.plan(args)
+                self.assertFalse(Path('outputs').exists())
+
     def test_tag_push_requires_committed_version_to_match_tag(self):
         release.VERSION_FILE.write_text('9.8.6\n')
         args = argparse.Namespace(ref='v9.8.7', dry_run=False, simple=False, allow_version_mismatch=False)

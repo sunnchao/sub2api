@@ -8,6 +8,8 @@ Go caches are isolated by target and refreshed on each source commit, with fallb
 
 A tag push is rejected in `prepare`, before anything is built or published, unless `backend/cmd/server/VERSION` at the tagged commit already equals the tag version: commit the VERSION bump first, then tag that commit. Source builds of the tag (`go build`, GitHub source archives, Docker builds without `.git`) embed that file. To re-release an older tag created before this rule, run the workflow manually with `allow_version_mismatch=true`; it then emits a warning and builds with the tag version.
 
+Release versions contain three or four numeric components. Hotfixes retain the first three components and increment the fourth component, adding it only when the current version has three components. For example, `0.2.29.3` advances to `0.2.29.4`. Five-component versions are rejected, including when `allow_version_mismatch=true`. Check local and remote tags for collisions, commit the matching VERSION, create the local tag, then validate it with `release_matrix.py plan --ref <tag>` and a writable `GITHUB_OUTPUT` file before pushing.
+
 All build jobs use the commit resolved by `prepare`, including a manual release's selected tag. Helper scripts come from the workflow revision and are passed as a run-local artifact, so older application tags do not need to contain the new scripts. The workflow serializes release runs to prevent simultaneous updates to moving image tags.
 
 ## Validate without publication
