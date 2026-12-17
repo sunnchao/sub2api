@@ -364,6 +364,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	if platform == service.PlatformGemini {
 		fs := NewFailoverState(h.maxAccountSwitchesGemini, hasBoundSession)
+		fs.SetBoundAccountID(sessionBoundAccountID)
 
 		// 单账号分组首次 503 就不设模型限流标记，避免设 29s 限流导致后续请求连续快速失败；
 		// 是否单账号分组在 antigravity 账号遇到 503 或模型限流预检查时才判定。
@@ -624,7 +625,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 			// 使用量记录通过有界 worker 池提交，避免请求热路径创建无界 goroutine。
 			// ForceCacheBilling 提前拍成标量，避免 worker 闭包保活 failover 状态里的响应体。
-			forceCacheBilling := fs.ForceCacheBilling
+			forceCacheBilling := fs.ForceCacheBillingFor(account.ID)
 			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
 			sessionID := service.ExtractClientSessionID(c)
 			channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
@@ -715,6 +716,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	for {
 		fs := NewFailoverState(h.maxAccountSwitches, hasBoundSession)
+		fs.SetBoundAccountID(sessionBoundAccountID)
 		var lastPolicyFailure compositePoolAttemptPolicyFailure
 		retryWithFallback := false
 		schedAPIKey := currentAPIKey
@@ -1082,7 +1084,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			if fs.SwitchCount > 0 {
 				requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 			}
-			if fs.ForceCacheBilling {
+			if fs.ForceCacheBillingFor(account.ID) {
 				requestCtx = service.WithForceCacheBilling(requestCtx)
 			}
 			// 池请求的 attempt 局部 ctx 携带选中平台（不写回 c.Request）：forward 内的
@@ -1190,7 +1192,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 				// 使用量记录通过有界 worker 池提交，避免请求热路径创建无界 goroutine。
 				// ForceCacheBilling 提前拍成标量，避免 worker 闭包保活 failover 状态里的响应体。
-				forceCacheBilling := fs.ForceCacheBilling
+				forceCacheBilling := fs.ForceCacheBillingFor(account.ID)
 				// 池请求按选中平台计量 user×platform 配额（attempt ctx 携带 resolved
 				// 平台）；非池保持准入语义不变。
 				quotaPlatform := service.QuotaPlatform(c.Request.Context(), currentAPIKey)

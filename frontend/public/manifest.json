@@ -3,6 +3,7 @@
   "short_name": "Chirou API",
   "description": "新一代大模型网关与AI资产管理系统",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",

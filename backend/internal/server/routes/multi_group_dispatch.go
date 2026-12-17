@@ -22,8 +22,9 @@ import (
 const ginNoWrittenSize = -1
 
 type multiGroupDispatcher struct {
-	resolver *service.CompositeRouteResolver
-	isGemini bool
+	resolver         *service.CompositeRouteResolver
+	isGemini         bool
+	videoReadEnabled func(context.Context, *service.APIKey) bool
 }
 
 func newMultiGroupDispatcher(resolver *service.CompositeRouteResolver, isGemini bool) *multiGroupDispatcher {
@@ -372,7 +373,7 @@ func (d *multiGroupDispatcher) prepareCandidateAdmission(c *gin.Context) bool {
 		if d.isGemini {
 			return applyCompositeGeminiTargetPlatform(c, d.resolver)
 		}
-		return applyCompositeTargetPlatform(c, d.resolver)
+		return applyCompositeTargetPlatform(c, d.resolver, d.videoReadEnabled)
 	}
 	return true
 }

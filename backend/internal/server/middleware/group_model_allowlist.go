@@ -54,8 +54,9 @@ func CheckGroupModelAllowlist(c *gin.Context) bool {
 		return true
 	}
 
-	if isResponsesWebSocketRoute(c) {
-		// Responses WS 长连接由 ResponsesWebSocket 校验首帧与每个 response.create。
+	if isResponsesWebSocketRoute(c) || isStagedFilesUploadRoute(c) {
+		// Responses WS 长连接由 ResponsesWebSocket 校验首帧与每个 response.create；
+		// /v1/files 仅流式暂存媒体且不携带 model，模型准入在引用该文件的推理请求上执行。
 		return true
 	}
 	// models 收集该请求全部可被下游解析器绑定到的模型值（路径参数/查询参数
@@ -107,6 +108,17 @@ func isResponsesWebSocketRoute(c *gin.Context) bool {
 	}
 	switch c.FullPath() {
 	case "/v1/responses", "/responses", "/backend-api/codex/responses":
+		return true
+	}
+	return false
+}
+
+func isStagedFilesUploadRoute(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.Method != http.MethodPost {
+		return false
+	}
+	switch c.FullPath() {
+	case "/v1/files", "/files":
 		return true
 	}
 	return false
