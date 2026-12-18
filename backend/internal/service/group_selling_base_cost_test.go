@@ -36,10 +36,10 @@ func newGroupSellingBaseCostChannelServiceForTest(
 		ApplyPricingToAccountStats: true,
 	}
 	cache.groupPlatform[groupID] = platform
-	cache.groupSellingByGroupID[groupID] = &GroupSellingPricingRule{
+	cache.groupSellingByGroupID[groupID] = []*GroupSellingPricingRule{{
 		GroupIDs:       []int64{groupID},
 		RateMultiplier: &sellingMultiplier,
-	}
+	}}
 	cache.loadedAt = time.Now()
 
 	cs := &ChannelService{}
@@ -74,7 +74,7 @@ func newGroupSellingExplicitPricingChannelServiceForTest(
 		ApplyPricingToAccountStats: true,
 	}
 	cache.groupPlatform[groupID] = platform
-	cache.groupSellingByGroupID[groupID] = &GroupSellingPricingRule{
+	cache.groupSellingByGroupID[groupID] = []*GroupSellingPricingRule{{
 		GroupIDs: []int64{groupID},
 		Pricing: []ChannelModelPricing{{
 			Models:      []string{model},
@@ -82,7 +82,7 @@ func newGroupSellingExplicitPricingChannelServiceForTest(
 			InputPrice:  &sellingInputPrice,
 			OutputPrice: &sellingOutputPrice,
 		}},
-	}
+	}}
 	cache.loadedAt = time.Now()
 
 	cs := &ChannelService{}
@@ -268,10 +268,10 @@ func TestGatewayRecordUsage_GroupSellingAccountStatsUsesBasePriceRule(t *testing
 	}
 	cache.channelByGroupID[groupID] = &Channel{ID: 1, Status: StatusActive}
 	cache.groupPlatform[groupID] = PlatformAnthropic
-	cache.groupSellingByGroupID[groupID] = &GroupSellingPricingRule{
+	cache.groupSellingByGroupID[groupID] = []*GroupSellingPricingRule{{
 		GroupIDs:       []int64{groupID},
 		RateMultiplier: &selling,
-	}
+	}}
 	cache.loadedAt = time.Now()
 	svc.channelService = &ChannelService{}
 	svc.channelService.cache.Store(cache)
@@ -332,10 +332,10 @@ func TestGatewayRecordUsage_GroupSellingAccountStatsFallsBackToBasePrice(t *test
 	}
 	cache.channelByGroupID[groupID] = &Channel{ID: 1, Status: StatusActive}
 	cache.groupPlatform[groupID] = PlatformAnthropic
-	cache.groupSellingByGroupID[groupID] = &GroupSellingPricingRule{
+	cache.groupSellingByGroupID[groupID] = []*GroupSellingPricingRule{{
 		GroupIDs:       []int64{groupID},
 		RateMultiplier: &selling,
-	}
+	}}
 	cache.loadedAt = time.Now()
 	svc.channelService = &ChannelService{}
 	svc.channelService.cache.Store(cache)

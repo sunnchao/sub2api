@@ -27,4 +27,46 @@ describe('resolveIntervalPrices', () => {
     expect(resolveIntervalPrices({ ...interval, cache_write_price: 7 }, openai))
       .toMatchObject({ cache_write_price: 7, cache_write_12h_price: 7 })
   })
+  it('inherits, scales, and overrides multimodal image and audio prices', () => {
+    const multimodal = {
+      ...base,
+      image_input_price: 8,
+      image_output_price: 30,
+      image_cache_read_price: 2,
+      audio_input_price: 32,
+      audio_output_price: 64
+    }
+    expect(resolveIntervalPrices(interval, multimodal)).toMatchObject({
+      image_input_price: 8,
+      image_output_price: 30,
+      image_cache_read_price: 2,
+      audio_input_price: 32,
+      audio_output_price: 64
+    })
+    expect(resolveIntervalPrices({
+      ...interval,
+      input_multiplier: 2,
+      output_multiplier: 1.5,
+      cache_read_multiplier: 2
+    }, multimodal)).toMatchObject({
+      image_input_price: 16,
+      image_output_price: 45,
+      image_cache_read_price: 4,
+      audio_input_price: 64,
+      audio_output_price: 96
+    })
+    expect(resolveIntervalPrices({
+      ...interval,
+      image_input_price: 0,
+      image_output_price: 20,
+      image_cache_read_price: 0,
+      input_multiplier: 2,
+      output_multiplier: 2,
+      cache_read_multiplier: 2
+    }, multimodal)).toMatchObject({
+      image_input_price: 0,
+      image_output_price: 20,
+      image_cache_read_price: 0
+    })
+  })
 })

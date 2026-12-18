@@ -958,3 +958,235 @@ describe('PlazaModelPricingTable 日期阶段', () => {
     expect(dailyRow[1].text()).toBe('$0.00015')
   })
 })
+
+describe('PlazaModelPricingTable 多模态图片与音频价格', () => {
+  function gptImage26Model(overrides: Partial<PlazaModel> = {}): PlazaModel {
+    return {
+      name: 'gpt-image-2.6-sunburst',
+      platform: 'openai',
+      pricing: {
+        billing_mode: 'token',
+        input_price: 5e-6,
+        output_price: null,
+        cache_write_price: null,
+        cache_read_price: 1.25e-6,
+        image_input_price: 8e-6,
+        image_output_price: 3e-5,
+        image_cache_read_price: 2e-6,
+        audio_input_price: null,
+        audio_output_price: null,
+        per_request_price: null,
+        intervals: []
+      },
+      official_pricing: {
+        input_price: 5e-6,
+        output_price: null,
+        cache_write_price: null,
+        cache_read_price: 1.25e-6,
+        image_input_price: 8e-6,
+        image_output_price: 3e-5,
+        image_cache_read_price: 2e-6
+      },
+      ...overrides
+    }
+  }
+
+  it('展示文本与图片输入、纯图片输出及图片缓存读取价（无缓存写入时不渲染写入空行）', () => {
+    const wrapper = mountTable([gptImage26Model()], 1)
+    const cells = wrapper.findAll('tbody td')
+    expect(cells).toHaveLength(4)
+
+    // 输入列：文本 $5.00 + 图片 $8.00
+    expect(cells[1].text()).toContain('modelPlaza.table.textLabel')
+    expect(cells[1].text()).toContain('$5.00')
+    expect(cells[1].text()).toContain('modelPlaza.table.imageLabel')
+    expect(cells[1].text()).toContain('$8.00')
+
+    // 输出列：无文本输出时仅展示图片 $30.00，不出现 '-'
+    expect(cells[2].text()).toContain('modelPlaza.table.imageLabel')
+    expect(cells[2].text()).toContain('$30.00')
+    expect(cells[2].text()).not.toContain('modelPlaza.table.textLabel')
+    expect(cells[2].text()).not.toContain('-')
+
+    // 缓存列：仅展示读取 $1.25 与图片读取 $2.00，不出现多余的写入空行
+    expect(cells[3].text()).toContain('modelPlaza.table.cacheRead')
+    expect(cells[3].text()).toContain('$1.25')
+    expect(cells[3].text()).toContain('modelPlaza.table.imageCacheRead')
+    expect(cells[3].text()).toContain('$2.00')
+    expect(cells[3].text()).not.toContain('modelPlaza.table.cacheWrite')
+    wrapper.unmount()
+  })
+
+  it('图文输出同时配置时分两行展示，且分组售价倍率支持图片字段划线原价', () => {
+    const base = {
+      billing_mode: 'token' as const,
+      input_price: 5e-6,
+      output_price: 3e-5,
+      cache_write_price: 1.25e-6,
+      cache_read_price: 1.25e-6,
+      image_input_price: 8e-6,
+      image_output_price: 3e-5,
+      image_cache_read_price: 2e-6,
+      per_request_price: null,
+      intervals: []
+    }
+    const model = gptImage26Model({
+      pricing: {
+        ...base,
+        input_price: 1e-5,
+        output_price: 6e-5,
+        cache_write_price: 2.5e-6,
+        cache_read_price: 2.5e-6,
+        image_input_price: 1.6e-5,
+        image_output_price: 6e-5,
+        image_cache_read_price: 4e-6
+      },
+      base_pricing: base,
+      group_selling_pricing: {
+        rule_name: 'token-plan',
+        scope: 'model',
+        mode: 'multiplier',
+        rate_multiplier: 2
+      }
+    })
+    const wrapper = mountTable([model], 1)
+    const cells = wrapper.findAll('tbody td')
+
+    expect(cells[1].text()).toContain('$10.00')
+    expect(cells[1].text()).toContain('$16.00')
+    expect(cells[2].text()).toContain('modelPlaza.table.textLabel')
+    expect(cells[2].text()).toContain('modelPlaza.table.imageLabel')
+    expect(cells[2].text()).toContain('$60.00')
+    expect(cells[3].text()).toContain('$2.50')
+    expect(cells[3].text()).toContain('$4.00')
+
+    const basePrices = wrapper.findAll('.plaza-base-price').map(node => node.text())
+    expect(basePrices).toEqual(expect.arrayContaining(['$5.00', '$8.00', '$30.00', '$1.25', '$2.00']))
+    wrapper.unmount()
+  })
+
+  it('分组倍率、用户专属倍率与分时倍率均作用于图片单价', () => {
+    const model = gptImage26Model({
+      time_pricing: {
+        timezone: 'Asia/Shanghai',
+        periods: [{ start_time: '00:00', end_time: '08:00', multiplier: 0.5 }]
+      }
+    })
+    const wrapper = mountTable([model], 1, 0.5)
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(2)
+
+    // 标准行：userRate = 0.5 -> 图入 $4.00, 图出 $15.00, 图缓存读 $1.00
+    const stdCells = rows[0].findAll('td')
+    expect(stdCells[1].text()).toContain('$4.00')
+    expect(stdCells[2].text()).toContain('$15.00')
+    expect(stdCells[3].text()).toContain('$1.00')
+
+    // 分时行：0.5 × 0.5 = 0.25 -> 图入 $2.00, 图出 $7.50, 图缓存读 $0.50
+    const nightCells = rows[1].findAll('td')
+    expect(nightCells[1].text()).toContain('$2.00')
+    expect(nightCells[2].text()).toContain('$7.50')
+    expect(nightCells[3].text()).toContain('$0.50')
+    wrapper.unmount()
+  })
+
+  it('仅配置图片缓存读取价或音频价时不视为未配置定价', () => {
+    const imgCacheOnly = gptImage26Model({
+      name: 'image-cache-only',
+      pricing: {
+        billing_mode: 'token',
+        input_price: null,
+        output_price: null,
+        cache_write_price: null,
+        cache_read_price: null,
+        image_input_price: null,
+        image_output_price: null,
+        image_cache_read_price: 2e-6,
+        per_request_price: null,
+        intervals: []
+      },
+      official_pricing: null
+    })
+    const audioOnly = gptImage26Model({
+      name: 'audio-only',
+      pricing: {
+        billing_mode: 'token',
+        input_price: null,
+        output_price: null,
+        cache_write_price: null,
+        cache_read_price: null,
+        image_input_price: null,
+        image_output_price: null,
+        image_cache_read_price: null,
+        audio_input_price: 3.2e-5,
+        audio_output_price: 6.4e-5,
+        per_request_price: null,
+        intervals: []
+      },
+      official_pricing: null
+    })
+
+    const wrapper = mountTable([imgCacheOnly, audioOnly], 1)
+    expect(wrapper.text()).not.toContain('modelPlaza.detail.noPricing')
+    expect(wrapper.text()).toContain('$2.00')
+    expect(wrapper.text()).toContain('$32.00')
+    expect(wrapper.text()).toContain('$64.00')
+    wrapper.unmount()
+  })
+
+  it('多档阶梯支持展示各档图片输入、输出与图片缓存读取价', () => {
+    const model = gptImage26Model({
+      name: 'gpt-image-tiered',
+      pricing: {
+        billing_mode: 'token',
+        input_price: 5e-6,
+        output_price: null,
+        cache_write_price: null,
+        cache_read_price: 1.25e-6,
+        image_input_price: 8e-6,
+        image_output_price: 3e-5,
+        image_cache_read_price: 2e-6,
+        per_request_price: null,
+        intervals: [
+          {
+            min_tokens: 0, max_tokens: 100000, tier_label: '≤100K',
+            input_price: 5e-6, output_price: null, cache_write_price: null, cache_read_price: 1.25e-6,
+            image_input_price: 8e-6, image_output_price: 3e-5, image_cache_read_price: 2e-6,
+            per_request_price: null
+          },
+          {
+            min_tokens: 100000, max_tokens: null, tier_label: '>100K',
+            input_price: 5e-6, output_price: null, cache_write_price: null, cache_read_price: 1.25e-6,
+            image_input_price: 1.2e-5, image_output_price: 4e-5, image_cache_read_price: 3e-6,
+            per_request_price: null
+          }
+        ]
+      }
+    })
+    const wrapper = mountTable([model], 1)
+    const cells = wrapper.findAll('tbody td')
+    expect(cells[1].findAll('.leading-5')).toHaveLength(2)
+    expect(cells[1].text()).toContain('$8.00')
+    expect(cells[1].text()).toContain('$12.00')
+    expect(cells[2].text()).toContain('$30.00')
+    expect(cells[2].text()).toContain('$40.00')
+    expect(cells[3].text()).toContain('modelPlaza.table.imageCacheReadShort')
+    expect(cells[3].text()).toContain('$2.00')
+    expect(cells[3].text()).toContain('$3.00')
+    wrapper.unmount()
+  })
+
+  it('模型排序在官方文本输出价缺失时回退按官方图像输出价排序', () => {
+    const cheapText = tokenModel({
+      name: 'cheap-text',
+      official_pricing: { input_price: 1e-6, output_price: 5e-6, cache_write_price: null, cache_read_price: null }
+    })
+    const imageGen = gptImage26Model() // official image_output_price = 3e-5 ($30)
+    const noOfficial = tokenModel({ name: 'no-official', official_pricing: null })
+
+    const wrapper = mountTable([noOfficial, cheapText, imageGen], 1)
+    const names = wrapper.findAll('tbody tr').map(tr => tr.find('td').text())
+    expect(names).toEqual(['gpt-image-2.6-sunburst', 'cheap-text', 'no-official'])
+    wrapper.unmount()
+  })
+})

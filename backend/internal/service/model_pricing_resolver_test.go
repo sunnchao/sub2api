@@ -1469,3 +1469,178 @@ func TestCalculateCostUnified_UsesContinuousMediaUnits(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 0.12, cost.TotalCost, 1e-12)
 }
+
+func TestResolve_CompositeGroupMultipleSellingRulesAcrossPlatforms(t *testing.T) {
+	groupID := int64(106)
+	group := &Group{ID: groupID, Platform: PlatformComposite, RateMultiplier: 1}
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 3, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{
+					{
+						Platform: PlatformOpenAI, Models: []string{"gpt-image-2.6-sunburst"}, BillingMode: BillingModeToken,
+						InputPrice: testPtrFloat64(5e-6), ImageInputPrice: testPtrFloat64(8e-6),
+						ImageOutputPrice: testPtrFloat64(3e-5), ImageCacheReadPrice: testPtrFloat64(2e-6),
+					},
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+						PerRequestPrice: testPtrFloat64(0.08),
+					},
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-4-neon-c"}, BillingMode: BillingModePerRequest,
+						PerRequestPrice: testPtrFloat64(0.15),
+					},
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-4-neon"}, BillingMode: BillingModeToken,
+						InputPrice: testPtrFloat64(3e-6), OutputPrice: testPtrFloat64(15e-6),
+					},
+					{
+						Platform: PlatformMiniMax, Models: []string{"minimax-m4"}, BillingMode: BillingModeToken,
+						InputPrice: testPtrFloat64(5e-6), OutputPrice: testPtrFloat64(20e-6),
+					},
+					{
+						Platform: PlatformAnthropic, Models: []string{"claude-opus-5-5"}, BillingMode: BillingModeToken,
+						InputPrice: testPtrFloat64(4e-6), OutputPrice: testPtrFloat64(20e-6),
+					},
+				},
+				GroupSellingPricingRules: []GroupSellingPricingRule{
+					{
+						ID: 81, Name: "openai-rule", GroupIDs: []int64{groupID},
+						Pricing: []ChannelModelPricing{
+							{
+								Platform: PlatformOpenAI, Models: []string{"gpt-image-2.6-sunburst"}, BillingMode: BillingModeToken,
+								RateMultiplier: testPtrFloat64(2),
+							},
+							{
+								// 平台隔离校验：OpenAI 的通配规则不得吞掉其他平台模型
+								Platform: PlatformOpenAI, Models: []string{"*"}, BillingMode: BillingModeToken,
+								RateMultiplier: testPtrFloat64(3),
+							},
+						},
+					},
+					{
+						ID: 82, Name: "gemini-rule", GroupIDs: []int64{groupID},
+						Pricing: []ChannelModelPricing{
+							{
+								Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+								PerRequestPrice: testPtrFloat64(0.32),
+							},
+							{
+								Platform: PlatformGemini, Models: []string{"gemini-4-neon-c"}, BillingMode: BillingModePerRequest,
+								RateMultiplier: testPtrFloat64(4),
+							},
+							{
+								Platform: PlatformGemini, Models: []string{"gemini-4-neon"}, BillingMode: BillingModeToken,
+								RateMultiplier: testPtrFloat64(2),
+							},
+						},
+					},
+					{
+						ID: 83, Name: "minimax-rule", GroupIDs: []int64{groupID},
+						Pricing: []ChannelModelPricing{{
+							Platform: PlatformMiniMax, Models: []string{"minimax-m4"}, BillingMode: BillingModeToken,
+							RateMultiplier: testPtrFloat64(2),
+						}},
+					},
+				},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformComposite}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	billingService := newTestBillingServiceForResolver()
+	resolver := NewModelPricingResolver(channelService, billingService)
+
+	// 1. OpenAI 精确规则命中 ×2（优先于同平台 "*" 通配 ×3）
+	openaiRes := resolver.Resolve(context.Background(), PricingInput{
+		Model: "gpt-image-2.6-sunburst", GroupID: &groupID, Group: group, Platform: PlatformOpenAI,
+	})
+	require.True(t, openaiRes.GroupSellingApplied)
+	require.InDelta(t, 2.0, openaiRes.PriceMultiplier, 1e-12)
+
+	// 2. Gemini 固定按次规则命中 $0.32
+	geminiFlashCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:   WithResolvedTargetPlatform(context.Background(), PlatformGemini),
+		Model: "gemini-3.8-flash-c", GroupID: &groupID, Group: group, RequestCount: 1, RateMultiplier: 1, Resolver: resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, geminiFlashCost.GroupSellingApplied)
+	require.InDelta(t, 0.32, geminiFlashCost.ActualCost, 1e-12)
+
+	// 3. Gemini 按次倍率规则命中 0.15 × 4 = $0.60
+	geminiNeonCCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:   WithResolvedTargetPlatform(context.Background(), PlatformGemini),
+		Model: "gemini-4-neon-c", GroupID: &groupID, Group: group, RequestCount: 1, RateMultiplier: 1, Resolver: resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, geminiNeonCCost.GroupSellingApplied)
+	require.InDelta(t, 0.60, geminiNeonCCost.ActualCost, 1e-12)
+
+	// 4. Gemini token 倍率规则命中 $3 × 2 = $6 / 1M
+	geminiNeonCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:   WithResolvedTargetPlatform(context.Background(), PlatformGemini),
+		Model: "gemini-4-neon", GroupID: &groupID, Group: group,
+		Tokens: UsageTokens{InputTokens: 1_000_000}, RateMultiplier: 1, Resolver: resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, geminiNeonCost.GroupSellingApplied)
+	require.InDelta(t, 6.0, geminiNeonCost.ActualCost, 1e-12)
+
+	// 5. MiniMax token 倍率规则命中 $5 × 2 = $10 / 1M
+	minimaxCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:   WithResolvedTargetPlatform(context.Background(), PlatformMiniMax),
+		Model: "minimax-m4", GroupID: &groupID, Group: group,
+		Tokens: UsageTokens{InputTokens: 1_000_000}, RateMultiplier: 1, Resolver: resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, minimaxCost.GroupSellingApplied)
+	require.InDelta(t, 10.0, minimaxCost.ActualCost, 1e-12)
+
+	// 6. 未配规则的 Anthropic 模型不得被 OpenAI 的 "*" 通配规则误命中
+	anthropicRes := resolver.Resolve(context.Background(), PricingInput{
+		Model: "claude-opus-5-5", GroupID: &groupID, Group: group, Platform: PlatformAnthropic,
+	})
+	require.False(t, anthropicRes.GroupSellingApplied)
+	require.InDelta(t, 4e-6, anthropicRes.BasePricing.InputPricePerToken, 1e-12)
+}
+
+func TestResolve_GroupSellingPerModelRuleBeatsOneClickMultiplier(t *testing.T) {
+	groupID := int64(108)
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 1, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{
+					{Platform: PlatformOpenAI, Models: []string{"gpt-5.4"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(2e-6), OutputPrice: testPtrFloat64(10e-6)},
+					{Platform: PlatformOpenAI, Models: []string{"gpt-5.5"}, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(5e-6), OutputPrice: testPtrFloat64(20e-6)},
+				},
+				GroupSellingPricingRules: []GroupSellingPricingRule{
+					{ID: 1, Name: "default-x1.5", GroupIDs: []int64{groupID}, RateMultiplier: testPtrFloat64(1.5)},
+					{
+						ID: 2, Name: "gpt55-x3", GroupIDs: []int64{groupID},
+						Pricing: []ChannelModelPricing{{
+							Platform: PlatformOpenAI, Models: []string{"gpt-5.5"}, BillingMode: BillingModeToken,
+							RateMultiplier: testPtrFloat64(3),
+						}},
+					},
+				},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformOpenAI}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	resolver := NewModelPricingResolver(channelService, newTestBillingServiceForResolver())
+
+	res55 := resolver.Resolve(context.Background(), PricingInput{Model: "gpt-5.5", GroupID: &groupID, Platform: PlatformOpenAI})
+	require.True(t, res55.GroupSellingApplied)
+	require.InDelta(t, 3.0, res55.PriceMultiplier, 1e-12)
+
+	res54 := resolver.Resolve(context.Background(), PricingInput{Model: "gpt-5.4", GroupID: &groupID, Platform: PlatformOpenAI})
+	require.True(t, res54.GroupSellingApplied)
+	require.InDelta(t, 3e-6, res54.BasePricing.InputPricePerToken, 1e-12)
+}

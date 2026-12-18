@@ -25,7 +25,8 @@ export function formatScaled(value: number | null, scale: number, minFractionDig
 
 import type { UserPricingInterval } from '@/api/channels'
 
-type TokenPrices = Pick<UserPricingInterval, 'input_price' | 'output_price' | 'cache_write_price' | 'cache_write_1h_price' | 'cache_write_12h_price' | 'cache_read_price'>
+type TokenPrices = Pick<UserPricingInterval, 'input_price' | 'output_price' | 'cache_write_price' | 'cache_write_1h_price' | 'cache_write_12h_price' | 'cache_read_price'> &
+  Partial<Pick<UserPricingInterval, 'image_input_price' | 'image_output_price' | 'image_cache_read_price' | 'audio_input_price' | 'audio_output_price'>>
 
 export function resolveIntervalPrices(iv: UserPricingInterval, base: TokenPrices): UserPricingInterval {
   const price = (absolute: number | null | undefined, multiplier: number | null | undefined, fallback: number | null | undefined) =>
@@ -38,6 +39,11 @@ export function resolveIntervalPrices(iv: UserPricingInterval, base: TokenPrices
     // Resolver uses an explicit cache-write price for both durations unless 1h is overridden.
     cache_write_1h_price: iv.cache_write_1h_price ?? iv.cache_write_price ?? price(null, iv.cache_write_multiplier, base.cache_write_1h_price),
     cache_write_12h_price: iv.cache_write_12h_price ?? (base.cache_write_12h_price == null ? null : iv.cache_write_price ?? price(null, iv.cache_write_multiplier, base.cache_write_12h_price)),
-    cache_read_price: price(iv.cache_read_price, iv.cache_read_multiplier, base.cache_read_price)
+    cache_read_price: price(iv.cache_read_price, iv.cache_read_multiplier, base.cache_read_price),
+    image_input_price: price(iv.image_input_price, iv.input_multiplier, base.image_input_price),
+    image_output_price: price(iv.image_output_price, iv.output_multiplier, base.image_output_price),
+    image_cache_read_price: price(iv.image_cache_read_price, iv.cache_read_multiplier, base.image_cache_read_price),
+    audio_input_price: price(iv.audio_input_price, iv.input_multiplier, base.audio_input_price),
+    audio_output_price: price(iv.audio_output_price, iv.output_multiplier, base.audio_output_price)
   }
 }

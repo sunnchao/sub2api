@@ -1701,3 +1701,241 @@ func TestResolveCompositeGroupPlatforms_MatchesListGroupsAndCatalogOrder(t *test
 		require.Equal(t, sortPlatformsByCatalogOrder(plazaPlatformsByGroup[gid]), resolved[gid])
 	}
 }
+
+func TestListGroups_GPTImage26MultimodalAndGroupSellingMultiplier(t *testing.T) {
+	const model = "gpt-image-2.6-sunburst"
+	catalog := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		model: openAIGPTImage25FallbackPricing,
+	})
+
+	// 分组 10：渠道显式配置了图文单价 + 分组售价逐模型倍率 ×2（复现用户截图场景）
+	// 分组 20：渠道仅配文本输入（图片价留空继承官方目录 $8/$30/$2）+ 分组售价逐模型倍率 ×2
+	channels := []Channel{
+		{
+			ID: 1, Name: "ch-explicit", Status: StatusActive, GroupIDs: []int64{10},
+			ModelPricing: []ChannelModelPricing{{
+				Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeToken,
+				InputPrice: testPtrFloat64(5e-6), OutputPrice: testPtrFloat64(3e-5),
+				CacheWritePrice: testPtrFloat64(1.25e-6), CacheReadPrice: testPtrFloat64(1.25e-6),
+				ImageInputPrice: testPtrFloat64(8e-6), ImageOutputPrice: testPtrFloat64(3e-5), ImageCacheReadPrice: testPtrFloat64(2e-6),
+			}},
+			GroupSellingPricingRules: []GroupSellingPricingRule{{
+				GroupIDs: []int64{10},
+				Pricing: []ChannelModelPricing{{
+					Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeToken,
+					RateMultiplier: testPtrFloat64(2),
+				}},
+			}},
+		},
+		{
+			ID: 2, Name: "ch-sparse", Status: StatusActive, GroupIDs: []int64{20},
+			ModelPricing: []ChannelModelPricing{{
+				Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeToken,
+				InputPrice: testPtrFloat64(5e-6),
+			}},
+			GroupSellingPricingRules: []GroupSellingPricingRule{{
+				GroupIDs: []int64{20},
+				Pricing: []ChannelModelPricing{{
+					Platform: PlatformOpenAI, Models: []string{model}, BillingMode: BillingModeToken,
+					RateMultiplier: testPtrFloat64(2),
+				}},
+			}},
+		},
+	}
+	groups := []Group{
+		{ID: 10, Name: "g-explicit", Platform: PlatformOpenAI, RateMultiplier: 1},
+		{ID: 20, Name: "g-sparse", Platform: PlatformOpenAI, RateMultiplier: 1},
+	}
+	svc := newPlazaServiceWithBilling(channels, groups, map[int64]string{10: PlatformOpenAI, 20: PlatformOpenAI}, catalog)
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+
+	byGroupID := make(map[int64]PlazaGroup, len(out))
+	for _, g := range out {
+		byGroupID[g.ID] = g
+	}
+
+	// 1. 显式渠道价 + ×2 分组售价：pricing 与实际扣费完全一致，base_pricing 保留原基准价
+	explicitModel := byGroupID[10].Models[0]
+	require.NotNil(t, explicitModel.Pricing)
+	require.InDelta(t, 1e-5, *explicitModel.Pricing.InputPrice, 1e-12)
+	require.InDelta(t, 6e-5, *explicitModel.Pricing.OutputPrice, 1e-12)
+	require.InDelta(t, 2.5e-6, *explicitModel.Pricing.CacheReadPrice, 1e-12)
+	require.NotNil(t, explicitModel.Pricing.ImageInputPrice)
+	require.InDelta(t, 1.6e-5, *explicitModel.Pricing.ImageInputPrice, 1e-12)
+	require.NotNil(t, explicitModel.Pricing.ImageOutputPrice)
+	require.InDelta(t, 6e-5, *explicitModel.Pricing.ImageOutputPrice, 1e-12)
+	require.NotNil(t, explicitModel.Pricing.ImageCacheReadPrice)
+	require.InDelta(t, 4e-6, *explicitModel.Pricing.ImageCacheReadPrice, 1e-12)
+
+	require.NotNil(t, explicitModel.BasePricing)
+	require.InDelta(t, 8e-6, *explicitModel.BasePricing.ImageInputPrice, 1e-12)
+	require.InDelta(t, 3e-5, *explicitModel.BasePricing.ImageOutputPrice, 1e-12)
+	require.InDelta(t, 2e-6, *explicitModel.BasePricing.ImageCacheReadPrice, 1e-12)
+
+	// 官方参考价包含图像输入/输出/缓存读取
+	require.NotNil(t, explicitModel.OfficialPricing)
+	require.InDelta(t, 5e-6, *explicitModel.OfficialPricing.InputPrice, 1e-12)
+	require.Nil(t, explicitModel.OfficialPricing.OutputPrice)
+	require.InDelta(t, 1.25e-6, *explicitModel.OfficialPricing.CacheReadPrice, 1e-12)
+	require.NotNil(t, explicitModel.OfficialPricing.ImageInputPrice)
+	require.InDelta(t, 8e-6, *explicitModel.OfficialPricing.ImageInputPrice, 1e-12)
+	require.NotNil(t, explicitModel.OfficialPricing.ImageOutputPrice)
+	require.InDelta(t, 3e-5, *explicitModel.OfficialPricing.ImageOutputPrice, 1e-12)
+	require.NotNil(t, explicitModel.OfficialPricing.ImageCacheReadPrice)
+	require.InDelta(t, 2e-6, *explicitModel.OfficialPricing.ImageCacheReadPrice, 1e-12)
+
+	// 与真实计费口径核对：1000 image input + 1000 image output + 1000 image cache read
+	cost, err := svc.billingService.CalculateTokenCostForRequest(TokenCostRequest{
+		Ctx:   context.Background(),
+		Model: model, Group: &groups[0], RateMultiplier: 1, Resolver: svc.resolver,
+		Tokens: UsageTokens{
+			InputTokens: 1000, ImageInputTokens: 1000,
+			OutputTokens: 1000, ImageOutputTokens: 1000,
+			CacheReadTokens: 1000, ImageCacheReadTokens: 1000,
+		},
+	})
+	require.NoError(t, err)
+	expectedCost := 1000 * (*explicitModel.Pricing.ImageInputPrice + *explicitModel.Pricing.ImageOutputPrice + *explicitModel.Pricing.ImageCacheReadPrice)
+	require.InDelta(t, expectedCost, cost.ActualCost, 1e-12)
+
+	// 2. 稀疏渠道价（继承目录）+ ×2 分组售价：pricing 与 base_pricing 均补全图片价
+	sparseModel := byGroupID[20].Models[0]
+	require.NotNil(t, sparseModel.Pricing)
+	require.Nil(t, sparseModel.Pricing.OutputPrice)
+	require.InDelta(t, 1.6e-5, *sparseModel.Pricing.ImageInputPrice, 1e-12)
+	require.InDelta(t, 6e-5, *sparseModel.Pricing.ImageOutputPrice, 1e-12)
+	require.InDelta(t, 4e-6, *sparseModel.Pricing.ImageCacheReadPrice, 1e-12)
+	require.NotNil(t, sparseModel.BasePricing)
+	require.InDelta(t, 8e-6, *sparseModel.BasePricing.ImageInputPrice, 1e-12)
+	require.InDelta(t, 3e-5, *sparseModel.BasePricing.ImageOutputPrice, 1e-12)
+	require.InDelta(t, 2e-6, *sparseModel.BasePricing.ImageCacheReadPrice, 1e-12)
+}
+
+func TestListGroups_CompositeGroupMultipleSellingRulesAllDisplayed(t *testing.T) {
+	groupID := int64(106)
+	channels := []Channel{{
+		ID: 3, Name: "all", Status: StatusActive, GroupIDs: []int64{groupID},
+		ModelPricing: []ChannelModelPricing{
+			{
+				Platform: PlatformOpenAI, Models: []string{"gpt-image-2.6-sunburst"}, BillingMode: BillingModeToken,
+				InputPrice: testPtrFloat64(5e-6), ImageInputPrice: testPtrFloat64(8e-6),
+				ImageOutputPrice: testPtrFloat64(3e-5), ImageCacheReadPrice: testPtrFloat64(2e-6),
+			},
+			{
+				Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+				PerRequestPrice: testPtrFloat64(0.08),
+			},
+			{
+				Platform: PlatformGemini, Models: []string{"gemini-4-neon-c"}, BillingMode: BillingModePerRequest,
+				PerRequestPrice: testPtrFloat64(0.15),
+			},
+			{
+				Platform: PlatformGemini, Models: []string{"gemini-4-neon"}, BillingMode: BillingModeToken,
+				InputPrice: testPtrFloat64(3e-6), OutputPrice: testPtrFloat64(15e-6),
+			},
+			{
+				Platform: PlatformMiniMax, Models: []string{"minimax-m4"}, BillingMode: BillingModeToken,
+				InputPrice: testPtrFloat64(5e-6), OutputPrice: testPtrFloat64(20e-6),
+			},
+		},
+		GroupSellingPricingRules: []GroupSellingPricingRule{
+			{
+				ID: 81, Name: "openai-img", GroupIDs: []int64{groupID},
+				Pricing: []ChannelModelPricing{{
+					Platform: PlatformOpenAI, Models: []string{"gpt-image-2.6-sunburst"}, BillingMode: BillingModeToken,
+					RateMultiplier: testPtrFloat64(2),
+				}},
+			},
+			{
+				ID: 82, Name: "gemini-mix", GroupIDs: []int64{groupID},
+				Pricing: []ChannelModelPricing{
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+						PerRequestPrice: testPtrFloat64(0.32),
+					},
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-4-neon-c"}, BillingMode: BillingModePerRequest,
+						RateMultiplier: testPtrFloat64(4),
+					},
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-4-neon"}, BillingMode: BillingModeToken,
+						RateMultiplier: testPtrFloat64(2),
+					},
+				},
+			},
+			{
+				ID: 83, Name: "minimax-x2", GroupIDs: []int64{groupID},
+				Pricing: []ChannelModelPricing{{
+					Platform: PlatformMiniMax, Models: []string{"minimax-m4"}, BillingMode: BillingModeToken,
+					RateMultiplier: testPtrFloat64(2),
+				}},
+			},
+		},
+	}}
+	groups := []Group{{ID: groupID, Name: "token-plan", Platform: PlatformComposite, RateMultiplier: 1}}
+	accounts := []Account{
+		{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, GroupIDs: []int64{groupID}, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-image-2.6-sunburst": "gpt-image-2.6-sunburst"}}},
+		{ID: 2, Platform: PlatformGemini, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, GroupIDs: []int64{groupID}, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-3.8-flash-c": "gemini-3.8-flash-c", "gemini-4-neon-c": "gemini-4-neon-c", "gemini-4-neon": "gemini-4-neon"}}},
+		{ID: 3, Platform: PlatformMiniMax, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, GroupIDs: []int64{groupID}, Credentials: map[string]any{"model_mapping": map[string]any{"minimax-m4": "minimax-m4"}}},
+	}
+	repo := &mockChannelRepository{
+		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
+		getGroupPlatformsFn: func(ctx context.Context, _ []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformComposite}, nil
+		},
+	}
+	cs := NewChannelService(repo, nil, nil, nil, nil)
+	bs := NewBillingService(&config.Config{}, newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		"gpt-image-2.6-sunburst": openAIGPTImage25FallbackPricing,
+	}))
+	svc := NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: plazaTestGroups(groups)}, &plazaAccountRepoStub{accounts: accounts}, nil, nil, bs, NewModelPricingResolver(cs, bs))
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	byName := plazaModelsByName(out[0].Models)
+	require.Len(t, byName, 5)
+
+	// Rule 81 (OpenAI)
+	gptImg := byName["gpt-image-2.6-sunburst"]
+	require.NotNil(t, gptImg.GroupSellingPricing)
+	require.Equal(t, "openai-img", gptImg.GroupSellingPricing.RuleName)
+	require.InDelta(t, 1.6e-5, *gptImg.Pricing.ImageInputPrice, 1e-12)
+
+	// Rule 82 (Gemini per_request fixed price $0.32)
+	flashC := byName["gemini-3.8-flash-c"]
+	require.NotNil(t, flashC.GroupSellingPricing)
+	require.Equal(t, "gemini-mix", flashC.GroupSellingPricing.RuleName)
+	require.Equal(t, "pricing", flashC.GroupSellingPricing.Mode)
+	require.Equal(t, BillingModePerRequest, flashC.Pricing.BillingMode)
+	require.InDelta(t, 0.32, *flashC.Pricing.PerRequestPrice, 1e-12)
+
+	// Rule 82 (Gemini per_request multiplier ×4 on base $0.15 -> $0.60)
+	neonC := byName["gemini-4-neon-c"]
+	require.NotNil(t, neonC.GroupSellingPricing)
+	require.Equal(t, "multiplier", neonC.GroupSellingPricing.Mode)
+	require.InDelta(t, 4.0, neonC.GroupSellingPricing.RateMultiplier, 1e-12)
+	require.NotNil(t, neonC.BasePricing)
+	require.InDelta(t, 0.15, *neonC.BasePricing.PerRequestPrice, 1e-12)
+	require.InDelta(t, 0.60, *neonC.Pricing.PerRequestPrice, 1e-12)
+
+	// Rule 82 (Gemini token multiplier ×2 -> $6 / $30)
+	neon := byName["gemini-4-neon"]
+	require.NotNil(t, neon.GroupSellingPricing)
+	require.InDelta(t, 2.0, neon.GroupSellingPricing.RateMultiplier, 1e-12)
+	require.InDelta(t, 6e-6, *neon.Pricing.InputPrice, 1e-12)
+	require.InDelta(t, 3e-5, *neon.Pricing.OutputPrice, 1e-12)
+	require.InDelta(t, 3e-6, *neon.BasePricing.InputPrice, 1e-12)
+
+	// Rule 83 (MiniMax token multiplier ×2 -> $10 / $40)
+	minimax := byName["minimax-m4"]
+	require.NotNil(t, minimax.GroupSellingPricing)
+	require.Equal(t, "minimax-x2", minimax.GroupSellingPricing.RuleName)
+	require.InDelta(t, 2.0, minimax.GroupSellingPricing.RateMultiplier, 1e-12)
+	require.InDelta(t, 1e-5, *minimax.Pricing.InputPrice, 1e-12)
+	require.InDelta(t, 4e-5, *minimax.Pricing.OutputPrice, 1e-12)
+	require.InDelta(t, 5e-6, *minimax.BasePricing.InputPrice, 1e-12)
+}

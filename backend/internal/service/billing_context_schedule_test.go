@@ -797,3 +797,131 @@ func TestResolveContextPricingSchedule_TimePricingDateStages(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveContextPricingSchedule_MultimodalCatalogAndExplicitZero(t *testing.T) {
+	ctx := context.Background()
+	catalog := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		"gpt-image-2.6-sunburst": openAIGPTImage25FallbackPricing,
+		"gpt-5.4": {
+			InputCostPerToken:       2.5e-6,
+			OutputCostPerToken:      1.5e-5,
+			CacheReadInputTokenCost: 2.5e-7,
+			LiteLLMProvider:         "openai",
+			Mode:                    "chat",
+		},
+	})
+
+	t.Run("official catalog inherits image input, output, and image cache read", func(t *testing.T) {
+		bs := NewBillingService(&config.Config{}, catalog)
+		resolver := NewModelPricingResolver(nil, bs)
+		sched, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+			Model: "gpt-image-2.6-sunburst", Platform: PlatformOpenAI,
+		})
+		require.NoError(t, err)
+		require.Len(t, sched.Tiers, 1)
+		tier := sched.Tiers[0]
+		requirePrice(t, testPtrFloat64(5e-6), tier.Input, "text input")
+		requirePrice(t, nil, tier.Output, "text output omitted when catalog is 0")
+		requirePrice(t, nil, tier.CacheWrite, "cache write omitted for OpenAI")
+		requirePrice(t, testPtrFloat64(1.25e-6), tier.CacheRead, "text cache read")
+		requirePrice(t, testPtrFloat64(8e-6), tier.ImageInput, "image input")
+		requirePrice(t, testPtrFloat64(3e-5), tier.ImageOutput, "image output")
+		requirePrice(t, testPtrFloat64(2e-6), tier.ImageCacheRead, "image cache read")
+		requirePrice(t, nil, tier.AudioInput, "audio input")
+		requirePrice(t, nil, tier.AudioOutput, "audio output")
+	})
+
+	t.Run("plain text model keeps multimodal fields nil", func(t *testing.T) {
+		bs := NewBillingService(&config.Config{}, catalog)
+		resolver := NewModelPricingResolver(nil, bs)
+		sched, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+			Model: "gpt-5.4", Platform: PlatformOpenAI,
+		})
+		require.NoError(t, err)
+		require.Len(t, sched.Tiers, 1)
+		tier := sched.Tiers[0]
+		requirePrice(t, nil, tier.ImageInput, "image input")
+		requirePrice(t, nil, tier.ImageOutput, "image output")
+		requirePrice(t, nil, tier.ImageCacheRead, "image cache read")
+		requirePrice(t, nil, tier.AudioInput, "audio input")
+		requirePrice(t, nil, tier.AudioOutput, "audio output")
+	})
+
+	t.Run("explicit zero multimodal prices are preserved instead of nil", func(t *testing.T) {
+		bs, resolver := newTokenCostTestEnv(t, PlatformOpenAI, []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{"gpt-image-2.6-sunburst"}, BillingMode: BillingModeToken,
+			InputPrice: testPtrFloat64(5e-6), ImageInputPrice: testPtrFloat64(8e-6),
+			ImageOutputPrice: testPtrFloat64(0), ImageCacheReadPrice: testPtrFloat64(0),
+		}}, catalog)
+		sched, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+			Model: "gpt-image-2.6-sunburst", Group: enabledGroup(PlatformOpenAI), Platform: PlatformOpenAI,
+		})
+		require.NoError(t, err)
+		require.Len(t, sched.Tiers, 1)
+		tier := sched.Tiers[0]
+		requirePrice(t, testPtrFloat64(8e-6), tier.ImageInput, "image input")
+		requirePrice(t, testPtrFloat64(0), tier.ImageOutput, "explicit free image output")
+		requirePrice(t, testPtrFloat64(0), tier.ImageCacheRead, "explicit free image cache read")
+	})
+
+	t.Run("audio prices probe and scale with group model multiplier", func(t *testing.T) {
+		bs, resolver := newTokenCostTestEnv(t, PlatformOpenAI, nil, catalog)
+		group := enabledGroup(PlatformOpenAI)
+		group.ModelPricing = []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{"gpt-audio-custom"}, BillingMode: BillingModeToken,
+			InputPrice: testPtrFloat64(2.5e-6), OutputPrice: testPtrFloat64(1e-5),
+			AudioInputPrice: testPtrFloat64(3.2e-5), AudioOutputPrice: testPtrFloat64(6.4e-5),
+			RateMultiplier: testPtrFloat64(2),
+		}}
+		sched, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+			Model: "gpt-audio-custom", Group: group, Platform: PlatformOpenAI,
+		})
+		require.NoError(t, err)
+		require.Len(t, sched.Tiers, 1)
+		tier := sched.Tiers[0]
+		requirePrice(t, testPtrFloat64(6.4e-5), tier.AudioInput, "scaled audio input")
+		requirePrice(t, testPtrFloat64(1.28e-4), tier.AudioOutput, "scaled audio output")
+	})
+}
+
+func TestResolveContextPricingSchedule_MultimodalIntervalsAndScaling(t *testing.T) {
+	ctx := context.Background()
+	maxLow := 100000
+	chPricing := []ChannelModelPricing{{
+		Platform: PlatformOpenAI, Models: []string{"gpt-image-tiered"}, BillingMode: BillingModeToken,
+		InputPrice: testPtrFloat64(5e-6), CacheReadPrice: testPtrFloat64(1.25e-6),
+		ImageInputPrice: testPtrFloat64(8e-6), ImageOutputPrice: testPtrFloat64(3e-5), ImageCacheReadPrice: testPtrFloat64(2e-6),
+		RateMultiplier: testPtrFloat64(2),
+		Intervals: []PricingInterval{
+			{
+				MinTokens: 0, MaxTokens: &maxLow,
+				InputPrice: testPtrFloat64(5e-6), CacheReadPrice: testPtrFloat64(1.25e-6),
+				ImageInputPrice: testPtrFloat64(8e-6), ImageOutputPrice: testPtrFloat64(3e-5), ImageCacheReadPrice: testPtrFloat64(2e-6),
+			},
+			{
+				MinTokens: 100000, MaxTokens: nil,
+				InputPrice: testPtrFloat64(5e-6), CacheReadPrice: testPtrFloat64(1.25e-6),
+				ImageInputPrice: testPtrFloat64(12e-6), ImageOutputPrice: testPtrFloat64(4e-5), ImageCacheReadPrice: testPtrFloat64(3e-6),
+			},
+		},
+	}}
+
+	effective := channelModelPricingWithEffectivePrices(&chPricing[0])
+	require.Len(t, effective.Intervals, 2)
+	require.InDelta(t, 24e-6, *effective.Intervals[1].ImageInputPrice, 1e-12)
+	require.InDelta(t, 8e-5, *effective.Intervals[1].ImageOutputPrice, 1e-12)
+	require.InDelta(t, 6e-6, *effective.Intervals[1].ImageCacheReadPrice, 1e-12)
+
+	bs, resolver := newTokenCostTestEnv(t, PlatformOpenAI, chPricing, nil)
+	sched, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+		Model: "gpt-image-tiered", Group: enabledGroup(PlatformOpenAI), Platform: PlatformOpenAI,
+	})
+	require.NoError(t, err)
+	require.Len(t, sched.Tiers, 2, "distinct multimodal interval prices must not be collapsed into one tier")
+	requirePrice(t, testPtrFloat64(8e-6), sched.Tiers[0].ImageInput, "tier0 image input")
+	requirePrice(t, testPtrFloat64(3e-5), sched.Tiers[0].ImageOutput, "tier0 image output")
+	requirePrice(t, testPtrFloat64(2e-6), sched.Tiers[0].ImageCacheRead, "tier0 image cache read")
+	requirePrice(t, testPtrFloat64(12e-6), sched.Tiers[1].ImageInput, "tier1 image input")
+	requirePrice(t, testPtrFloat64(4e-5), sched.Tiers[1].ImageOutput, "tier1 image output")
+	requirePrice(t, testPtrFloat64(3e-6), sched.Tiers[1].ImageCacheRead, "tier1 image cache read")
+}

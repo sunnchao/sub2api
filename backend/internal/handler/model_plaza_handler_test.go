@@ -208,6 +208,38 @@ func TestToModelPlazaOfficialPricing_NilPassthrough(t *testing.T) {
 	require.Nil(t, toModelPlazaOfficialPricing(nil))
 }
 
+func TestToModelPlazaOfficialPricing_MultimodalImageFields(t *testing.T) {
+	dto := toModelPlazaOfficialPricing(&service.PlazaOfficialPricing{
+		InputPrice:          testPtr(5e-6),
+		CacheReadPrice:      testPtr(1.25e-6),
+		ImageInputPrice:     testPtr(8e-6),
+		ImageOutputPrice:    testPtr(3e-5),
+		ImageCacheReadPrice: testPtr(2e-6),
+	})
+	raw, err := json.Marshal(dto)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.InDelta(t, 8e-6, decoded["image_input_price"].(float64), 1e-12)
+	require.InDelta(t, 3e-5, decoded["image_output_price"].(float64), 1e-12)
+	require.InDelta(t, 2e-6, decoded["image_cache_read_price"].(float64), 1e-12)
+
+	textOnly := toModelPlazaOfficialPricing(&service.PlazaOfficialPricing{
+		InputPrice:  testPtr(3e-6),
+		OutputPrice: testPtr(1.5e-5),
+	})
+	rawText, err := json.Marshal(textOnly)
+	require.NoError(t, err)
+	var decodedText map[string]any
+	require.NoError(t, json.Unmarshal(rawText, &decodedText))
+	_, hasImgIn := decodedText["image_input_price"]
+	_, hasImgOut := decodedText["image_output_price"]
+	_, hasImgCache := decodedText["image_cache_read_price"]
+	require.False(t, hasImgIn)
+	require.False(t, hasImgOut)
+	require.False(t, hasImgCache)
+}
+
 func TestToModelPlazaGroupDTO_LongContextTiersAndBasis(t *testing.T) {
 	maxTokens := 272000
 	g := service.PlazaGroup{

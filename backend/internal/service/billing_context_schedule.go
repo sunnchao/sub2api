@@ -21,15 +21,20 @@ const ContextPricingBasisWholeRequest ContextPricingBasis = "whole_request"
 // ContextPricingTier (MinTokens, MaxTokens] 区间内的有效 per-token 单价（USD）。
 // nil 表示该项无价/不计费；MaxTokens 为 nil 表示无上限。
 type ContextPricingTier struct {
-	MinTokens     int
-	MaxTokens     *int
-	Label         string
-	Input         *float64
-	Output        *float64
-	CacheWrite    *float64
-	CacheWrite1h  *float64
-	CacheWrite12h *float64
-	CacheRead     *float64
+	MinTokens      int
+	MaxTokens      *int
+	Label          string
+	Input          *float64
+	Output         *float64
+	CacheWrite     *float64
+	CacheWrite1h   *float64
+	CacheWrite12h  *float64
+	CacheRead      *float64
+	ImageInput     *float64
+	ImageOutput    *float64
+	ImageCacheRead *float64
+	AudioInput     *float64
+	AudioOutput    *float64
 }
 
 // TimePricingPeriod 分时倍率时段：配置时区当天 [StartTime, EndTime) 内整单费用乘 Multiplier。
@@ -135,7 +140,7 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 
 	tiers := make([]ContextPricingTier, 0, len(segments))
 	for _, seg := range segments {
-		tier, err := probeContextTier(seg, resolved, probe)
+		tier, err := probeContextTier(seg, resolver, resolved, probe)
 		if err != nil {
 			return nil, err
 		}
@@ -288,7 +293,7 @@ func buildContextSegments(bounds []int) []contextSegment {
 // 每次只喂一种 token，ActualCost 即该项费用；旧边际规则的加倍只体现在 ActualCost
 // 而不在分项费用里，因此统一读 ActualCost。整单阶梯与边际规则在同一段内都是
 // 线性函数，差商同时适用，无需区分规则类型。
-func probeContextTier(seg contextSegment, resolved *ResolvedPricing, probe func(UsageTokens) (*CostBreakdown, error)) (ContextPricingTier, error) {
+func probeContextTier(seg contextSegment, resolver *ModelPricingResolver, resolved *ResolvedPricing, probe func(UsageTokens) (*CostBreakdown, error)) (ContextPricingTier, error) {
 	tier := ContextPricingTier{MinTokens: seg.min, MaxTokens: seg.max}
 	c := seg.min + 1
 	delta := contextProbeDelta
@@ -320,12 +325,62 @@ func probeContextTier(seg contextSegment, resolved *ResolvedPricing, probe func(
 	if err != nil {
 		return tier, err
 	}
-	explicit := explicitContextPricingFields(resolved, c)
-	if explicit.cacheWrite12h || (resolved.BasePricing != nil && resolved.BasePricing.CacheCreation12hPricePerToken != nil) {
+	pricingContext := c
+	if resolved != nil && !resolved.longContextPricingEnabled {
+		pricingContext = 1
+	}
+	explicit := explicitContextPricingFields(resolved, pricingContext)
+	var tierPricing *ModelPricing
+	if resolver != nil && resolved != nil {
+		tierPricing = resolver.GetIntervalPricing(resolved, pricingContext)
+	}
+	if explicit.cacheWrite12h || (resolved != nil && resolved.BasePricing != nil && resolved.BasePricing.CacheCreation12hPricePerToken != nil) {
 		tier.CacheWrite12h, err = probeComponentPrice(func(n int) UsageTokens { return UsageTokens{CacheCreationTokens: n, CacheCreation12hTokens: n} }, c, delta, probe)
 		if err != nil {
 			return tier, err
 		}
+	}
+	// 多模态单价只在存在独立定价（官方目录 > 0 或渠道/分组/区间显式配置）时探针，
+	// 避免普通纯文本模型在模型广场多出冗余的图片/音频价格项。
+	imageInputExplicit := explicit.imageInput || (tierPricing != nil && tierPricing.ImageInputPriceExplicit)
+	if imageInputExplicit || (tierPricing != nil && tierPricing.ImageInputPricePerToken > 0) {
+		tier.ImageInput, err = probeComponentPrice(func(n int) UsageTokens { return UsageTokens{InputTokens: n, ImageInputTokens: n} }, c, delta, probe)
+		if err != nil {
+			return tier, err
+		}
+		tier.ImageInput = contextPricePtr(tier.ImageInput, imageInputExplicit)
+	}
+	imageOutputExplicit := explicit.imageOutput || (tierPricing != nil && tierPricing.ImageOutputPriceExplicit)
+	if imageOutputExplicit || (tierPricing != nil && tierPricing.ImageOutputPricePerToken > 0) {
+		tier.ImageOutput, err = probeComponentPrice(func(n int) UsageTokens { return UsageTokens{InputTokens: c, OutputTokens: n, ImageOutputTokens: n} }, 0, contextProbeDelta, probe)
+		if err != nil {
+			return tier, err
+		}
+		tier.ImageOutput = contextPricePtr(tier.ImageOutput, imageOutputExplicit)
+	}
+	imageCacheReadExplicit := explicit.imageCacheRead || (tierPricing != nil && tierPricing.ImageCacheReadPriceExplicit)
+	if imageCacheReadExplicit || (tierPricing != nil && tierPricing.ImageCacheReadPricePerToken > 0) {
+		tier.ImageCacheRead, err = probeComponentPrice(func(n int) UsageTokens { return UsageTokens{CacheReadTokens: n, ImageCacheReadTokens: n} }, c, delta, probe)
+		if err != nil {
+			return tier, err
+		}
+		tier.ImageCacheRead = contextPricePtr(tier.ImageCacheRead, imageCacheReadExplicit)
+	}
+	audioInputExplicit := explicit.audioInput || (tierPricing != nil && tierPricing.AudioInputPricePerToken != nil)
+	if audioInputExplicit {
+		tier.AudioInput, err = probeComponentPrice(func(n int) UsageTokens { return UsageTokens{InputTokens: n, AudioInputTokens: n} }, c, delta, probe)
+		if err != nil {
+			return tier, err
+		}
+		tier.AudioInput = contextPricePtr(tier.AudioInput, audioInputExplicit)
+	}
+	audioOutputExplicit := explicit.audioOutput || (tierPricing != nil && tierPricing.AudioOutputPricePerToken != nil)
+	if audioOutputExplicit {
+		tier.AudioOutput, err = probeComponentPrice(func(n int) UsageTokens { return UsageTokens{InputTokens: c, OutputTokens: n, AudioOutputTokens: n} }, 0, contextProbeDelta, probe)
+		if err != nil {
+			return tier, err
+		}
+		tier.AudioOutput = contextPricePtr(tier.AudioOutput, audioOutputExplicit)
 	}
 	tier.Input = contextPricePtr(tier.Input, explicit.input)
 	tier.Output = contextPricePtr(tier.Output, explicit.output)
@@ -376,6 +431,7 @@ func roundContextPrice(v float64) float64 {
 
 type explicitContextFields struct {
 	input, output, cacheWrite, cacheWrite1h, cacheWrite12h, cacheRead bool
+	imageInput, imageOutput, imageCacheRead, audioInput, audioOutput  bool
 }
 
 // explicitContextPricingFields 判断各项是否被分组卡/渠道定价（含命中区间）显式配置。
@@ -392,6 +448,11 @@ func explicitContextPricingFields(resolved *ResolvedPricing, contextTokens int) 
 	out.cacheWrite1h = cp.CacheWrite1hPrice != nil || cp.CacheWritePrice != nil
 	out.cacheWrite12h = cp.CacheWrite12hPrice != nil
 	out.cacheRead = cp.CacheReadPrice != nil
+	out.imageInput = cp.ImageInputPrice != nil
+	out.imageOutput = cp.ImageOutputPrice != nil
+	out.imageCacheRead = cp.ImageCacheReadPrice != nil
+	out.audioInput = cp.AudioInputPrice != nil
+	out.audioOutput = cp.AudioOutputPrice != nil
 	if iv := FindMatchingInterval(resolved.Intervals, contextTokens); iv != nil {
 		out.input = out.input || iv.InputPrice != nil
 		out.output = out.output || iv.OutputPrice != nil
@@ -399,6 +460,11 @@ func explicitContextPricingFields(resolved *ResolvedPricing, contextTokens int) 
 		out.cacheWrite1h = out.cacheWrite1h || iv.CacheWrite1hPrice != nil || iv.CacheWritePrice != nil
 		out.cacheWrite12h = out.cacheWrite12h || iv.CacheWrite12hPrice != nil
 		out.cacheRead = out.cacheRead || iv.CacheReadPrice != nil
+		out.imageInput = out.imageInput || iv.ImageInputPrice != nil
+		out.imageOutput = out.imageOutput || iv.ImageOutputPrice != nil
+		out.imageCacheRead = out.imageCacheRead || iv.ImageCacheReadPrice != nil
+		out.audioInput = out.audioInput || iv.AudioInputPrice != nil
+		out.audioOutput = out.audioOutput || iv.AudioOutputPrice != nil
 	}
 	return out
 }
@@ -432,7 +498,10 @@ func mergeEqualContextTiers(tiers []ContextPricingTier) []ContextPricingTier {
 func sameContextPrices(a, b ContextPricingTier) bool {
 	return samePricePtr(a.Input, b.Input) && samePricePtr(a.Output, b.Output) &&
 		samePricePtr(a.CacheWrite, b.CacheWrite) && samePricePtr(a.CacheWrite1h, b.CacheWrite1h) &&
-		samePricePtr(a.CacheWrite12h, b.CacheWrite12h) && samePricePtr(a.CacheRead, b.CacheRead)
+		samePricePtr(a.CacheWrite12h, b.CacheWrite12h) && samePricePtr(a.CacheRead, b.CacheRead) &&
+		samePricePtr(a.ImageInput, b.ImageInput) && samePricePtr(a.ImageOutput, b.ImageOutput) &&
+		samePricePtr(a.ImageCacheRead, b.ImageCacheRead) &&
+		samePricePtr(a.AudioInput, b.AudioInput) && samePricePtr(a.AudioOutput, b.AudioOutput)
 }
 
 func samePricePtr(a, b *float64) bool {

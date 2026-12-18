@@ -99,7 +99,7 @@ type channelCache struct {
 	wildcardMappingByGP     map[channelGroupPlatformKey][]*wildcardMappingEntry // (groupID, platform) → 通配符映射（按配置顺序，先匹配先使用）
 	channelByGroupID        map[int64]*Channel                                  // groupID → 渠道
 	groupPlatform           map[int64]string                                    // groupID → platform
-	groupSellingByGroupID   map[int64]*GroupSellingPricingRule                  // groupID → first matching group selling rule
+	groupSellingByGroupID   map[int64][]*GroupSellingPricingRule                // groupID → matching group selling rules in configured order
 
 	// 冷路径（CRUD 操作）
 	byID            map[int64]*Channel
@@ -223,7 +223,7 @@ func newEmptyChannelCache() *channelCache {
 		wildcardMappingByGP:     make(map[channelGroupPlatformKey][]*wildcardMappingEntry),
 		channelByGroupID:        make(map[int64]*Channel),
 		groupPlatform:           make(map[int64]string),
-		groupSellingByGroupID:   make(map[int64]*GroupSellingPricingRule),
+		groupSellingByGroupID:   make(map[int64][]*GroupSellingPricingRule),
 		byID:                    make(map[int64]*Channel),
 	}
 }
@@ -586,32 +586,40 @@ func (s *ChannelService) lookupGroupChannel(ctx context.Context, groupID int64) 
 }
 
 // expandGroupSellingRulesToCache 将渠道的分组售价规则展开到缓存（按 groupID 维度）。
-// 同一 groupID 只保留排在最前的第一条规则（先命中为准）。
+// 同一渠道下同一个 groupID（例如 Composite 分组在多个平台面板下分别配置规则）会保留全部匹配规则，
+// 以便后续按平台与模型逐条匹配，避免后面的平台规则被第一条规则吞掉。
 func expandGroupSellingRulesToCache(cache *channelCache, ch *Channel, gid int64) {
-	if _, exists := cache.groupSellingByGroupID[gid]; exists {
-		return // already populated by an earlier rule for this group
+	if len(cache.groupSellingByGroupID[gid]) > 0 {
+		return // already populated by an earlier channel for this group
 	}
 	for i := range ch.GroupSellingPricingRules {
 		rule := &ch.GroupSellingPricingRules[i]
 		for _, rgid := range rule.GroupIDs {
 			if rgid == gid {
-				if _, exists := cache.groupSellingByGroupID[gid]; !exists {
-					cache.groupSellingByGroupID[gid] = rule
-				}
+				cache.groupSellingByGroupID[gid] = append(cache.groupSellingByGroupID[gid], rule)
 				break
 			}
 		}
 	}
 }
 
-// GetGroupSellingPricingRule 获取分组的售价规则（热路径 O(1)）。
+// GetGroupSellingPricingRules 获取分组的全部售价规则（按配置顺序，热路径 O(1)）。
 // 若该分组无规则则返回 nil，让调用方回落到全局渠道定价。
-func (s *ChannelService) GetGroupSellingPricingRule(ctx context.Context, groupID int64) *GroupSellingPricingRule {
+func (s *ChannelService) GetGroupSellingPricingRules(ctx context.Context, groupID int64) []*GroupSellingPricingRule {
 	cache, err := s.loadCache(ctx)
 	if err != nil || cache == nil {
 		return nil
 	}
 	return cache.groupSellingByGroupID[groupID]
+}
+
+// GetGroupSellingPricingRule 获取分组的首条售价规则（兼容旧调用方）。
+func (s *ChannelService) GetGroupSellingPricingRule(ctx context.Context, groupID int64) *GroupSellingPricingRule {
+	rules := s.GetGroupSellingPricingRules(ctx, groupID)
+	if len(rules) == 0 {
+		return nil
+	}
+	return rules[0]
 }
 
 // GetChannelModelPricing 获取指定分组+模型的渠道定价（热路径 O(1)）。

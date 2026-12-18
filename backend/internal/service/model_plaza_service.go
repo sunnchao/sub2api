@@ -16,12 +16,15 @@ import (
 // PlazaOfficialPricing 模型广场展示用的官方参考价（USD per token），与计费同源：
 // LiteLLM → 内置兜底价卡 → 模型策略。字段为 nil 表示该项缺失（0 视为未配置）。
 type PlazaOfficialPricing struct {
-	InputPrice         *float64
-	OutputPrice        *float64
-	CacheWritePrice    *float64 // 5m 缓存写入（= LiteLLM cache_creation）
-	CacheWrite1hPrice  *float64 // 1h 缓存写入，仅计费会区分 5m/1h 时给出
-	CacheWrite12hPrice *float64 // OpenAI 12h cache-write price
-	CacheReadPrice     *float64
+	InputPrice          *float64
+	OutputPrice         *float64
+	CacheWritePrice     *float64 // 5m 缓存写入（= LiteLLM cache_creation）
+	CacheWrite1hPrice   *float64 // 1h 缓存写入，仅计费会区分 5m/1h 时给出
+	CacheWrite12hPrice  *float64 // OpenAI 12h cache-write price
+	CacheReadPrice      *float64
+	ImageInputPrice     *float64
+	ImageOutputPrice    *float64
+	ImageCacheReadPrice *float64
 	// Intervals 官方长上下文阶梯（多档时给出），不受分组开关影响。
 	Intervals []PricingInterval
 }
@@ -556,36 +559,35 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 	var basePricing *ChannelModelPricing
 	if rawGroupPricing == nil && s.resolver != nil && s.resolver.channelService != nil {
 		groupID := g.ID
-		rule := s.resolver.channelService.GetGroupSellingPricingRule(ctx, groupID)
-		if rule != nil {
+		rules := s.resolver.channelService.GetGroupSellingPricingRules(ctx, groupID)
+		if matched := matchGroupSellingPricingRules(rules, m.Platform, m.Name); matched != nil {
 			scope, mode := "", ""
 			multiplier := 1.0
 			switch {
-			case rule.RateMultiplier != nil:
+			case matched.card == nil && matched.rule.RateMultiplier != nil:
 				// 规则级一键倍率：以原模型定价为基准。
-				scope, mode, multiplier = "rule", "multiplier", *rule.RateMultiplier
+				scope, mode, multiplier = "rule", "multiplier", *matched.rule.RateMultiplier
 				basePricing = plazaBasePricing(m.Pricing)
-			default:
-				if rulePricing := findMatchingChannelModelPricing(rule.Pricing, m.Name); rulePricing != nil {
-					scope = "model"
-					if channelModelPricingHasValidRateMultiplier(rulePricing) {
-						mode = "multiplier"
-						multiplier = *rulePricing.RateMultiplier
-						if pricingNeedsFallback(rulePricing) {
-							// 只配置模型倍率：基准价取渠道原模型定价。
-							basePricing = plazaBasePricing(m.Pricing)
-						} else {
-							// 同时配置了模型单价：原基准价是叠乘倍率前的规则价。
-							basePricing = plazaBasePricing(rulePricing)
-						}
+			case matched.card != nil:
+				rulePricing := matched.card
+				scope = "model"
+				if channelModelPricingHasValidRateMultiplier(rulePricing) {
+					mode = "multiplier"
+					multiplier = *rulePricing.RateMultiplier
+					if pricingNeedsFallback(rulePricing) {
+						// 只配置模型倍率：基准价取渠道原模型定价。
+						basePricing = plazaBasePricing(m.Pricing)
 					} else {
-						mode = "pricing"
+						// 同时配置了模型单价：原基准价是叠乘倍率前的规则价。
+						basePricing = plazaBasePricing(rulePricing)
 					}
+				} else {
+					mode = "pricing"
 				}
 			}
 			if mode != "" {
 				sellingMeta = &PlazaGroupSellingPricing{
-					RuleName:       rule.Name,
+					RuleName:       matched.rule.Name,
 					Scope:          scope,
 					Mode:           mode,
 					RateMultiplier: multiplier,
@@ -603,7 +605,7 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 		if resolved != nil {
 			pricingModel = m.Name
 			if resolved.channelPricing != nil {
-				m.Pricing = channelModelPricingWithEffectivePrices(resolved.channelPricing)
+				m.Pricing = plazaEffectiveChannelPricing(resolved)
 				if resolved.Mode != BillingModeToken {
 					return
 				}
@@ -619,6 +621,9 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 		})
 		if err == nil && sched != nil && len(sched.Tiers) > 0 {
 			m.Pricing = plazaPricingFromSchedule(m.Pricing, sched)
+			if sellingMeta != nil && sellingMeta.Mode == "multiplier" && sellingMeta.RateMultiplier > 0 && sellingMeta.RateMultiplier != 1 {
+				m.BasePricing = plazaBasePricingWithScheduleFallback(m.BasePricing, m.Pricing, sellingMeta.RateMultiplier)
+			}
 			if len(sched.Tiers) > 1 {
 				m.LongContextBasis = sched.Basis
 			}
@@ -633,15 +638,11 @@ func (s *ModelPlazaService) fillDisplayPricing(ctx context.Context, m *PlazaMode
 }
 
 // plazaPricingFromSchedule 把阶梯表压成展示用的 ChannelModelPricing：
-// 平价取首档单价，多档时 Intervals 逐档给出绝对单价；图片/按次字段沿用原始定价。
+// 平价取首档单价，多档时 Intervals 逐档给出绝对单价；多模态单价同源取自计费探针，
+// 避免漏乘分组售价倍率或丢失官方目录继承价。
 func plazaPricingFromSchedule(raw *ChannelModelPricing, sched *ContextPricingSchedule) *ChannelModelPricing {
 	out := &ChannelModelPricing{BillingMode: BillingModeToken}
 	if raw != nil {
-		out.ImageInputPrice = raw.ImageInputPrice
-		out.ImageOutputPrice = raw.ImageOutputPrice
-		out.ImageCacheReadPrice = raw.ImageCacheReadPrice
-		out.AudioInputPrice = raw.AudioInputPrice
-		out.AudioOutputPrice = raw.AudioOutputPrice
 		out.PerRequestPrice = raw.PerRequestPrice
 		out.ReasoningEffortMultipliers = reasoningEffortMultipliersFromPricing(raw)
 	}
@@ -652,6 +653,11 @@ func plazaPricingFromSchedule(raw *ChannelModelPricing, sched *ContextPricingSch
 	out.CacheWrite1hPrice = first.CacheWrite1h
 	out.CacheWrite12hPrice = first.CacheWrite12h
 	out.CacheReadPrice = first.CacheRead
+	out.ImageInputPrice = first.ImageInput
+	out.ImageOutputPrice = first.ImageOutput
+	out.ImageCacheReadPrice = first.ImageCacheRead
+	out.AudioInputPrice = first.AudioInput
+	out.AudioOutputPrice = first.AudioOutput
 	if len(sched.Tiers) > 1 {
 		out.Intervals = plazaIntervalsFromTiers(sched.Tiers)
 	}
@@ -662,19 +668,121 @@ func plazaIntervalsFromTiers(tiers []ContextPricingTier) []PricingInterval {
 	intervals := make([]PricingInterval, 0, len(tiers))
 	for i, t := range tiers {
 		intervals = append(intervals, PricingInterval{
-			MinTokens:          t.MinTokens,
-			MaxTokens:          t.MaxTokens,
-			TierLabel:          t.Label,
-			InputPrice:         t.Input,
-			OutputPrice:        t.Output,
-			CacheWritePrice:    t.CacheWrite,
-			CacheWrite1hPrice:  t.CacheWrite1h,
-			CacheWrite12hPrice: t.CacheWrite12h,
-			CacheReadPrice:     t.CacheRead,
-			SortOrder:          i,
+			MinTokens:           t.MinTokens,
+			MaxTokens:           t.MaxTokens,
+			TierLabel:           t.Label,
+			InputPrice:          t.Input,
+			OutputPrice:         t.Output,
+			CacheWritePrice:     t.CacheWrite,
+			CacheWrite1hPrice:   t.CacheWrite1h,
+			CacheWrite12hPrice:  t.CacheWrite12h,
+			CacheReadPrice:      t.CacheRead,
+			ImageInputPrice:     t.ImageInput,
+			ImageOutputPrice:    t.ImageOutput,
+			ImageCacheReadPrice: t.ImageCacheRead,
+			AudioInputPrice:     t.AudioInput,
+			AudioOutputPrice:    t.AudioOutput,
+			SortOrder:           i,
 		})
 	}
 	return intervals
+}
+
+// plazaBasePricingWithScheduleFallback 补齐倍率模式下 base_pricing 缺失的目录继承项：
+// 渠道/规则卡上已显式填写的字段保持原值，留空并从官方目录继承的字段（如图片输入/输出/缓存读取价）
+// 按有效展示价 ÷ 分组售价倍率还原，确保前端划线原价与实付价一一对应。
+func plazaBasePricingWithScheduleFallback(base, effective *ChannelModelPricing, multiplier float64) *ChannelModelPricing {
+	if effective == nil || multiplier <= 0 {
+		return base
+	}
+	unscale := func(p *float64) *float64 {
+		if p == nil {
+			return nil
+		}
+		v := roundContextPrice(*p / multiplier)
+		return &v
+	}
+	fill := func(dst **float64, eff *float64) {
+		if *dst == nil && eff != nil {
+			*dst = unscale(eff)
+		}
+	}
+	var out ChannelModelPricing
+	if base != nil {
+		out = base.Clone()
+	} else {
+		out = ChannelModelPricing{BillingMode: effective.BillingMode}
+	}
+	out.RateMultiplier = nil
+	fill(&out.InputPrice, effective.InputPrice)
+	fill(&out.OutputPrice, effective.OutputPrice)
+	fill(&out.CacheWritePrice, effective.CacheWritePrice)
+	fill(&out.CacheWrite1hPrice, effective.CacheWrite1hPrice)
+	fill(&out.CacheWrite12hPrice, effective.CacheWrite12hPrice)
+	fill(&out.CacheReadPrice, effective.CacheReadPrice)
+	fill(&out.ImageInputPrice, effective.ImageInputPrice)
+	fill(&out.ImageOutputPrice, effective.ImageOutputPrice)
+	fill(&out.ImageCacheReadPrice, effective.ImageCacheReadPrice)
+	fill(&out.AudioInputPrice, effective.AudioInputPrice)
+	fill(&out.AudioOutputPrice, effective.AudioOutputPrice)
+	if len(out.Intervals) == 0 && len(effective.Intervals) > 0 {
+		out.Intervals = make([]PricingInterval, len(effective.Intervals))
+		for i, iv := range effective.Intervals {
+			out.Intervals[i] = PricingInterval{
+				MinTokens:           iv.MinTokens,
+				MaxTokens:           iv.MaxTokens,
+				TierLabel:           iv.TierLabel,
+				InputPrice:          unscale(iv.InputPrice),
+				OutputPrice:         unscale(iv.OutputPrice),
+				CacheWritePrice:     unscale(iv.CacheWritePrice),
+				CacheWrite1hPrice:   unscale(iv.CacheWrite1hPrice),
+				CacheWrite12hPrice:  unscale(iv.CacheWrite12hPrice),
+				CacheReadPrice:      unscale(iv.CacheReadPrice),
+				ImageInputPrice:     unscale(iv.ImageInputPrice),
+				ImageOutputPrice:    unscale(iv.ImageOutputPrice),
+				ImageCacheReadPrice: unscale(iv.ImageCacheReadPrice),
+				AudioInputPrice:     unscale(iv.AudioInputPrice),
+				AudioOutputPrice:    unscale(iv.AudioOutputPrice),
+				SortOrder:           iv.SortOrder,
+			}
+		}
+	} else if len(out.Intervals) == len(effective.Intervals) {
+		for i := range out.Intervals {
+			iv := &out.Intervals[i]
+			eff := &effective.Intervals[i]
+			fill(&iv.InputPrice, eff.InputPrice)
+			fill(&iv.OutputPrice, eff.OutputPrice)
+			fill(&iv.CacheWritePrice, eff.CacheWritePrice)
+			fill(&iv.CacheWrite1hPrice, eff.CacheWrite1hPrice)
+			fill(&iv.CacheWrite12hPrice, eff.CacheWrite12hPrice)
+			fill(&iv.CacheReadPrice, eff.CacheReadPrice)
+			fill(&iv.ImageInputPrice, eff.ImageInputPrice)
+			fill(&iv.ImageOutputPrice, eff.ImageOutputPrice)
+			fill(&iv.ImageCacheReadPrice, eff.ImageCacheReadPrice)
+			fill(&iv.AudioInputPrice, eff.AudioInputPrice)
+			fill(&iv.AudioOutputPrice, eff.AudioOutputPrice)
+		}
+	}
+	return &out
+}
+
+// plazaEffectiveChannelPricing 返回模型广场展示用的渠道定价副本：
+// 若 channelPricing 自带 RateMultiplier 则由 channelModelPricingWithEffectivePrices 叠乘；
+// 若售价倍率来自「只填倍率、复用渠道原价卡」（groupSellingRuleBaseCard 已清掉 channelPricing.RateMultiplier，
+// 倍率保存在 resolved.PriceMultiplier），则按 effectivePriceMultiplier 叠乘一次，确保按次/按图模型也展示最终实付价。
+func plazaEffectiveChannelPricing(resolved *ResolvedPricing) *ChannelModelPricing {
+	if resolved == nil || resolved.channelPricing == nil {
+		return nil
+	}
+	effective := channelModelPricingWithEffectivePrices(resolved.channelPricing)
+	if resolved.channelPricing.RateMultiplier == nil {
+		if mult := resolved.effectivePriceMultiplier(); mult != 1 {
+			scaled := effective.Clone()
+			scaleChannelModelPricingPrices(&scaled, mult)
+			return &scaled
+		}
+	}
+	return effective
 }
 
 // plazaBasePricing 返回分组售价倍率生效前的原价副本：保留价格与档位，
@@ -758,10 +866,13 @@ func (s *ModelPlazaService) lookupOfficialPricing(ctx context.Context, modelName
 	}
 	if err == nil && mp != nil {
 		result = &PlazaOfficialPricing{
-			InputPrice:      nonZeroPtr(mp.InputPricePerToken),
-			OutputPrice:     nonZeroPtr(mp.OutputPricePerToken),
-			CacheWritePrice: nonZeroPtr(mp.CacheCreationPricePerToken),
-			CacheReadPrice:  nonZeroPtr(mp.CacheReadPricePerToken),
+			InputPrice:          nonZeroPtr(mp.InputPricePerToken),
+			OutputPrice:         nonZeroPtr(mp.OutputPricePerToken),
+			CacheWritePrice:     nonZeroPtr(mp.CacheCreationPricePerToken),
+			CacheReadPrice:      nonZeroPtr(mp.CacheReadPricePerToken),
+			ImageInputPrice:     nonZeroPtr(mp.ImageInputPricePerToken),
+			ImageOutputPrice:    nonZeroPtr(mp.ImageOutputPricePerToken),
+			ImageCacheReadPrice: nonZeroPtr(mp.ImageCacheReadPricePerToken),
 		}
 		// 计费只在支持 5m/1h 分档时使用 1h 价，其余情况 1h 价对用户无意义。
 		if mp.SupportsCacheBreakdown {
@@ -775,7 +886,9 @@ func (s *ModelPlazaService) lookupOfficialPricing(ctx context.Context, modelName
 			}
 		}
 		if result.InputPrice == nil && result.OutputPrice == nil && result.CacheWritePrice == nil &&
-			result.CacheWrite1hPrice == nil && result.CacheWrite12hPrice == nil && result.CacheReadPrice == nil && len(result.Intervals) == 0 {
+			result.CacheWrite1hPrice == nil && result.CacheWrite12hPrice == nil && result.CacheReadPrice == nil &&
+			result.ImageInputPrice == nil && result.ImageOutputPrice == nil && result.ImageCacheReadPrice == nil &&
+			len(result.Intervals) == 0 {
 			result = nil
 		}
 	}

@@ -132,12 +132,55 @@
                   <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500" :title="tierHint(m)">{{ tierLabel(iv) }}</span>
                   {{ ' ' }}
                   <PlazaPriceWithBase
+                    v-if="iv.input_price != null || (iv.image_input_price == null && iv.audio_input_price == null)"
                     :effective="paidPerMillion(iv.input_price, rate)"
                     :base="basePriceText(m, iv.input_price, 'input_price', idx, rate, true)"
                     :base-hint="t('modelPlaza.table.basePriceHint')"
                   />
+                  <template v-if="iv.image_input_price != null">
+                    <span class="ml-1.5 mr-0.5 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.imageLabel') }}</span>
+                    <PlazaPriceWithBase
+                      :effective="paidPerMillion(iv.image_input_price, rate)"
+                      :base="basePriceText(m, iv.image_input_price, 'image_input_price', idx, rate, true)"
+                      :base-hint="t('modelPlaza.table.basePriceHint')"
+                    />
+                  </template>
+                  <template v-if="iv.audio_input_price != null">
+                    <span class="ml-1.5 mr-0.5 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.audioLabel') }}</span>
+                    <PlazaPriceWithBase
+                      :effective="paidPerMillion(iv.audio_input_price, rate)"
+                      :base="basePriceText(m, iv.audio_input_price, 'audio_input_price', idx, rate, true)"
+                      :base-hint="t('modelPlaza.table.basePriceHint')"
+                    />
+                  </template>
                 </div>
               </template>
+              <div v-else-if="hasMultimodalInput(m)" class="space-y-0.5 text-xs">
+                <div v-if="m.pricing?.input_price != null" class="whitespace-nowrap">
+                  <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.textLabel') }}</span>
+                  <PlazaPriceWithBase
+                    :effective="paidPerMillion(m.pricing.input_price, rate)"
+                    :base="basePriceText(m, m.pricing.input_price, 'input_price', null, rate, true)"
+                    :base-hint="t('modelPlaza.table.basePriceHint')"
+                  />
+                </div>
+                <div v-if="m.pricing?.image_input_price != null" class="whitespace-nowrap">
+                  <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.imageLabel') }}</span>
+                  <PlazaPriceWithBase
+                    :effective="paidPerMillion(m.pricing.image_input_price, rate)"
+                    :base="basePriceText(m, m.pricing.image_input_price, 'image_input_price', null, rate, true)"
+                    :base-hint="t('modelPlaza.table.basePriceHint')"
+                  />
+                </div>
+                <div v-if="m.pricing?.audio_input_price != null" class="whitespace-nowrap">
+                  <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.audioLabel') }}</span>
+                  <PlazaPriceWithBase
+                    :effective="paidPerMillion(m.pricing.audio_input_price, rate)"
+                    :base="basePriceText(m, m.pricing.audio_input_price, 'audio_input_price', null, rate, true)"
+                    :base-hint="t('modelPlaza.table.basePriceHint')"
+                  />
+                </div>
+              </div>
               <template v-else>
                 <PlazaPriceWithBase
                   :effective="paidPerMillion(m.pricing?.input_price, rate)"
@@ -155,12 +198,55 @@
                   :title="tierHint(m)"
                 >
                   <PlazaPriceWithBase
+                    v-if="iv.output_price != null || (iv.image_output_price == null && iv.audio_output_price == null)"
                     :effective="paidPerMillion(iv.output_price, rate)"
                     :base="basePriceText(m, iv.output_price, 'output_price', idx, rate, true)"
                     :base-hint="t('modelPlaza.table.basePriceHint')"
                   />
+                  <template v-if="iv.image_output_price != null">
+                    <span class="ml-1.5 mr-0.5 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.imageLabel') }}</span>
+                    <PlazaPriceWithBase
+                      :effective="paidPerMillion(iv.image_output_price, rate)"
+                      :base="basePriceText(m, iv.image_output_price, 'image_output_price', idx, rate, true)"
+                      :base-hint="t('modelPlaza.table.basePriceHint')"
+                    />
+                  </template>
+                  <template v-if="iv.audio_output_price != null">
+                    <span class="ml-1.5 mr-0.5 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.audioLabel') }}</span>
+                    <PlazaPriceWithBase
+                      :effective="paidPerMillion(iv.audio_output_price, rate)"
+                      :base="basePriceText(m, iv.audio_output_price, 'audio_output_price', idx, rate, true)"
+                      :base-hint="t('modelPlaza.table.basePriceHint')"
+                    />
+                  </template>
                 </div>
               </template>
+              <div v-else-if="hasMultimodalOutput(m)" class="space-y-0.5 text-xs">
+                <div v-if="m.pricing?.output_price != null" class="whitespace-nowrap">
+                  <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.textLabel') }}</span>
+                  <PlazaPriceWithBase
+                    :effective="paidPerMillion(m.pricing.output_price, rate)"
+                    :base="basePriceText(m, m.pricing.output_price, 'output_price', null, rate, true)"
+                    :base-hint="t('modelPlaza.table.basePriceHint')"
+                  />
+                </div>
+                <div v-if="m.pricing?.image_output_price != null" class="whitespace-nowrap">
+                  <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.imageLabel') }}</span>
+                  <PlazaPriceWithBase
+                    :effective="paidPerMillion(m.pricing.image_output_price, rate)"
+                    :base="basePriceText(m, m.pricing.image_output_price, 'image_output_price', null, rate, true)"
+                    :base-hint="t('modelPlaza.table.basePriceHint')"
+                  />
+                </div>
+                <div v-if="m.pricing?.audio_output_price != null" class="whitespace-nowrap">
+                  <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.audioLabel') }}</span>
+                  <PlazaPriceWithBase
+                    :effective="paidPerMillion(m.pricing.audio_output_price, rate)"
+                    :base="basePriceText(m, m.pricing.audio_output_price, 'audio_output_price', null, rate, true)"
+                    :base-hint="t('modelPlaza.table.basePriceHint')"
+                  />
+                </div>
+              </div>
               <template v-else>
                 <PlazaPriceWithBase
                   :effective="paidPerMillion(m.pricing?.output_price, rate)"
@@ -177,32 +263,45 @@
                   class="whitespace-nowrap font-mono text-xs leading-5 text-gray-800 dark:text-gray-200"
                   :title="tierHint(m)"
                 >
-                  <template v-if="iv.cache_write_price != null || iv.cache_write_1h_price != null || iv.cache_write_12h_price != null || iv.cache_read_price != null">
-                    <span class="font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheWriteShort') }}</span>
-                    <PlazaPriceWithBase
-                      :effective="paidPerMillion(iv.cache_write_price, rate)"
-                      :base="basePriceText(m, iv.cache_write_price, 'cache_write_price', idx, rate, true)"
-                      :base-hint="t('modelPlaza.table.basePriceHint')"
-                    />
-                    <template v-if="iv.cache_write_1h_price != null"
-                      ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (1h </span><PlazaPriceWithBase
-                        :effective="paidPerMillion(iv.cache_write_1h_price, rate)"
-                        :base="basePriceText(m, iv.cache_write_1h_price, 'cache_write_1h_price', idx, rate, true)"
+                  <template v-if="hasIntervalCachePricing(iv)">
+                    <template v-if="hasIntervalCacheWritePricing(iv) || iv.cache_read_price != null">
+                      <span class="font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheWriteShort') }}</span>
+                      <PlazaPriceWithBase
+                        :effective="paidPerMillion(iv.cache_write_price, rate)"
+                        :base="basePriceText(m, iv.cache_write_price, 'cache_write_price', idx, rate, true)"
                         :base-hint="t('modelPlaza.table.basePriceHint')"
-                      /><span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
-                    ><template v-if="iv.cache_write_12h_price != null"
-                      ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (12h </span><PlazaPriceWithBase
-                        :effective="paidPerMillion(iv.cache_write_12h_price, rate)"
-                        :base="basePriceText(m, iv.cache_write_12h_price, 'cache_write_12h_price', idx, rate, true)"
+                      />
+                      <template v-if="iv.cache_write_1h_price != null"
+                        ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (1h </span><PlazaPriceWithBase
+                          :effective="paidPerMillion(iv.cache_write_1h_price, rate)"
+                          :base="basePriceText(m, iv.cache_write_1h_price, 'cache_write_1h_price', idx, rate, true)"
+                          :base-hint="t('modelPlaza.table.basePriceHint')"
+                        /><span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
+                      ><template v-if="iv.cache_write_12h_price != null"
+                        ><span class="font-sans font-normal text-gray-400 dark:text-dark-500"> (12h </span><PlazaPriceWithBase
+                          :effective="paidPerMillion(iv.cache_write_12h_price, rate)"
+                          :base="basePriceText(m, iv.cache_write_12h_price, 'cache_write_12h_price', idx, rate, true)"
+                          :base-hint="t('modelPlaza.table.basePriceHint')"
+                        /><span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
+                      >
+                      <span class="ml-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheReadShort') }}</span>
+                      <PlazaPriceWithBase
+                        :effective="paidPerMillion(iv.cache_read_price, rate)"
+                        :base="basePriceText(m, iv.cache_read_price, 'cache_read_price', idx, rate, true)"
                         :base-hint="t('modelPlaza.table.basePriceHint')"
-                      /><span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
-                    >
-                    <span class="ml-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheReadShort') }}</span>
-                    <PlazaPriceWithBase
-                      :effective="paidPerMillion(iv.cache_read_price, rate)"
-                      :base="basePriceText(m, iv.cache_read_price, 'cache_read_price', idx, rate, true)"
-                      :base-hint="t('modelPlaza.table.basePriceHint')"
-                    />
+                      />
+                    </template>
+                    <template v-if="iv.image_cache_read_price != null">
+                      <span
+                        class="font-sans font-normal text-gray-400 dark:text-dark-500"
+                        :class="{ 'ml-1.5': hasIntervalCacheWritePricing(iv) || iv.cache_read_price != null }"
+                      >{{ t('modelPlaza.table.imageCacheReadShort') }}</span>
+                      <PlazaPriceWithBase
+                        :effective="paidPerMillion(iv.image_cache_read_price, rate)"
+                        :base="basePriceText(m, iv.image_cache_read_price, 'image_cache_read_price', idx, rate, true)"
+                        :base-hint="t('modelPlaza.table.basePriceHint')"
+                      />
+                    </template>
                   </template>
                   <span v-else class="text-gray-400 dark:text-dark-500">-</span>
                 </div>
@@ -211,7 +310,7 @@
                 v-else-if="hasCachePricing(m)"
                 class="space-y-0.5 font-mono text-xs text-gray-800 dark:text-gray-200"
               >
-                <div>
+                <div v-if="hasFlatCacheWritePricing(m)">
                   <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheWrite') }}</span>
                   <PlazaPriceWithBase
                     :effective="paidPerMillion(m.pricing?.cache_write_price, rate)"
@@ -232,11 +331,19 @@
                     /><span class="font-sans font-normal text-gray-400 dark:text-dark-500">)</span></template
                   >
                 </div>
-                <div>
+                <div v-if="m.pricing?.cache_read_price != null">
                   <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.cacheRead') }}</span>
                   <PlazaPriceWithBase
-                    :effective="paidPerMillion(m.pricing?.cache_read_price, rate)"
-                    :base="basePriceText(m, m.pricing?.cache_read_price, 'cache_read_price', null, rate, true)"
+                    :effective="paidPerMillion(m.pricing.cache_read_price, rate)"
+                    :base="basePriceText(m, m.pricing.cache_read_price, 'cache_read_price', null, rate, true)"
+                    :base-hint="t('modelPlaza.table.basePriceHint')"
+                  />
+                </div>
+                <div v-if="m.pricing?.image_cache_read_price != null">
+                  <span class="mr-1 font-sans font-normal text-gray-400 dark:text-dark-500">{{ t('modelPlaza.table.imageCacheRead') }}</span>
+                  <PlazaPriceWithBase
+                    :effective="paidPerMillion(m.pricing.image_cache_read_price, rate)"
+                    :base="basePriceText(m, m.pricing.image_cache_read_price, 'image_cache_read_price', null, rate, true)"
                     :base-hint="t('modelPlaza.table.basePriceHint')"
                   />
                 </div>
@@ -352,8 +459,8 @@ const sortedModels = computed(() => {
     const ta = billingMode(a) === BILLING_MODE_TOKEN
     const tb = billingMode(b) === BILLING_MODE_TOKEN
     if (ta !== tb) return ta ? -1 : 1
-    const pa = a.official_pricing?.output_price ?? null
-    const pb = b.official_pricing?.output_price ?? null
+    const pa = a.official_pricing?.output_price ?? a.official_pricing?.image_output_price ?? null
+    const pb = b.official_pricing?.output_price ?? b.official_pricing?.image_output_price ?? null
     if (pa != null && pb != null && pa !== pb) return pb - pa
     if (pa != null && pb == null) return -1
     if (pa == null && pb != null) return 1
@@ -497,8 +604,20 @@ function perUnitSuffix(m: PlazaModel): string {
     : t('modelPlaza.table.perUnitRequest')
 }
 
+function hasMultimodalInput(m: PlazaModel): boolean {
+  return m.pricing?.image_input_price != null || m.pricing?.audio_input_price != null
+}
+
+function hasMultimodalOutput(m: PlazaModel): boolean {
+  return m.pricing?.image_output_price != null || m.pricing?.audio_output_price != null
+}
+
+function hasFlatCacheWritePricing(m: PlazaModel): boolean {
+  return m.pricing?.cache_write_price != null || m.pricing?.cache_write_1h_price != null || m.pricing?.cache_write_12h_price != null
+}
+
 function hasCachePricing(m: PlazaModel): boolean {
-  return m.pricing?.cache_write_price != null || m.pricing?.cache_write_1h_price != null || m.pricing?.cache_write_12h_price != null || m.pricing?.cache_read_price != null
+  return hasFlatCacheWritePricing(m) || m.pricing?.cache_read_price != null || m.pricing?.image_cache_read_price != null
 }
 
 function hasPaidPrice(model: PlazaModel): boolean {
@@ -510,8 +629,15 @@ function hasPaidPrice(model: PlazaModel): boolean {
   const intervals = pricing.intervals ?? []
   return pricing.input_price != null || pricing.output_price != null ||
     pricing.image_input_price != null || pricing.image_output_price != null ||
+    pricing.image_cache_read_price != null ||
+    pricing.audio_input_price != null || pricing.audio_output_price != null ||
     hasCachePricing(model) || hasTierCachePricing(intervals) ||
-    intervals.some(interval => interval.input_price != null || interval.output_price != null)
+    intervals.some(interval =>
+      interval.input_price != null || interval.output_price != null ||
+      interval.image_input_price != null || interval.image_output_price != null ||
+      interval.image_cache_read_price != null ||
+      interval.audio_input_price != null || interval.audio_output_price != null
+    )
 }
 
 function timePricingRowHint(m: PlazaModel, datePeriod: PlazaTimePricingDatePeriod | null): string {
@@ -563,10 +689,18 @@ function tokenIntervals(m: PlazaModel): UserPricingInterval[] {
   return sortByContext(m.pricing?.intervals ?? []).map(iv => resolveIntervalPrices(iv, m.pricing!))
 }
 
-/** 任一档带缓存价才按档渲染缓存列;否则沿用平价的写入/读取两行。 */
+function hasIntervalCacheWritePricing(iv: UserPricingInterval): boolean {
+  return iv.cache_write_price != null || iv.cache_write_1h_price != null || iv.cache_write_12h_price != null
+}
+
+function hasIntervalCachePricing(iv: UserPricingInterval): boolean {
+  return hasIntervalCacheWritePricing(iv) || iv.cache_read_price != null || iv.image_cache_read_price != null
+}
+
+/** 任一档带缓存价才按档渲染缓存列;否则沿用平价的写入/读取行。 */
 function hasTierCachePricing(intervals: UserPricingInterval[]): boolean {
   return intervals.some((iv) =>
-    iv.cache_write_price != null || iv.cache_write_1h_price != null || iv.cache_write_12h_price != null || iv.cache_read_price != null ||
+    hasIntervalCachePricing(iv) ||
     iv.cache_write_multiplier != null || iv.cache_read_multiplier != null
   )
 }

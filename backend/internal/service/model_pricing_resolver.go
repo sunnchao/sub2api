@@ -117,6 +117,9 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 			platform = resolved
 		}
 	}
+	if platform != "" && platform != PlatformComposite {
+		ctx = WithResolvedTargetPlatform(ctx, platform)
+	}
 	provider := PricingProviderForPlatform(platform)
 
 	if groupPricing := matchGroupModelPricing(input.Group, input.Model); groupPricing != nil {
@@ -135,8 +138,24 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 
 	// Check channel-level per-group selling price rules (between Group.ModelPricing and global Channel.ModelPricing).
 	if input.GroupID != nil && r.channelService != nil && !ignoreGroupSellingPricing(ctx) {
-		if rule := r.channelService.GetGroupSellingPricingRule(ctx, *input.GroupID); rule != nil {
-			if rule.RateMultiplier != nil {
+		rules := r.channelService.GetGroupSellingPricingRules(ctx, *input.GroupID)
+		if matched := matchGroupSellingPricingRules(rules, platform, input.Model); matched != nil {
+			if matched.card != nil {
+				// 逐模型显式定价模式。
+				rulePricing := matched.card
+				config := rulePricing
+				// 只配置倍率、没有配置单价时，以渠道原「模型定价」为基准；
+				// 渠道未配置该模型时再回退到官方基础价。
+				if base := r.groupSellingRuleBaseCard(ctx, *input.GroupID, input.Model, rulePricing); base != nil {
+					config = base
+				}
+				resolved := r.resolveConfiguredPricing(config, input.Model, provider, PricingSourceChannel)
+				resolved.PriceMultiplier = channelModelPricingRateMultiplier(rulePricing)
+				resolved.GroupSellingApplied = true
+				resolved.longContextPricingEnabled = longContextPricingEnabled
+				return resolved
+			}
+			if matched.rule.RateMultiplier != nil {
 				// 一键倍率模式先解析渠道价或目录回退价，再缩放最终实收价。
 				baseCh := r.lookupChannelPricingNormalized(ctx, *input.GroupID, input.Model)
 				var resolved *ResolvedPricing
@@ -151,29 +170,11 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 						SupportsCacheBreakdown: basePricing != nil && basePricing.SupportsCacheBreakdown,
 					}
 				}
-				scaleResolvedPricing(resolved, *rule.RateMultiplier)
+				scaleResolvedPricing(resolved, *matched.rule.RateMultiplier)
 				resolved.Source = PricingSourceChannel
 				resolved.GroupSellingApplied = true
 				resolved.longContextPricingEnabled = longContextPricingEnabled
 				return resolved
-			} else if len(rule.Pricing) > 0 {
-				// 逐模型显式定价模式。
-				rulePricing := lookupNormalizedChannelPricing(input.Model, func(name string) *ChannelModelPricing {
-					return findMatchingChannelModelPricing(rule.Pricing, name)
-				})
-				if rulePricing != nil {
-					config := rulePricing
-					// 只配置倍率、没有配置单价时，以渠道原「模型定价」为基准；
-					// 渠道未配置该模型时再回退到官方基础价。
-					if base := r.groupSellingRuleBaseCard(ctx, *input.GroupID, input.Model, rulePricing); base != nil {
-						config = base
-					}
-					resolved := r.resolveConfiguredPricing(config, input.Model, provider, PricingSourceChannel)
-					resolved.PriceMultiplier = channelModelPricingRateMultiplier(rulePricing)
-					resolved.GroupSellingApplied = true
-					resolved.longContextPricingEnabled = longContextPricingEnabled
-					return resolved
-				}
 			}
 		}
 	}
@@ -440,7 +441,10 @@ func channelModelPricingHasTopLevelTokenRate(chPricing *ChannelModelPricing) boo
 		chPricing.CacheWrite12hPrice != nil ||
 		chPricing.CacheReadPrice != nil ||
 		chPricing.ImageInputPrice != nil ||
-		chPricing.ImageOutputPrice != nil
+		chPricing.ImageOutputPrice != nil ||
+		chPricing.ImageCacheReadPrice != nil ||
+		chPricing.AudioInputPrice != nil ||
+		chPricing.AudioOutputPrice != nil
 }
 
 func intervalHasConcreteTokenRate(iv *PricingInterval) bool {
@@ -452,7 +456,12 @@ func intervalHasConcreteTokenRate(iv *PricingInterval) bool {
 		iv.CacheWritePrice != nil ||
 		iv.CacheWrite1hPrice != nil ||
 		iv.CacheWrite12hPrice != nil ||
-		iv.CacheReadPrice != nil
+		iv.CacheReadPrice != nil ||
+		iv.ImageInputPrice != nil ||
+		iv.ImageOutputPrice != nil ||
+		iv.ImageCacheReadPrice != nil ||
+		iv.AudioInputPrice != nil ||
+		iv.AudioOutputPrice != nil
 }
 
 // applyTokenOverrides 应用 token 模式的渠道覆盖
@@ -605,6 +614,11 @@ func scaleChannelModelPricingPrices(pricing *ChannelModelPricing, multiplier flo
 		pricing.Intervals[i].CacheWrite1hPrice = scaleFloat64Ptr(pricing.Intervals[i].CacheWrite1hPrice, multiplier)
 		pricing.Intervals[i].CacheWrite12hPrice = scaleFloat64Ptr(pricing.Intervals[i].CacheWrite12hPrice, multiplier)
 		pricing.Intervals[i].CacheReadPrice = scaleFloat64Ptr(pricing.Intervals[i].CacheReadPrice, multiplier)
+		pricing.Intervals[i].ImageInputPrice = scaleFloat64Ptr(pricing.Intervals[i].ImageInputPrice, multiplier)
+		pricing.Intervals[i].ImageOutputPrice = scaleFloat64Ptr(pricing.Intervals[i].ImageOutputPrice, multiplier)
+		pricing.Intervals[i].ImageCacheReadPrice = scaleFloat64Ptr(pricing.Intervals[i].ImageCacheReadPrice, multiplier)
+		pricing.Intervals[i].AudioInputPrice = scaleFloat64Ptr(pricing.Intervals[i].AudioInputPrice, multiplier)
+		pricing.Intervals[i].AudioOutputPrice = scaleFloat64Ptr(pricing.Intervals[i].AudioOutputPrice, multiplier)
 		pricing.Intervals[i].PerRequestPrice = scaleFloat64Ptr(pricing.Intervals[i].PerRequestPrice, multiplier)
 	}
 }
@@ -698,18 +712,88 @@ func scaleResolvedPricing(resolved *ResolvedPricing, multiplier float64) {
 	}
 }
 
-// findMatchingChannelModelPricing 在 pricing 切片中查找包含 modelLower 的条目（大小写不敏感精确匹配，支持通配符）。
-// 语义与 channelCache 中的 pricingByGroupModel 一致。
-func findMatchingChannelModelPricing(pricing []ChannelModelPricing, model string) *ChannelModelPricing {
+// groupSellingPricingMatch 表示在分组的售价规则列表中命中的规则及其逐模型价卡（一键倍率模式时 card 为 nil）。
+type groupSellingPricingMatch struct {
+	rule *GroupSellingPricingRule
+	card *ChannelModelPricing
+}
+
+// matchGroupSellingPricingRules 在同一分组的多条售价规则中按平台与模型查找命中项。
+// 优先级：精确模型匹配 > 通配模型匹配 > 规则级一键倍率；同级按配置顺序先匹配先使用。
+// Composite 分组在多个平台面板分别配置逐模型规则时，按具体平台隔离，互不吞没。
+func matchGroupSellingPricingRules(rules []*GroupSellingPricingRule, platform, model string) *groupSellingPricingMatch {
+	var fallbackWildcard *groupSellingPricingMatch
+	var fallbackRuleMultiplier *groupSellingPricingMatch
+	for _, rule := range rules {
+		if rule == nil {
+			continue
+		}
+		if rule.RateMultiplier != nil {
+			if fallbackRuleMultiplier == nil {
+				fallbackRuleMultiplier = &groupSellingPricingMatch{rule: rule}
+			}
+			continue
+		}
+		if len(rule.Pricing) == 0 {
+			continue
+		}
+		card, exact := lookupNormalizedChannelPricingWithExact(model, func(name string) (*ChannelModelPricing, bool) {
+			return findMatchingChannelModelPricingForPlatform(rule.Pricing, platform, name)
+		})
+		if card == nil {
+			continue
+		}
+		if exact {
+			return &groupSellingPricingMatch{rule: rule, card: card}
+		}
+		if fallbackWildcard == nil {
+			fallbackWildcard = &groupSellingPricingMatch{rule: rule, card: card}
+		}
+	}
+	if fallbackWildcard != nil {
+		return fallbackWildcard
+	}
+	return fallbackRuleMultiplier
+}
+
+func lookupNormalizedChannelPricingWithExact(model string, lookup func(string) (*ChannelModelPricing, bool)) (*ChannelModelPricing, bool) {
+	if pricing, exact := lookup(model); pricing != nil {
+		return pricing, exact
+	}
+	normalized := normalizeKnownOpenAICodexModel(model)
+	if normalized != "" && !strings.EqualFold(normalized, strings.TrimSpace(model)) {
+		if pricing, exact := lookup(normalized); pricing != nil {
+			return pricing, exact
+		}
+	}
+	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
+		return lookup(stripped)
+	}
+	return nil, false
+}
+
+func channelModelPricingMatchesPlatform(entryPlatform, targetPlatform string) bool {
+	ep := strings.TrimSpace(entryPlatform)
+	tp := strings.TrimSpace(targetPlatform)
+	if ep == "" || tp == "" || ep == PlatformComposite || tp == PlatformComposite {
+		return true
+	}
+	return strings.EqualFold(ep, tp)
+}
+
+func findMatchingChannelModelPricingForPlatform(pricing []ChannelModelPricing, targetPlatform, model string) (*ChannelModelPricing, bool) {
 	modelLower := strings.ToLower(strings.TrimSpace(model))
 	var wildcard *ChannelModelPricing
 	for i := range pricing {
 		p := &pricing[i]
+		if !channelModelPricingMatchesPlatform(p.Platform, targetPlatform) {
+			continue
+		}
 		for _, m := range p.Models {
 			mLower := strings.ToLower(strings.TrimSpace(m))
 			if mLower == modelLower {
 				cp := p.Clone()
-				return &cp
+				return &cp, true
 			}
 			if strings.HasSuffix(mLower, "*") && strings.HasPrefix(modelLower, strings.TrimSuffix(mLower, "*")) && wildcard == nil {
 				cp := p.Clone()
@@ -717,7 +801,14 @@ func findMatchingChannelModelPricing(pricing []ChannelModelPricing, model string
 			}
 		}
 	}
-	return wildcard
+	return wildcard, false
+}
+
+// findMatchingChannelModelPricing 在 pricing 切片中查找包含 modelLower 的条目（大小写不敏感精确匹配，支持通配符）。
+// 语义与 channelCache 中的 pricingByGroupModel 一致。
+func findMatchingChannelModelPricing(pricing []ChannelModelPricing, model string) *ChannelModelPricing {
+	matched, _ := findMatchingChannelModelPricingForPlatform(pricing, "", model)
+	return matched
 }
 
 func overrideAudioTierPrice(
