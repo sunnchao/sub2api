@@ -193,6 +193,37 @@ func TestPricingNeedsFallback(t *testing.T) {
 		{"interval with price", &ChannelModelPricing{
 			Intervals: []PricingInterval{{TierLabel: "1K", PerRequestPrice: testPtrFloat64(0.04)}},
 		}, false},
+		{"per_request with stale token prices only", &ChannelModelPricing{
+			BillingMode:     BillingModePerRequest,
+			InputPrice:      testPtrFloat64(7.5e-7),
+			OutputPrice:     testPtrFloat64(3.75e-6),
+			CacheWritePrice: testPtrFloat64(0),
+			CacheReadPrice:  testPtrFloat64(7.5e-8),
+			ImageInputPrice: testPtrFloat64(0),
+			Intervals:       []PricingInterval{{MinTokens: 0, InputPrice: testPtrFloat64(1e-6)}},
+		}, true},
+		{"image with stale token prices only", &ChannelModelPricing{
+			BillingMode:      BillingModeImage,
+			ImageOutputPrice: testPtrFloat64(4e-5),
+		}, true},
+		{"video with stale token prices only", &ChannelModelPricing{
+			BillingMode: BillingModeVideo,
+			InputPrice:  testPtrFloat64(1e-6),
+		}, true},
+		{"per_request with explicit per_request_price and stale token prices", &ChannelModelPricing{
+			BillingMode:     BillingModePerRequest,
+			InputPrice:      testPtrFloat64(7.5e-7),
+			PerRequestPrice: testPtrFloat64(0.08),
+		}, false},
+		{"per_request with interval per_request_price", &ChannelModelPricing{
+			BillingMode: BillingModePerRequest,
+			Intervals:   []PricingInterval{{TierLabel: "default", PerRequestPrice: testPtrFloat64(0.08)}},
+		}, false},
+		{"token with stale per_request_price only", &ChannelModelPricing{
+			BillingMode:     BillingModeToken,
+			PerRequestPrice: testPtrFloat64(0.16),
+			Intervals:       []PricingInterval{{TierLabel: "1K", PerRequestPrice: testPtrFloat64(0.04)}},
+		}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

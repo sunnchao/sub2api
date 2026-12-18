@@ -139,27 +139,52 @@ func fillGlobalPricingFallback(pricingService *PricingService, models []Supporte
 }
 
 // pricingNeedsFallback 判定一个 ChannelModelPricing 是否需要走全局回落。
-// 价格全部缺失（无 flat 字段且无任何带价 interval）即视为未配置。
+// 按计费模式仅检查该模式的有效价格字段，避免切换模式后残留的无关字段误判为“已配置定价”：
+//   - per_request / image / video：仅检查 PerRequestPrice 与 Intervals[].PerRequestPrice；
+//   - token：仅检查 token / 多模态价格字段与对应区间字段，忽略残留的 PerRequestPrice；
+//   - BillingMode 为空：兼容历史/未声明模式的构造，全字段检查。
 func pricingNeedsFallback(p *ChannelModelPricing) bool {
 	if p == nil {
 		return true
 	}
+	switch p.BillingMode {
+	case BillingModePerRequest, BillingModeImage, BillingModeVideo:
+		return !pricingHasRequestPrice(p)
+	case BillingModeToken:
+		return !pricingHasTokenPrice(p)
+	default:
+		return !pricingHasTokenPrice(p) && !pricingHasRequestPrice(p)
+	}
+}
+
+func pricingHasRequestPrice(p *ChannelModelPricing) bool {
+	if p.PerRequestPrice != nil {
+		return true
+	}
+	for _, iv := range p.Intervals {
+		if iv.PerRequestPrice != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func pricingHasTokenPrice(p *ChannelModelPricing) bool {
 	if p.InputPrice != nil || p.OutputPrice != nil ||
 		p.CacheWritePrice != nil || p.CacheWrite1hPrice != nil || p.CacheWrite12hPrice != nil || p.CacheReadPrice != nil ||
 		p.ImageInputPrice != nil || p.ImageOutputPrice != nil || p.ImageCacheReadPrice != nil ||
-		p.AudioInputPrice != nil || p.AudioOutputPrice != nil || p.PerRequestPrice != nil {
-		return false
+		p.AudioInputPrice != nil || p.AudioOutputPrice != nil {
+		return true
 	}
 	for _, iv := range p.Intervals {
 		if iv.InputPrice != nil || iv.OutputPrice != nil ||
 			iv.CacheWritePrice != nil || iv.CacheWrite1hPrice != nil || iv.CacheWrite12hPrice != nil || iv.CacheReadPrice != nil ||
 			iv.ImageInputPrice != nil || iv.ImageOutputPrice != nil || iv.ImageCacheReadPrice != nil ||
-			iv.AudioInputPrice != nil || iv.AudioOutputPrice != nil ||
-			iv.PerRequestPrice != nil {
-			return false
+			iv.AudioInputPrice != nil || iv.AudioOutputPrice != nil {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // synthesizePricingFromLiteLLM 把 LiteLLM 的定价数据转成 ChannelModelPricing 形态，

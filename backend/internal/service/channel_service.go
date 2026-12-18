@@ -894,47 +894,7 @@ func pricingEntryUsesBaseMultiplier(p *ChannelModelPricing) bool {
 }
 
 func pricingEntryHasExplicitPrice(p *ChannelModelPricing) bool {
-	values := []*float64{
-		p.InputPrice,
-		p.OutputPrice,
-		p.CacheWritePrice,
-		p.CacheWrite1hPrice,
-		p.CacheWrite12hPrice,
-		p.CacheReadPrice,
-		p.ImageInputPrice,
-		p.ImageOutputPrice,
-		p.ImageCacheReadPrice,
-		p.AudioInputPrice,
-		p.AudioOutputPrice,
-		p.PerRequestPrice,
-	}
-	for _, value := range values {
-		if value != nil {
-			return true
-		}
-	}
-	for _, interval := range p.Intervals {
-		intervalValues := []*float64{
-			interval.InputPrice,
-			interval.OutputPrice,
-			interval.CacheWritePrice,
-			interval.CacheWrite1hPrice,
-			interval.CacheWrite12hPrice,
-			interval.CacheReadPrice,
-			interval.ImageInputPrice,
-			interval.ImageOutputPrice,
-			interval.ImageCacheReadPrice,
-			interval.AudioInputPrice,
-			interval.AudioOutputPrice,
-			interval.PerRequestPrice,
-		}
-		for _, value := range intervalValues {
-			if value != nil {
-				return true
-			}
-		}
-	}
-	return false
+	return !pricingNeedsFallback(p)
 }
 
 // validatePricingBillingMode 校验计费模式配置：按次/图片模式必须配价格或区间，所有价格字段不能为负，区间至少有一个价格字段。

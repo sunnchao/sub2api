@@ -83,6 +83,41 @@ describe('PricingEntryCard time pricing visibility', () => {
     expect(entry.time_pricing.periods).toHaveLength(1)
     expect(entry.time_pricing.date_periods).toHaveLength(1)
   })
+
+  it('clears hidden token prices when switching from token to per_request and clears per_request_price when switching back', () => {
+    const tokenEntry = {
+      ...createEntry('token'),
+      input_price: '0.75',
+      output_price: '3.75',
+      cache_write_price: '0',
+      cache_read_price: '0.075',
+      image_input_price: '8',
+      image_output_price: '30',
+      fast_multiplier: '2',
+    }
+    const wrapper = shallowMount(PricingEntryCard, {
+      props: { entry: tokenEntry, enableTimePricing: true },
+    })
+
+    wrapper.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', 'per_request')
+    const switched = wrapper.emitted('update')?.[0]?.[0] as PricingFormEntry
+    expect(switched.billing_mode).toBe('per_request')
+    expect(switched.input_price).toBeNull()
+    expect(switched.output_price).toBeNull()
+    expect(switched.cache_write_price).toBeNull()
+    expect(switched.cache_read_price).toBeNull()
+    expect(switched.image_input_price).toBeNull()
+    expect(switched.image_output_price).toBeNull()
+    expect(switched.fast_multiplier).toBeNull()
+
+    const perReqWrapper = shallowMount(PricingEntryCard, {
+      props: { entry: { ...createEntry('per_request'), per_request_price: '0.16' } },
+    })
+    perReqWrapper.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', 'token')
+    const backToToken = perReqWrapper.emitted('update')?.[0]?.[0] as PricingFormEntry
+    expect(backToToken.billing_mode).toBe('token')
+    expect(backToToken.per_request_price).toBeNull()
+  })
 })
 
 describe('PricingEntryCard request multipliers', () => {

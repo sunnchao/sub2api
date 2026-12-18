@@ -2566,6 +2566,20 @@ func TestValidateGroupSellingPricingRules(t *testing.T) {
 			Platform: PlatformOpenAI, Models: []string{"gpt-5"}, BillingMode: BillingModeToken,
 		}},
 	}})).Reason)
+	require.Equal(t, "GROUP_SELLING_RULE_PRICE_REQUIRED", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ChannelModelPricing{{
+			Platform: PlatformOpenAI, Models: []string{"gpt-5"}, BillingMode: BillingModeToken,
+			PerRequestPrice: testPtrFloat64(0.16),
+		}},
+	}})).Reason, "token selling card with only stale per_request_price must not pass as explicitly priced")
+	require.Equal(t, "BILLING_MODE_MISSING_PRICE", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ChannelModelPricing{{
+			Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+			InputPrice: testPtrFloat64(7.5e-7), OutputPrice: testPtrFloat64(3.75e-6),
+		}},
+	}})).Reason, "per_request selling card without multiplier or per_request_price must be rejected even with stale token prices")
 	require.Equal(t, "INVALID_GROUP_SELLING_MULTIPLIER", infraerrors.FromError(validateGroupSellingPricingRules([]GroupSellingPricingRule{{
 		GroupIDs: []int64{10}, RateMultiplier: testPtrFloat64(0),
 	}})).Reason)

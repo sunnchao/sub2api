@@ -4,16 +4,19 @@ import {
   apiTimePricingToForm,
   createDefaultTimePricingForm,
   formIntervalsToAPI,
+  formPricingPricesToAPI,
   formReasoningEffortMultipliersToAPI,
   formTimePricingToAPI,
   fromDatetimeLocalValue,
   isDatePeriodExpired,
   isValidPositiveMultiplier,
+  switchPricingEntryBillingMode,
   toDatetimeLocalValue,
   validateIntervals,
   validateReasoningEffortMultipliers,
   validateTimePricing,
   type IntervalFormEntry,
+  type PricingFormEntry,
   type TimePricingDatePeriodFormEntry,
   type TimePricingFormEntry,
   type TimePricingPeriodFormEntry,
@@ -399,5 +402,97 @@ describe('date stage pricing', () => {
     expect(isDatePeriodExpired(pacific, 'America/Los_Angeles', new Date('2026-11-01T08:30:00Z'))).toBe(true)
     expect(isDatePeriodExpired(berlin, 'Europe/Berlin', new Date('2026-10-25T01:29:59Z'))).toBe(false)
     expect(isDatePeriodExpired(berlin, 'Europe/Berlin', new Date('2026-10-25T01:30:00Z'))).toBe(true)
+  })
+})
+
+describe('billing mode field sanitization', () => {
+  function makeEntry(overrides: Partial<PricingFormEntry> = {}): PricingFormEntry {
+    return {
+      models: ['gemini-3.8-flash-c'],
+      billing_mode: 'token',
+      rate_multiplier: '4',
+      input_price: '0.75',
+      output_price: '3.75',
+      cache_write_price: '0',
+      cache_write_1h_price: '1',
+      cache_write_12h_price: '2',
+      cache_read_price: '0.075',
+      fast_multiplier: '1.5',
+      flex_multiplier: '0.8',
+      ultrafast_multiplier: '2',
+      reasoning_effort_multipliers: { high: '1.5' },
+      image_input_price: '8',
+      image_output_price: '30',
+      image_cache_read_price: '2',
+      audio_input_price: '4',
+      audio_output_price: '16',
+      per_request_price: '0.08',
+      intervals: [],
+      time_pricing: createDefaultTimePricingForm(),
+      ...overrides,
+    }
+  }
+
+  it('clears token-only prices and multipliers when switching to per_request / image / video', () => {
+    const switched = switchPricingEntryBillingMode(makeEntry(), 'per_request')
+    expect(switched.billing_mode).toBe('per_request')
+    expect(switched.rate_multiplier).toBe('4')
+    expect(switched.reasoning_effort_multipliers).toEqual({ high: '1.5' })
+    expect(switched.input_price).toBeNull()
+    expect(switched.output_price).toBeNull()
+    expect(switched.cache_write_price).toBeNull()
+    expect(switched.cache_write_1h_price).toBeNull()
+    expect(switched.cache_write_12h_price).toBeNull()
+    expect(switched.cache_read_price).toBeNull()
+    expect(switched.image_input_price).toBeNull()
+    expect(switched.image_output_price).toBeNull()
+    expect(switched.image_cache_read_price).toBeNull()
+    expect(switched.audio_input_price).toBeNull()
+    expect(switched.audio_output_price).toBeNull()
+    expect(switched.fast_multiplier).toBeNull()
+    expect(switched.flex_multiplier).toBeNull()
+    expect(switched.ultrafast_multiplier).toBeNull()
+  })
+
+  it('clears per_request_price when switching back to token mode', () => {
+    const switched = switchPricingEntryBillingMode(makeEntry({ billing_mode: 'per_request', per_request_price: '0.16' }), 'token')
+    expect(switched.billing_mode).toBe('token')
+    expect(switched.per_request_price).toBeNull()
+  })
+
+  it('strips irrelevant mode fields when serializing entries and intervals to API', () => {
+    expect(formPricingPricesToAPI(makeEntry({ billing_mode: 'per_request', per_request_price: '0.08' }))).toEqual({
+      input_price: null,
+      output_price: null,
+      cache_write_price: null,
+      cache_write_1h_price: null,
+      cache_write_12h_price: null,
+      cache_read_price: null,
+      image_input_price: null,
+      image_output_price: null,
+      image_cache_read_price: null,
+      audio_input_price: null,
+      audio_output_price: null,
+      per_request_price: 0.08,
+    })
+
+    expect(formPricingPricesToAPI(makeEntry({ billing_mode: 'token', per_request_price: '0.08' }))).toMatchObject({
+      input_price: 7.5e-7,
+      output_price: 3.75e-6,
+      per_request_price: null,
+    })
+
+    const interval: IntervalFormEntry = {
+      min_tokens: 0, max_tokens: null, tier_label: '1K',
+      input_price: '5', output_price: '30', cache_write_price: null, cache_read_price: null,
+      input_multiplier: '2', output_multiplier: null, cache_write_multiplier: null, cache_read_multiplier: null,
+      per_request_price: '0.04', sort_order: 0,
+    }
+    expect(formIntervalsToAPI([interval], 'per_request')[0]).toMatchObject({
+      input_price: null, output_price: null, input_multiplier: null, per_request_price: 0.04,
+    })
+    expect(formIntervalsToAPI([interval], 'token')[0]).toMatchObject({
+      input_price: 5e-6, output_price: 3e-5, input_multiplier: 2, per_request_price: null,
+    })
   })
 })

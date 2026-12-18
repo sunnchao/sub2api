@@ -4291,9 +4291,9 @@ import {
   apiIntervalsToForm,
   createDefaultTimePricingForm,
   formIntervalsToAPI,
+  formPricingPricesToAPI,
   formReasoningEffortMultipliersToAPI,
   isValidPositiveMultiplier,
-  mTokToPerToken,
   perTokenToMTok,
   toNullableNumber,
   validateReasoningEffortMultipliers,
@@ -4425,25 +4425,14 @@ const groupPricingToAPI = (
       models: entry.models,
       billing_mode: entry.billing_mode,
       rate_multiplier: toNullableNumber(entry.rate_multiplier),
-      input_price: mTokToPerToken(entry.input_price),
-      output_price: mTokToPerToken(entry.output_price),
-      cache_write_price: mTokToPerToken(entry.cache_write_price),
-      cache_write_1h_price: mTokToPerToken(entry.cache_write_1h_price),
-      cache_write_12h_price: mTokToPerToken(entry.cache_write_12h_price),
-      cache_read_price: mTokToPerToken(entry.cache_read_price),
+      ...formPricingPricesToAPI(entry),
       reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(
         entry.reasoning_effort_multipliers,
       ),
-      image_input_price: mTokToPerToken(entry.image_input_price),
-      image_output_price: mTokToPerToken(entry.image_output_price),
-      image_cache_read_price: mTokToPerToken(entry.image_cache_read_price ?? null),
-      audio_input_price: mTokToPerToken(entry.audio_input_price ?? null),
-      audio_output_price: mTokToPerToken(entry.audio_output_price ?? null),
-      per_request_price: toNullableNumber(entry.per_request_price),
       intervals:
         entry.billing_mode === "token"
           ? []
-          : formIntervalsToAPI(entry.intervals || []),
+          : formIntervalsToAPI(entry.intervals || [], entry.billing_mode),
       time_pricing: null,
     }));
 

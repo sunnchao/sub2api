@@ -1644,3 +1644,92 @@ func TestResolve_GroupSellingPerModelRuleBeatsOneClickMultiplier(t *testing.T) {
 	require.True(t, res54.GroupSellingApplied)
 	require.InDelta(t, 3e-6, res54.BasePricing.InputPricePerToken, 1e-12)
 }
+
+func TestResolve_GroupSellingMultiplierIgnoresStaleCrossModePrices(t *testing.T) {
+	groupID := int64(106)
+	group := &Group{ID: groupID, Platform: PlatformComposite, RateMultiplier: 1}
+	repo := &mockChannelRepository{
+		listAllFn: func(context.Context) ([]Channel, error) {
+			return []Channel{{
+				ID: 3, Status: StatusActive, GroupIDs: []int64{groupID},
+				ModelPricing: []ChannelModelPricing{
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+						InputPrice: testPtrFloat64(7.5e-7), OutputPrice: testPtrFloat64(3.75e-6),
+						CacheWritePrice: testPtrFloat64(0), CacheReadPrice: testPtrFloat64(7.5e-8),
+						PerRequestPrice: testPtrFloat64(0.08),
+					},
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-4-hydrogen-c"}, BillingMode: BillingModePerRequest,
+						InputPrice: testPtrFloat64(1.5e-6), OutputPrice: testPtrFloat64(7.5e-6),
+						PerRequestPrice: testPtrFloat64(0.16),
+					},
+					{
+						Platform: PlatformGemini, Models: []string{"gemini-4-neon"}, BillingMode: BillingModeToken,
+						InputPrice: testPtrFloat64(3e-6), OutputPrice: testPtrFloat64(15e-6),
+					},
+				},
+				GroupSellingPricingRules: []GroupSellingPricingRule{{
+					ID: 82, Name: "gemini-x4", GroupIDs: []int64{groupID},
+					Pricing: []ChannelModelPricing{
+						{
+							// 历史切模式残留 token 价格、per_request_price 为空的按次倍率卡
+							Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+							RateMultiplier:  testPtrFloat64(4),
+							InputPrice:      testPtrFloat64(7.5e-7),
+							OutputPrice:     testPtrFloat64(3.75e-6),
+							CacheWritePrice: testPtrFloat64(0),
+							CacheReadPrice:  testPtrFloat64(7.5e-8),
+							ImageInputPrice: testPtrFloat64(0),
+						},
+						{
+							Platform: PlatformGemini, Models: []string{"gemini-4-hydrogen-c"}, BillingMode: BillingModePerRequest,
+							RateMultiplier: testPtrFloat64(4),
+							InputPrice:     testPtrFloat64(1.5e-6),
+							OutputPrice:    testPtrFloat64(7.5e-6),
+						},
+						{
+							// 反向：token 倍率卡残留 per_request_price 时也应回退到渠道 token 原价
+							Platform: PlatformGemini, Models: []string{"gemini-4-neon"}, BillingMode: BillingModeToken,
+							RateMultiplier:  testPtrFloat64(2),
+							PerRequestPrice: testPtrFloat64(0.15),
+						},
+					},
+				}},
+			}}, nil
+		},
+		getGroupPlatformsFn: func(context.Context, []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformComposite}, nil
+		},
+	}
+	channelService := NewChannelService(repo, nil, nil, nil, nil)
+	billingService := newTestBillingServiceForResolver()
+	resolver := NewModelPricingResolver(channelService, billingService)
+
+	flashCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:   WithResolvedTargetPlatform(context.Background(), PlatformGemini),
+		Model: "gemini-3.8-flash-c", GroupID: &groupID, Group: group,
+		RequestCount: 1, RateMultiplier: 1, Resolver: resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, flashCost.GroupSellingApplied)
+	require.InDelta(t, 0.32, flashCost.ActualCost, 1e-12, "must fall back to channel $0.08 * 4 instead of $0")
+
+	hydrogenCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:   WithResolvedTargetPlatform(context.Background(), PlatformGemini),
+		Model: "gemini-4-hydrogen-c", GroupID: &groupID, Group: group,
+		RequestCount: 1, RateMultiplier: 1, Resolver: resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, hydrogenCost.GroupSellingApplied)
+	require.InDelta(t, 0.64, hydrogenCost.ActualCost, 1e-12, "must fall back to channel $0.16 * 4 instead of $0")
+
+	neonCost, err := billingService.CalculateCostUnified(CostInput{
+		Ctx:   WithResolvedTargetPlatform(context.Background(), PlatformGemini),
+		Model: "gemini-4-neon", GroupID: &groupID, Group: group,
+		Tokens: UsageTokens{InputTokens: 1_000_000}, RateMultiplier: 1, Resolver: resolver,
+	})
+	require.NoError(t, err)
+	require.True(t, neonCost.GroupSellingApplied)
+	require.InDelta(t, 6.0, neonCost.ActualCost, 1e-12, "token multiplier card with stale per_request_price must fall back to channel token price")
+}

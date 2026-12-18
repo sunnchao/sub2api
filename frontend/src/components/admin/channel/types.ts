@@ -369,27 +369,93 @@ export function apiIntervalsToForm(intervals: PricingInterval[]): IntervalFormEn
   }))
 }
 
-export function formIntervalsToAPI(intervals: IntervalFormEntry[]): PricingInterval[] {
+export function switchPricingEntryBillingMode(
+  entry: PricingFormEntry,
+  nextMode: BillingMode,
+): PricingFormEntry {
+  const next: PricingFormEntry = {
+    ...entry,
+    billing_mode: nextMode,
+    intervals: [],
+    time_pricing: { ...entry.time_pricing, periods: [], date_periods: [] },
+  }
+  if (nextMode === 'token') {
+    next.per_request_price = null
+  } else {
+    next.input_price = null
+    next.output_price = null
+    next.cache_write_price = null
+    if ('cache_write_1h_price' in next) next.cache_write_1h_price = null
+    if ('cache_write_12h_price' in next) next.cache_write_12h_price = null
+    next.cache_read_price = null
+    next.image_input_price = null
+    next.image_output_price = null
+    if ('image_cache_read_price' in next) next.image_cache_read_price = null
+    if ('audio_input_price' in next) next.audio_input_price = null
+    if ('audio_output_price' in next) next.audio_output_price = null
+    if ('fast_multiplier' in next) next.fast_multiplier = null
+    if ('flex_multiplier' in next) next.flex_multiplier = null
+    if ('ultrafast_multiplier' in next) next.ultrafast_multiplier = null
+  }
+  return next
+}
+
+export function formPricingPricesToAPI(entry: PricingFormEntry) {
+  if (entry.billing_mode !== 'token') {
+    return {
+      input_price: null,
+      output_price: null,
+      cache_write_price: null,
+      cache_write_1h_price: null,
+      cache_write_12h_price: null,
+      cache_read_price: null,
+      image_input_price: null,
+      image_output_price: null,
+      image_cache_read_price: null,
+      audio_input_price: null,
+      audio_output_price: null,
+      per_request_price: toNullableNumber(entry.per_request_price),
+    }
+  }
+  return {
+    input_price: mTokToPerToken(entry.input_price),
+    output_price: mTokToPerToken(entry.output_price),
+    cache_write_price: mTokToPerToken(entry.cache_write_price),
+    cache_write_1h_price: mTokToPerToken(entry.cache_write_1h_price),
+    cache_write_12h_price: mTokToPerToken(entry.cache_write_12h_price),
+    cache_read_price: mTokToPerToken(entry.cache_read_price),
+    image_input_price: mTokToPerToken(entry.image_input_price),
+    image_output_price: mTokToPerToken(entry.image_output_price),
+    image_cache_read_price: mTokToPerToken(entry.image_cache_read_price ?? null),
+    audio_input_price: mTokToPerToken(entry.audio_input_price ?? null),
+    audio_output_price: mTokToPerToken(entry.audio_output_price ?? null),
+    per_request_price: null,
+  }
+}
+
+export function formIntervalsToAPI(intervals: IntervalFormEntry[], mode?: BillingMode): PricingInterval[] {
+  const tokenOnly = mode === 'token'
+  const requestOnly = mode != null && mode !== 'token'
   return (intervals || []).map(iv => ({
     min_tokens: iv.min_tokens,
     max_tokens: iv.max_tokens,
     tier_label: iv.tier_label,
-    input_price: mTokToPerToken(iv.input_price),
-    output_price: mTokToPerToken(iv.output_price),
-    cache_write_price: mTokToPerToken(iv.cache_write_price),
-    cache_write_1h_price: mTokToPerToken(iv.cache_write_1h_price),
-    cache_write_12h_price: mTokToPerToken(iv.cache_write_12h_price),
-    cache_read_price: mTokToPerToken(iv.cache_read_price),
-    image_input_price: mTokToPerToken(iv.image_input_price),
-    image_output_price: mTokToPerToken(iv.image_output_price),
-    image_cache_read_price: mTokToPerToken(iv.image_cache_read_price),
-    audio_input_price: mTokToPerToken(iv.audio_input_price),
-    audio_output_price: mTokToPerToken(iv.audio_output_price),
-    input_multiplier: toNullableNumber(iv.input_multiplier),
-    output_multiplier: toNullableNumber(iv.output_multiplier),
-    cache_write_multiplier: toNullableNumber(iv.cache_write_multiplier),
-    cache_read_multiplier: toNullableNumber(iv.cache_read_multiplier),
-    per_request_price: toNullableNumber(iv.per_request_price),
+    input_price: requestOnly ? null : mTokToPerToken(iv.input_price),
+    output_price: requestOnly ? null : mTokToPerToken(iv.output_price),
+    cache_write_price: requestOnly ? null : mTokToPerToken(iv.cache_write_price),
+    cache_write_1h_price: requestOnly ? null : mTokToPerToken(iv.cache_write_1h_price),
+    cache_write_12h_price: requestOnly ? null : mTokToPerToken(iv.cache_write_12h_price),
+    cache_read_price: requestOnly ? null : mTokToPerToken(iv.cache_read_price),
+    image_input_price: requestOnly ? null : mTokToPerToken(iv.image_input_price),
+    image_output_price: requestOnly ? null : mTokToPerToken(iv.image_output_price),
+    image_cache_read_price: requestOnly ? null : mTokToPerToken(iv.image_cache_read_price),
+    audio_input_price: requestOnly ? null : mTokToPerToken(iv.audio_input_price),
+    audio_output_price: requestOnly ? null : mTokToPerToken(iv.audio_output_price),
+    input_multiplier: requestOnly ? null : toNullableNumber(iv.input_multiplier),
+    output_multiplier: requestOnly ? null : toNullableNumber(iv.output_multiplier),
+    cache_write_multiplier: requestOnly ? null : toNullableNumber(iv.cache_write_multiplier),
+    cache_read_multiplier: requestOnly ? null : toNullableNumber(iv.cache_read_multiplier),
+    per_request_price: tokenOnly ? null : toNullableNumber(iv.per_request_price),
     sort_order: iv.sort_order
   }))
 }

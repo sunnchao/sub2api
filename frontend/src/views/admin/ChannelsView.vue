@@ -818,7 +818,7 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 import { adminAPI } from '@/api/admin'
 import type { Channel, ChannelModelPricing, CreateChannelRequest, UpdateChannelRequest, AccountStatsPricingRule, GroupSellingPricingRule } from '@/api/admin/channels'
 import type { PricingFormEntry } from '@/components/admin/channel/types'
-import { apiIntervalsToForm, apiTimePricingToForm, createDefaultTimePricingForm, findModelConflict, formIntervalsToAPI, formReasoningEffortMultipliersToAPI, formTimePricingToAPI, isValidPositiveMultiplier, mTokToPerToken, perTokenToMTok, validateIntervals, validateReasoningEffortMultipliers, validateTimePricing } from '@/components/admin/channel/types'
+import { apiIntervalsToForm, apiTimePricingToForm, createDefaultTimePricingForm, findModelConflict, formIntervalsToAPI, formPricingPricesToAPI, formReasoningEffortMultipliersToAPI, formTimePricingToAPI, isValidPositiveMultiplier, perTokenToMTok, toNullableNumber, validateIntervals, validateReasoningEffortMultipliers, validateTimePricing } from '@/components/admin/channel/types'
 import type { AdminGroup, GroupPlatform } from '@/types'
 import type { Column } from '@/components/common/types'
 import { platformTextClass, platformBadgeLightClass, platformLabel as catalogPlatformLabel } from '@/utils/platformColors'
@@ -1403,20 +1403,9 @@ function accountStatsRulesToAPI(): AccountStatsPricingRule[] {
             platform: section.platform,
             models: p.models,
             billing_mode: p.billing_mode,
-            input_price: mTokToPerToken(p.input_price),
-            output_price: mTokToPerToken(p.output_price),
-            cache_write_price: mTokToPerToken(p.cache_write_price),
-            cache_write_1h_price: mTokToPerToken(p.cache_write_1h_price),
-            cache_write_12h_price: mTokToPerToken(p.cache_write_12h_price),
-            cache_read_price: mTokToPerToken(p.cache_read_price),
+            ...formPricingPricesToAPI(p),
             reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(p.reasoning_effort_multipliers),
-            image_input_price: mTokToPerToken(p.image_input_price),
-            image_output_price: mTokToPerToken(p.image_output_price),
-            image_cache_read_price: mTokToPerToken(p.image_cache_read_price ?? null),
-            audio_input_price: mTokToPerToken(p.audio_input_price ?? null),
-            audio_output_price: mTokToPerToken(p.audio_output_price ?? null),
-            per_request_price: p.per_request_price != null && p.per_request_price !== '' ? Number(p.per_request_price) : null,
-            intervals: formIntervalsToAPI(p.intervals || []),
+            intervals: formIntervalsToAPI(p.intervals || [], p.billing_mode),
             time_pricing: null
           }))
       })
@@ -1445,23 +1434,11 @@ function groupSellingRulesToAPI(): GroupSellingPricingRule[] {
                 platform: section.platform,
                 models: p.models,
                 billing_mode: p.billing_mode,
-                rate_multiplier: p.rate_multiplier != null && p.rate_multiplier !== ''
-                  ? Number(p.rate_multiplier) : null,
-                input_price: mTokToPerToken(p.input_price),
-                output_price: mTokToPerToken(p.output_price),
-                cache_write_price: mTokToPerToken(p.cache_write_price),
-                cache_write_1h_price: mTokToPerToken(p.cache_write_1h_price),
-                cache_write_12h_price: mTokToPerToken(p.cache_write_12h_price),
-                cache_read_price: mTokToPerToken(p.cache_read_price),
+                rate_multiplier: toNullableNumber(p.rate_multiplier),
+                ...formPricingPricesToAPI(p),
                 reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(p.reasoning_effort_multipliers),
-                image_input_price: mTokToPerToken(p.image_input_price),
-                image_output_price: mTokToPerToken(p.image_output_price),
-                image_cache_read_price: mTokToPerToken(p.image_cache_read_price ?? null),
-                audio_input_price: mTokToPerToken(p.audio_input_price ?? null),
-                audio_output_price: mTokToPerToken(p.audio_output_price ?? null),
-                per_request_price: p.per_request_price != null && p.per_request_price !== '' ? Number(p.per_request_price) : null,
-                intervals: formIntervalsToAPI(p.intervals || []),
-                time_pricing: formTimePricingToAPI(p.time_pricing),
+                intervals: formIntervalsToAPI(p.intervals || [], p.billing_mode),
+                time_pricing: p.billing_mode === 'token' ? formTimePricingToAPI(p.time_pricing) : null,
               })),
       })
     }
@@ -1544,24 +1521,13 @@ function formToAPI(): { group_ids: number[], model_pricing: ChannelModelPricing[
         platform: section.platform,
         models: entry.models,
         billing_mode: entry.billing_mode,
-        input_price: mTokToPerToken(entry.input_price),
-        output_price: mTokToPerToken(entry.output_price),
-        cache_write_price: mTokToPerToken(entry.cache_write_price),
-        cache_write_1h_price: mTokToPerToken(entry.cache_write_1h_price),
-        cache_write_12h_price: mTokToPerToken(entry.cache_write_12h_price),
-        cache_read_price: mTokToPerToken(entry.cache_read_price),
-        fast_multiplier: entry.fast_multiplier != null && entry.fast_multiplier !== '' ? Number(entry.fast_multiplier) : null,
-        flex_multiplier: entry.flex_multiplier != null && entry.flex_multiplier !== '' ? Number(entry.flex_multiplier) : null,
-        ultrafast_multiplier: entry.ultrafast_multiplier != null && entry.ultrafast_multiplier !== '' ? Number(entry.ultrafast_multiplier) : null,
+        ...formPricingPricesToAPI(entry),
+        fast_multiplier: entry.billing_mode === 'token' ? toNullableNumber(entry.fast_multiplier) : null,
+        flex_multiplier: entry.billing_mode === 'token' ? toNullableNumber(entry.flex_multiplier) : null,
+        ultrafast_multiplier: entry.billing_mode === 'token' ? toNullableNumber(entry.ultrafast_multiplier) : null,
         reasoning_effort_multipliers: formReasoningEffortMultipliersToAPI(entry.reasoning_effort_multipliers),
-        image_input_price: mTokToPerToken(entry.image_input_price),
-        image_output_price: mTokToPerToken(entry.image_output_price),
-        image_cache_read_price: mTokToPerToken(entry.image_cache_read_price ?? null),
-        audio_input_price: mTokToPerToken(entry.audio_input_price ?? null),
-        audio_output_price: mTokToPerToken(entry.audio_output_price ?? null),
-        per_request_price: entry.per_request_price != null && entry.per_request_price !== '' ? Number(entry.per_request_price) : null,
-        intervals: formIntervalsToAPI(entry.intervals || []),
-        time_pricing: formTimePricingToAPI(entry.time_pricing)
+        intervals: formIntervalsToAPI(entry.intervals || [], entry.billing_mode),
+        time_pricing: entry.billing_mode === 'token' ? formTimePricingToAPI(entry.time_pricing) : null
       })
     }
   }

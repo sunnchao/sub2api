@@ -1939,3 +1939,88 @@ func TestListGroups_CompositeGroupMultipleSellingRulesAllDisplayed(t *testing.T)
 	require.InDelta(t, 4e-5, *minimax.Pricing.OutputPrice, 1e-12)
 	require.InDelta(t, 5e-6, *minimax.BasePricing.InputPrice, 1e-12)
 }
+
+func TestListGroups_GroupSellingPerRequestMultiplierIgnoresStaleTokenPrices(t *testing.T) {
+	const groupID = int64(106)
+	channels := []Channel{{
+		ID: 3, Name: "all", Status: StatusActive, GroupIDs: []int64{groupID},
+		ModelPricing: []ChannelModelPricing{
+			{
+				Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+				InputPrice: testPtrFloat64(7.5e-7), OutputPrice: testPtrFloat64(3.75e-6),
+				CacheWritePrice: testPtrFloat64(0), CacheReadPrice: testPtrFloat64(7.5e-8),
+				PerRequestPrice: testPtrFloat64(0.08),
+			},
+			{
+				Platform: PlatformGemini, Models: []string{"gemini-4-hydrogen-c"}, BillingMode: BillingModePerRequest,
+				InputPrice: testPtrFloat64(1.5e-6), OutputPrice: testPtrFloat64(7.5e-6),
+				PerRequestPrice: testPtrFloat64(0.16),
+			},
+		},
+		GroupSellingPricingRules: []GroupSellingPricingRule{{
+			ID: 82, Name: "", GroupIDs: []int64{groupID},
+			Pricing: []ChannelModelPricing{
+				{
+					Platform: PlatformGemini, Models: []string{"gemini-3.8-flash-c"}, BillingMode: BillingModePerRequest,
+					RateMultiplier:  testPtrFloat64(4),
+					InputPrice:      testPtrFloat64(7.5e-7),
+					OutputPrice:     testPtrFloat64(3.75e-6),
+					CacheWritePrice: testPtrFloat64(0),
+					CacheReadPrice:  testPtrFloat64(7.5e-8),
+					ImageInputPrice: testPtrFloat64(0),
+				},
+				{
+					Platform: PlatformGemini, Models: []string{"gemini-4-hydrogen-c"}, BillingMode: BillingModePerRequest,
+					RateMultiplier: testPtrFloat64(4),
+					InputPrice:     testPtrFloat64(1.5e-6),
+					OutputPrice:    testPtrFloat64(7.5e-6),
+				},
+			},
+		}},
+	}}
+	groups := []Group{{ID: groupID, Name: "token-plan", Platform: PlatformComposite, RateMultiplier: 1}}
+	accounts := []Account{{
+		ID: 2, Platform: PlatformGemini, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		GroupIDs: []int64{groupID},
+		Credentials: map[string]any{"model_mapping": map[string]any{
+			"gemini-3.8-flash-c":  "gemini-3.8-flash-c",
+			"gemini-4-hydrogen-c": "gemini-4-hydrogen-c",
+		}},
+	}}
+	repo := &mockChannelRepository{
+		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
+		getGroupPlatformsFn: func(ctx context.Context, _ []int64) (map[int64]string, error) {
+			return map[int64]string{groupID: PlatformComposite}, nil
+		},
+	}
+	cs := NewChannelService(repo, nil, nil, nil, nil)
+	bs := NewBillingService(&config.Config{}, newStubPricingServiceFromMap(nil))
+	svc := NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: plazaTestGroups(groups)}, &plazaAccountRepoStub{accounts: accounts}, nil, nil, bs, NewModelPricingResolver(cs, bs))
+
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	byName := plazaModelsByName(out[0].Models)
+
+	flashC := byName["gemini-3.8-flash-c"]
+	require.NotNil(t, flashC.GroupSellingPricing)
+	require.Equal(t, "multiplier", flashC.GroupSellingPricing.Mode)
+	require.InDelta(t, 4.0, flashC.GroupSellingPricing.RateMultiplier, 1e-12)
+	require.NotNil(t, flashC.BasePricing)
+	require.NotNil(t, flashC.BasePricing.PerRequestPrice)
+	require.InDelta(t, 0.08, *flashC.BasePricing.PerRequestPrice, 1e-12)
+	require.NotNil(t, flashC.Pricing)
+	require.NotNil(t, flashC.Pricing.PerRequestPrice)
+	require.InDelta(t, 0.32, *flashC.Pricing.PerRequestPrice, 1e-12)
+
+	hydrogenC := byName["gemini-4-hydrogen-c"]
+	require.NotNil(t, hydrogenC.GroupSellingPricing)
+	require.Equal(t, "multiplier", hydrogenC.GroupSellingPricing.Mode)
+	require.InDelta(t, 4.0, hydrogenC.GroupSellingPricing.RateMultiplier, 1e-12)
+	require.NotNil(t, hydrogenC.BasePricing)
+	require.NotNil(t, hydrogenC.BasePricing.PerRequestPrice)
+	require.InDelta(t, 0.16, *hydrogenC.BasePricing.PerRequestPrice, 1e-12)
+	require.NotNil(t, hydrogenC.Pricing)
+	require.NotNil(t, hydrogenC.Pricing.PerRequestPrice)
+	require.InDelta(t, 0.64, *hydrogenC.Pricing.PerRequestPrice, 1e-12)
+}
