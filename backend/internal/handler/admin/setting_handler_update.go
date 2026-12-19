@@ -337,6 +337,8 @@ type UpdateSettingsRequest struct {
 	PaymentAlipayForceQRCode *bool `json:"payment_alipay_force_qrcode"`
 	// Use Alipay face-to-face precreate and an app deep link on mobile clients.
 	PaymentAlipayMobilePrecreateDeepLink *bool `json:"payment_alipay_mobile_precreate_deep_link"`
+	// Require users to confirm pre-purchase recharge terms of service before placing orders.
+	PaymentRechargeTermsRequired *bool `json:"payment_recharge_terms_required"`
 
 	// Channel Monitor feature switch
 	ChannelMonitorEnabled                *bool   `json:"channel_monitor_enabled"`
@@ -2166,6 +2168,13 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	// Update payment configuration (integrated into system settings).
 	// Skip if no payment fields were provided (prevents accidental wipe).
 	if h.paymentConfigService != nil && hasPaymentFields(req) {
+		var prevRechargeTermsRequired *bool
+		if req.PaymentRechargeTermsRequired != nil {
+			if prevCfg, cfgErr := h.paymentConfigService.GetPaymentConfig(c.Request.Context()); cfgErr == nil && prevCfg != nil {
+				v := prevCfg.RechargeTermsRequired
+				prevRechargeTermsRequired = &v
+			}
+		}
 		paymentReq := service.UpdatePaymentConfigRequest{
 			Enabled:                       req.PaymentEnabled,
 			MinAmount:                     req.PaymentMinAmount,
@@ -2193,10 +2202,21 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			CancelRateLimitMode:           req.PaymentCancelRateLimitMode,
 			AlipayForceQRCode:             req.PaymentAlipayForceQRCode,
 			AlipayMobilePrecreateDeepLink: req.PaymentAlipayMobilePrecreateDeepLink,
+			RechargeTermsRequired:         req.PaymentRechargeTermsRequired,
 		}
 		if err := h.paymentConfigService.UpdatePaymentConfig(c.Request.Context(), paymentReq); err != nil {
 			response.ErrorFrom(c, err)
 			return
+		}
+		if req.PaymentRechargeTermsRequired != nil && (prevRechargeTermsRequired == nil || *prevRechargeTermsRequired != *req.PaymentRechargeTermsRequired) {
+			subject, _ := middleware.GetAuthSubjectFromContext(c)
+			role, _ := middleware.GetUserRoleFromContext(c)
+			slog.Info("settings updated",
+				"audit", true,
+				"user_id", subject.UserID,
+				"role", role,
+				"changed", []string{"payment_recharge_terms_required"},
+			)
 		}
 		// Refresh in-memory provider registry so config changes take effect immediately
 		if h.paymentService != nil {
@@ -2478,6 +2498,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		PaymentCancelRateLimitMode:                             updatedPaymentCfg.CancelRateLimitMode,
 		PaymentAlipayForceQRCode:                               updatedPaymentCfg.AlipayForceQRCode,
 		PaymentAlipayMobilePrecreateDeepLink:                   updatedPaymentCfg.AlipayMobilePrecreateDeepLink,
+		PaymentRechargeTermsRequired:                           updatedPaymentCfg.RechargeTermsRequired,
 
 		ChannelMonitorEnabled:                updatedSettings.ChannelMonitorEnabled,
 		ChannelMonitorMode:                   updatedSettings.ChannelMonitorMode,
@@ -2548,7 +2569,8 @@ func hasPaymentFields(req UpdateSettingsRequest) bool {
 		req.PaymentHelpText != nil || req.PaymentCancelRateLimitEnabled != nil ||
 		req.PaymentCancelRateLimitMax != nil || req.PaymentCancelRateLimitWindow != nil ||
 		req.PaymentCancelRateLimitUnit != nil || req.PaymentCancelRateLimitMode != nil ||
-		req.PaymentAlipayForceQRCode != nil || req.PaymentAlipayMobilePrecreateDeepLink != nil
+		req.PaymentAlipayForceQRCode != nil || req.PaymentAlipayMobilePrecreateDeepLink != nil ||
+		req.PaymentRechargeTermsRequired != nil
 }
 
 // ensureDingTalkSyncAttributes 在保存 settings 后，按 admin 配置的 (attr key, attr name)

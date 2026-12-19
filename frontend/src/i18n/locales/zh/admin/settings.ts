@@ -879,6 +879,8 @@ export default {
         alipayForceQRCodeHint: '启用后，移动端支付宝用户将统一使用二维码扫码支付，不再跳转至手机网站支付',
         alipayMobilePrecreateDeepLink: '支付宝移动端当面付唤起',
         alipayMobilePrecreateDeepLinkHint: '启用后，移动端官方支付宝订单调用当面付并尝试打开支付宝；失败时显示动态二维码。该设置优先于强制二维码支付',
+        rechargeTermsRequired: '购前充值服务条款确认',
+        rechargeTermsRequiredHint: '启用后，用户首次充值或购买订阅前需逐条确认服务条款，确认记录将持久化保存并在下单接口强制校验',
         helpText: '帮助文本',
         helpImageUrl: '帮助图片链接',
         redeemStore: {

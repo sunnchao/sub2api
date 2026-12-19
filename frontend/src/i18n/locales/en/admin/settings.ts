@@ -884,6 +884,8 @@ export default {
         alipayForceQRCodeHint: 'When enabled, mobile Alipay users always see a QR code instead of being redirected to the mobile payment page',
         alipayMobilePrecreateDeepLink: 'Mobile Alipay Precreate Handoff',
         alipayMobilePrecreateDeepLinkHint: 'Use official Alipay precreate on mobile, open the Alipay app, and show the dynamic QR only if handoff fails. This takes priority over Force Alipay QR Code',
+        rechargeTermsRequired: 'Pre-Purchase Recharge Terms Confirmation',
+        rechargeTermsRequiredHint: 'When enabled, users must confirm the recharge terms of service before their first purchase. Confirmations are persisted and enforced during order creation',
         helpText: 'Help Text',
         helpImageUrl: 'Help Image URL',
         redeemStore: {

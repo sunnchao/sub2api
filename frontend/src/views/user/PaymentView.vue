@@ -165,6 +165,50 @@
                 </p>
               </div>
             </div>
+            <div
+              v-if="rechargeTermsRequired"
+              data-testid="recharge-terms-entry"
+              class="card flex w-full cursor-pointer select-none items-center justify-between gap-3 p-4 text-left text-sm [-webkit-tap-highlight-color:transparent]"
+              @click="openRechargeTermsModal"
+            >
+              <span class="flex min-w-0 items-center gap-2.5">
+                <span
+                  :class="[
+                    'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+                    rechargeTermsConfirmed
+                      ? 'border-primary-600 bg-primary-600 text-white dark:border-primary-500 dark:bg-primary-500'
+                      : 'border-gray-300 bg-white dark:border-dark-600 dark:bg-dark-950',
+                  ]"
+                >
+                  <svg
+                    v-if="rechargeTermsConfirmed"
+                    class="h-3 w-3"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    stroke-width="3"
+                  >
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                </span>
+                <span class="text-gray-700 dark:text-gray-200">
+                  {{ rechargeTermsConfirmed ? t('payment.terms.inlineConfirmedPrefix') : t('payment.terms.inlinePromptPrefix') }}
+                  <span class="font-medium text-primary-600 dark:text-primary-400">
+                    {{ t('payment.terms.linkText', { siteName }) }}
+                  </span>
+                </span>
+              </span>
+              <span
+                :class="[
+                  'shrink-0',
+                  rechargeTermsConfirmed
+                    ? 'text-xs font-medium text-gray-500 dark:text-dark-400'
+                    : 'btn btn-secondary btn-sm pointer-events-none',
+                ]"
+              >
+                {{ rechargeTermsConfirmed ? t('payment.terms.actionView') : t('payment.terms.actionConfirm') }}
+              </span>
+            </div>
             <button :class="['btn w-full py-3 text-base font-medium', paymentButtonClass]" :disabled="!canSubmit || submitting" @click="handleSubmitRecharge">
               <span v-if="submitting" class="flex items-center justify-center gap-2">
                 <span class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
@@ -419,6 +463,50 @@
                   </div>
                 </div>
               </div>
+              <div
+                v-if="rechargeTermsRequired"
+                data-testid="recharge-terms-entry"
+                class="card flex w-full cursor-pointer select-none items-center justify-between gap-3 p-4 text-left text-sm [-webkit-tap-highlight-color:transparent]"
+                @click="openRechargeTermsModal"
+              >
+                <span class="flex min-w-0 items-center gap-2.5">
+                  <span
+                    :class="[
+                      'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+                      rechargeTermsConfirmed
+                        ? 'border-primary-600 bg-primary-600 text-white dark:border-primary-500 dark:bg-primary-500'
+                        : 'border-gray-300 bg-white dark:border-dark-600 dark:bg-dark-950',
+                    ]"
+                  >
+                    <svg
+                      v-if="rechargeTermsConfirmed"
+                      class="h-3 w-3"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      stroke-width="3"
+                    >
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </span>
+                  <span class="text-gray-700 dark:text-gray-200">
+                    {{ rechargeTermsConfirmed ? t('payment.terms.inlineConfirmedPrefix') : t('payment.terms.inlinePromptPrefix') }}
+                    <span class="font-medium text-primary-600 dark:text-primary-400">
+                      {{ t('payment.terms.linkText', { siteName }) }}
+                    </span>
+                  </span>
+                </span>
+                <span
+                  :class="[
+                    'shrink-0',
+                    rechargeTermsConfirmed
+                      ? 'text-xs font-medium text-gray-500 dark:text-dark-400'
+                      : 'btn btn-secondary btn-sm pointer-events-none',
+                  ]"
+                >
+                  {{ rechargeTermsConfirmed ? t('payment.terms.actionView') : t('payment.terms.actionConfirm') }}
+                </span>
+              </div>
               <button :class="['btn w-full py-3 text-base font-medium', paymentButtonClass]" :disabled="!canSubmitSubscription || submitting" @click="confirmSubscribe">
                 <span v-if="submitting" class="flex items-center justify-center gap-2">
                   <span class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
@@ -513,6 +601,14 @@
       @close="showRedeemStoreModal = false"
       @go-redeem="goToRedeemPage"
     />
+    <RechargeTermsModal
+      :show="showRechargeTermsModal"
+      :site-name="siteName"
+      :confirmed-at="rechargeTermsConfirmedAt"
+      :submitting="confirmingRechargeTerms"
+      @close="showRechargeTermsModal = false"
+      @confirm="handleConfirmRechargeTerms"
+    />
   </AppLayout>
 </template>
 
@@ -552,6 +648,7 @@ import {
 import { platformAccentBarClass, platformBadgeLightClass, platformBadgeClass, platformTextClass, platformLabel } from '@/utils/platformColors'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import PaymentStatusPanel from '@/components/payment/PaymentStatusPanel.vue'
+import RechargeTermsModal from '@/components/payment/RechargeTermsModal.vue'
 import RedeemStoreModal from '@/components/user/RedeemStoreModal.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { resolveRedeemStoreConfig } from '@/utils/redeemStore'
@@ -806,7 +903,39 @@ const checkout = ref<CheckoutInfoResponse>({
   methods: {}, global_min: 0, global_max: 0,
   plans: [], balance_disabled: false, balance_recharge_multiplier: 1, subscription_usd_to_cny_rate: 0, recharge_fee_rate: 0, help_text: '', help_image_url: '', stripe_publishable_key: '',
   recharge_bonus_tiers: [], recharge_bonus_mode: 'bonus', recharge_bonus_notice: '',
+  recharge_terms_required: false, recharge_terms_confirmed_at: '',
 })
+
+const siteName = computed(() => (appStore.cachedPublicSettings?.site_name || '').trim() || 'sub2api')
+const rechargeTermsRequired = computed(() => checkout.value.recharge_terms_required === true)
+const rechargeTermsConfirmedAt = computed(() => (checkout.value.recharge_terms_confirmed_at || '').trim())
+const rechargeTermsConfirmed = computed(() => rechargeTermsConfirmedAt.value.length > 0)
+const rechargeTermsSatisfied = computed(() => !rechargeTermsRequired.value || rechargeTermsConfirmed.value)
+const showRechargeTermsModal = ref(false)
+const confirmingRechargeTerms = ref(false)
+
+function openRechargeTermsModal() {
+  showRechargeTermsModal.value = true
+}
+
+async function handleConfirmRechargeTerms() {
+  if (confirmingRechargeTerms.value || rechargeTermsConfirmed.value) return
+  confirmingRechargeTerms.value = true
+  try {
+    const res = await paymentAPI.confirmPaymentTerms()
+    checkout.value = {
+      ...checkout.value,
+      recharge_terms_confirmed_at: res.data?.confirmed_at || new Date().toISOString(),
+    }
+    if (typeof appStore.showSuccess === 'function') {
+      appStore.showSuccess(t('payment.terms.confirmSuccess'))
+    }
+  } catch (err: unknown) {
+    appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', extractApiErrorMessage(err, t('common.error'))))
+  } finally {
+    confirmingRechargeTerms.value = false
+  }
+}
 
 const renderedHelpText = computed(() => DOMPurify.sanitize(
   marked.parse(checkout.value.help_text || '', { async: false, gfm: true, breaks: false }),
@@ -1005,6 +1134,7 @@ const canSubmit = computed(() =>
   validAmount.value > 0
     && amountFitsMethod(payBaseAmount.value, selectedMethod.value)
     && selectedLimit.value?.available !== false
+    && rechargeTermsSatisfied.value
 )
 
 const subPaymentAmount = computed(() => {
@@ -1065,6 +1195,7 @@ const subMethodOptions = computed<PaymentMethodOption[]>(() => {
 
 const canSubmitSubscription = computed(() => {
   if (!selectedPlan.value || selectedPlan.value.price <= 0) return false
+  if (!rechargeTermsSatisfied.value) return false
   if (isBalanceMethod.value) {
     return userBalance.value >= selectedPlan.value.price
   }
@@ -1215,7 +1346,7 @@ async function handleSubmitRecharge() {
 }
 
 async function confirmSubscribe() {
-  if (!selectedPlan.value || submitting.value) return
+  if (!selectedPlan.value || !canSubmitSubscription.value || submitting.value) return
   await createOrder(selectedPlan.value.price, 'subscription', selectedPlan.value.id)
 }
 
@@ -1391,7 +1522,16 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
   } catch (err: unknown) {
     const apiErr = err as Record<string, unknown>
-    if (apiErr.reason === 'TOO_MANY_PENDING') {
+    if (apiErr.reason === 'RECHARGE_TERMS_NOT_CONFIRMED') {
+      checkout.value = {
+        ...checkout.value,
+        recharge_terms_required: true,
+        recharge_terms_confirmed_at: '',
+      }
+      errorMessage.value = t('payment.errors.RECHARGE_TERMS_NOT_CONFIRMED')
+      errorHintMessage.value = ''
+      showRechargeTermsModal.value = true
+    } else if (apiErr.reason === 'TOO_MANY_PENDING') {
       const metadata = apiErr.metadata as Record<string, unknown> | undefined
       errorMessage.value = t('payment.errors.tooManyPending', { max: metadata?.max || '' })
       errorHintMessage.value = ''

@@ -45,6 +45,7 @@ export interface PaymentConfig {
   help_image_url: string
   help_text: string
   stripe_publishable_key: string
+  recharge_terms_required?: boolean
 }
 
 export interface MethodLimit {
@@ -90,6 +91,15 @@ export interface CheckoutInfoResponse {
   alipay_force_qrcode?: boolean
   /** When true, official Alipay mobile orders use precreate plus an Alipay app deep link */
   alipay_mobile_precreate_deep_link?: boolean
+  /** When true, users must confirm the pre-purchase recharge terms before placing an order */
+  recharge_terms_required?: boolean
+  /** RFC3339 timestamp when the current user confirmed the pre-purchase terms, empty if unconfirmed */
+  recharge_terms_confirmed_at?: string
+}
+
+export interface ConfirmPaymentTermsResult {
+  confirmed: boolean
+  confirmed_at: string
 }
 
 // ==================== Orders ====================

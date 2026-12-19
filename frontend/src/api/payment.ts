@@ -9,6 +9,7 @@ import type {
   SubscriptionPlan,
   MethodLimitsResponse,
   CheckoutInfoResponse,
+  ConfirmPaymentTermsResult,
   CreateOrderRequest,
   CreateOrderResult,
   PaymentOrder
@@ -37,6 +38,11 @@ export const paymentAPI = {
   /** Get all checkout page data in a single call */
   getCheckoutInfo() {
     return apiClient.get<CheckoutInfoResponse>('/payment/checkout-info')
+  },
+
+  /** Confirm pre-purchase recharge terms of service for the current user */
+  confirmPaymentTerms() {
+    return apiClient.post<ConfirmPaymentTermsResult>('/payment/terms/confirm')
   },
 
   /** Get payment method limits and fee rates */

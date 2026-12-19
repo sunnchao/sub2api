@@ -174,6 +174,20 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		planList = append(planList, cp)
 	}
 
+	var rechargeTermsConfirmedAt string
+	if cfg.RechargeTermsRequired && h.paymentService != nil {
+		if subject, ok := middleware2.GetAuthSubjectFromContext(c); ok && subject.UserID > 0 {
+			confirmedAt, err := h.paymentService.GetPaymentTermsConfirmedAt(ctx, subject.UserID)
+			if err != nil {
+				response.ErrorFrom(c, err)
+				return
+			}
+			if confirmedAt != nil {
+				rechargeTermsConfirmedAt = confirmedAt.UTC().Format(time.RFC3339)
+			}
+		}
+	}
+
 	response.Success(c, checkoutInfoResponse{
 		Methods:                       limitsResp.Methods,
 		GlobalMin:                     limitsResp.GlobalMin,
@@ -191,6 +205,8 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		StripePublishableKey:          cfg.StripePublishableKey,
 		AlipayForceQRCode:             cfg.AlipayForceQRCode,
 		AlipayMobilePrecreateDeepLink: alipayMobilePrecreateDeepLink,
+		RechargeTermsRequired:         cfg.RechargeTermsRequired,
+		RechargeTermsConfirmedAt:      rechargeTermsConfirmedAt,
 	})
 }
 
@@ -211,6 +227,36 @@ type checkoutInfoResponse struct {
 	StripePublishableKey          string                          `json:"stripe_publishable_key"`
 	AlipayForceQRCode             bool                            `json:"alipay_force_qrcode"`
 	AlipayMobilePrecreateDeepLink bool                            `json:"alipay_mobile_precreate_deep_link"`
+	RechargeTermsRequired         bool                            `json:"recharge_terms_required"`
+	RechargeTermsConfirmedAt      string                          `json:"recharge_terms_confirmed_at,omitempty"`
+}
+
+type confirmPaymentTermsResponse struct {
+	Confirmed   bool   `json:"confirmed"`
+	ConfirmedAt string `json:"confirmed_at"`
+}
+
+// ConfirmPaymentTerms records the authenticated user's pre-purchase terms confirmation.
+// POST /api/v1/payment/terms/confirm
+func (h *PaymentHandler) ConfirmPaymentTerms(c *gin.Context) {
+	subject, ok := requireAuth(c)
+	if !ok {
+		return
+	}
+	confirmedAt, err := h.paymentService.ConfirmPaymentTerms(
+		c.Request.Context(),
+		subject.UserID,
+		c.ClientIP(),
+		c.GetHeader("User-Agent"),
+	)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, confirmPaymentTermsResponse{
+		Confirmed:   true,
+		ConfirmedAt: confirmedAt.UTC().Format(time.RFC3339),
+	})
 }
 
 type checkoutPlan struct {

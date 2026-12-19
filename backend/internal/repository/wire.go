@@ -116,8 +116,10 @@ var ProviderSet = wire.NewSet(
 	// 每日签到与限时余额旁路表
 	NewExpiringBalanceRepository,
 	NewCheckinRepository,
+	NewPaymentTermsRepository,
 	wire.Bind(new(service.ExpiringBalanceRepository), new(*ExpiringBalanceRepo)),
 	wire.Bind(new(service.CheckinRepository), new(*CheckinRepo)),
+	wire.Bind(new(service.PaymentTermsRepository), new(*PaymentTermsRepo)),
 
 	// Cache implementations
 	NewGatewayCache,
