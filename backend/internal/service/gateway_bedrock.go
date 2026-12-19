@@ -423,6 +423,7 @@ func (s *GatewayService) handleBedrockNonStreamingResponseWithClientModel(
 	body = transformBedrockInvocationMetrics(body)
 
 	usage := parseClaudeUsageFromResponseBody(body)
+	MarkClaudeRefusalPayload(c, claudeAccountPlatform(account), body, usage)
 	body = rewriteAnthropicResponseModelBytes(body, targetClientModel)
 
 	c.Header("Content-Type", "application/json")
