@@ -36,6 +36,16 @@ describe('UpstreamRequestIdHeaderField', () => {
     expect(text).toContain('x-request-id')
   })
 
+  it('lists relay and official header examples for upstream relay accounts', () => {
+    const wrapper = mountField({ platform: 'antigravity', type: 'upstream' })
+    const text = wrapper.text()
+
+    expect(text).toContain('X-Client-Request-ID')
+    expect(text).toContain('X-Oneapi-Request-Id')
+    expect(text).toContain('admin.accounts.upstreamRequestIdHeaderHelp.official:Antigravity')
+    expect(text).toContain('x-goog-request-id')
+  })
+
   it('lists only the official header for accounts that connect to the platform directly', () => {
     const wrapper = mountField({ platform: 'anthropic', type: 'oauth' })
     const text = wrapper.text()

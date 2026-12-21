@@ -25,10 +25,10 @@ const OFFICIAL_REQUEST_ID_HEADERS: Record<string, { platform: string; header: st
   grok: { platform: 'Grok', header: 'xai-request-id' }
 }
 
-// 只有 API Key 接入可能指向第三方中继；OAuth / Bedrock / Service Account 都直连官方。
+// API Key 与 Upstream 类型可能指向第三方中继；OAuth / Bedrock / Service Account 默认直连官方。
 const examples = computed<HeaderExample[]>(() => {
   const items: HeaderExample[] = []
-  if (props.type === 'apikey') {
+  if (props.type === 'apikey' || props.type === 'upstream') {
     items.push({
       label: 'sub2api',
       header: 'X-Client-Request-ID',
