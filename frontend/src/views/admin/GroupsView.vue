@@ -5434,10 +5434,10 @@ type VideoPricingFormState = {
 };
 
 const imagePricingTiers = [
-  { key: "image_price_1k", label: "1K" },
-  { key: "image_price_2k", label: "2K" },
-  { key: "image_price_4k", label: "4K" },
-  { key: "image_price_8k", label: "8K" },
+  { key: "image_price_1k", label: "1K", optional: false },
+  { key: "image_price_2k", label: "2K", optional: false },
+  { key: "image_price_4k", label: "4K", optional: false },
+  { key: "image_price_8k", label: "8K", optional: true },
 ] as const;
 
 const videoPricingTiers = [
@@ -5489,16 +5489,21 @@ const buildImageFinalPricePreview = (form: ImagePricingFormState) => {
     ? normalizePreviewNumber(form.image_rate_multiplier, 1)
     : normalizePreviewNumber(form.rate_multiplier, 1);
   const multiplier = imageMultiplier;
-  return imagePricingTiers.map((tier) => {
+  return imagePricingTiers.flatMap((tier) => {
     const basePrice =
       parsePreviewPrice(form[tier.key]) ??
       getDefaultImagePreviewPrice(form.platform, tier.key);
-    return {
-      label: tier.label,
-      value: basePrice !== null
-        ? formatImagePricePreview(basePrice * multiplier)
-        : t("admin.groups.imagePricing.notConfigured"),
-    };
+    if (tier.optional && basePrice === null) {
+      return [];
+    }
+    return [
+      {
+        label: tier.label,
+        value: basePrice !== null
+          ? formatImagePricePreview(basePrice * multiplier)
+          : t("admin.groups.imagePricing.notConfigured"),
+      },
+    ];
   });
 };
 

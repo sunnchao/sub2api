@@ -19,6 +19,8 @@ func TestClassifyImageBillingTier(t *testing.T) {
 		{name: "explicit 4k portrait", size: "2160x3840", wantTier: "4K", wantOK: true},
 		{name: "explicit 8k landscape", size: "7680x4320", wantTier: "8K", wantOK: true},
 		{name: "explicit 8k portrait", size: "4320x7680", wantTier: "8K", wantOK: true},
+		{name: "explicit 8k square", size: "8192x8192", wantTier: "8K", wantOK: true},
+		{name: "long edge 8k wide", size: "10880x6120", wantTier: "8K", wantOK: true},
 		{name: "long edge 1k", size: "1024X768", wantTier: "1K", wantOK: true},
 		{name: "long edge 2k", size: "1280x768", wantTier: "2K", wantOK: true},
 		{name: "long edge 4k", size: "2560x1600", wantTier: "4K", wantOK: true},
