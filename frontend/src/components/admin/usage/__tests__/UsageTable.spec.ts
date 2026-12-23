@@ -34,6 +34,8 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
 
 const messages: Record<string, string> = {
   'usage.outputTps': 'Output TPS',
+  'usage.cacheRate': 'Cache Rate',
+  'usage.cacheRateHint': 'Cache read ÷ (Input + Cache creation + Cache read)',
   'admin.usage.userDeletedBadge': 'Deleted',
   'usage.costDetails': 'Cost Breakdown',
   'admin.usage.inputCost': 'Input Cost',
@@ -1431,5 +1433,120 @@ describe('UsageTable billing source column and cost tooltip', () => {
     const balTooltip = wrapper.get('[data-testid="cost-tooltip-billing-source"]')
     expect(balTooltip.text()).toContain('usage.billingSourceBalanceFull')
     expect(wrapper.text()).toContain('User billed')
+  })
+})
+
+describe('UsageTable cache rate column and token tooltip', () => {
+  const DataTableStubWithCacheRate = {
+    props: ['data', 'columns'],
+    template: `
+      <div>
+        <div class="headers">
+          <div v-for="col in columns" :key="col.key" :data-header="col.key">
+            <slot :name="'header-' + col.key" :column="col">{{ col.label }}</slot>
+          </div>
+        </div>
+        <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
+          <slot name="cell-tokens" :row="row" />
+          <slot name="cell-cache_rate" :row="row" />
+        </div>
+      </div>
+    `,
+  }
+
+  it('renders formatted cache rate with color tier, header hint, and N/A fallback', async () => {
+    const highHitRow = {
+      ...baseImageRow,
+      request_id: 'req-cache-high',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 100,
+      cache_creation_tokens: 100,
+      cache_read_tokens: 800,
+    }
+    const mediumHitRow = {
+      ...baseImageRow,
+      request_id: 'req-cache-medium',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 500,
+      cache_creation_tokens: 0,
+      cache_read_tokens: 500,
+    }
+    const lowHitRow = {
+      ...baseImageRow,
+      request_id: 'req-cache-low',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 800,
+      cache_creation_tokens: 0,
+      cache_read_tokens: 200,
+    }
+    const coldStartRow = {
+      ...baseImageRow,
+      request_id: 'req-cache-zero',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 50,
+      cache_creation_tokens: 2000,
+      cache_read_tokens: 0,
+    }
+    const imageRow = {
+      ...baseImageRow,
+      request_id: 'req-cache-image',
+      billing_mode: 'image',
+      image_count: 2,
+      input_tokens: 100,
+      cache_read_tokens: 400,
+    }
+    const emptyPromptRow = {
+      ...baseImageRow,
+      request_id: 'req-cache-empty',
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: 0,
+      cache_creation_tokens: 0,
+      cache_read_tokens: 0,
+    }
+
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [highHitRow, mediumHitRow, lowHitRow, coldStartRow, imageRow, emptyPromptRow],
+        loading: false,
+        columns: [
+          { key: 'tokens', label: 'Tokens' },
+          { key: 'cache_rate', label: 'Cache Rate' },
+        ],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStubWithCacheRate,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const headerSpan = wrapper.get('[data-header="cache_rate"] span')
+    expect(headerSpan.text()).toBe('Cache Rate')
+    expect(headerSpan.attributes('title')).toBe('Cache read ÷ (Input + Cache creation + Cache read)')
+
+    const cells = wrapper.findAll('[data-testid="cache-rate-cell"]')
+    expect(cells.map((c) => c.text())).toEqual(['80.0%', '50.0%', '20.0%', '0.0%', '-', '-'])
+    expect(cells[0].classes().join(' ')).toContain('text-emerald-600')
+    expect(cells[1].classes().join(' ')).toContain('text-sky-600')
+    expect(cells[2].classes().join(' ')).toContain('text-amber-600')
+    expect(cells[3].classes().join(' ')).toContain('text-gray-400')
+    expect(cells[4].attributes('title')).toBeUndefined()
+    expect(cells[5].attributes('title')).toBeUndefined()
+
+    // Token detail tooltip also includes cache rate for token-billed rows
+    await wrapper.get('[data-request-id="req-cache-high"] .group.relative').trigger('mouseenter')
+    await nextTick()
+    const tooltipText = wrapper.get('.fixed').text()
+    expect(tooltipText).toContain('Cache Rate')
+    expect(tooltipText).toContain('80.0%')
+    wrapper.unmount()
   })
 })

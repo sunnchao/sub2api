@@ -261,6 +261,23 @@
           </div>
         </template>
 
+        <template #header-cache_rate="{ column }">
+          <span :title="t('usage.cacheRateHint')" class="cursor-help underline decoration-dotted underline-offset-4">
+            {{ column.label }}
+          </span>
+        </template>
+
+        <template #cell-cache_rate="{ row }">
+          <span
+            data-testid="cache-rate-cell"
+            class="text-sm tabular-nums"
+            :class="cacheRateClass(row)"
+            :title="formatCacheRateTooltip(row)"
+          >
+            {{ formatUsageCacheRate(row) }}
+          </span>
+        </template>
+
         <template #cell-cost="{ row }">
           <div class="text-sm">
             <div class="flex items-center gap-1.5">
@@ -472,6 +489,10 @@
             <span class="text-gray-400">{{ t('usage.totalTokens') }}</span>
             <span class="font-semibold text-blue-400">{{ ((tokenTooltipData?.input_tokens || 0) + (tokenTooltipData?.output_tokens || 0) + (tokenTooltipData?.cache_creation_tokens || 0) + (tokenTooltipData?.cache_read_tokens || 0)).toLocaleString() }}</span>
           </div>
+          <div v-if="tokenTooltipData && getUsageCacheRateStats(tokenTooltipData)" class="flex items-center justify-between gap-6">
+            <span class="text-gray-400">{{ t('usage.cacheRate') }}</span>
+            <span class="font-semibold tabular-nums text-sky-400">{{ formatUsageCacheRate(tokenTooltipData) }}</span>
+          </div>
         </div>
         <div class="absolute right-full top-1/2 h-0 w-0 -translate-y-1/2 border-b-[6px] border-r-[6px] border-t-[6px] border-b-transparent border-r-gray-900 border-t-transparent dark:border-r-gray-800"></div>
       </div>
@@ -682,6 +703,12 @@ import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
 import { getUsageServiceTierLabel } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
+import {
+  CACHE_RATE_TEXT_CLASSES,
+  formatUsageCacheRate,
+  getUsageCacheRateStats,
+  usageCacheRateTier,
+} from '@/utils/usageCacheRate'
 import {
   LATENCY_BAR_CLASSES,
   LATENCY_BAR_FROM_CLASSES,
@@ -924,6 +951,23 @@ const getRequestTypeBadgeClass = (row: AdminUsageLog): string => {
 
 const formatUserAgent = (ua: string): string => {
   return ua
+}
+
+const cacheRateClass = (row: AdminUsageLog): string => {
+  const stats = getUsageCacheRateStats(row)
+  if (!stats) return 'text-gray-400 dark:text-gray-500'
+  return `font-medium ${CACHE_RATE_TEXT_CLASSES[usageCacheRateTier(stats.rate)]}`
+}
+
+const formatCacheRateTooltip = (row: AdminUsageLog): string | undefined => {
+  const stats = getUsageCacheRateStats(row)
+  if (!stats) return undefined
+  return t('usage.cacheRateDetail', {
+    cacheRead: stats.cacheReadTokens.toLocaleString(),
+    totalPrompt: stats.totalPromptTokens.toLocaleString(),
+    input: stats.inputTokens.toLocaleString(),
+    cacheCreation: stats.cacheCreationTokens.toLocaleString(),
+  })
 }
 
 // 超过 1 分钟简化为 "Xm Ys"，免去人工换算（超过 1 小时再进位为 "Xh Ym"）

@@ -34,6 +34,7 @@ const messages: Record<string, string> = {
   'admin.usage.failedToLoadUser': 'Failed to load user',
   'admin.usage.user': 'User',
   'admin.usage.username': 'Username',
+  'usage.cacheRate': 'Cache Rate',
 	'admin.usage.requestId': 'Request ID',
 	'admin.usage.upstreamRequestId': 'Upstream ID',
 	'usage.requestedModel': 'Requested model',
@@ -621,6 +622,45 @@ describe('admin UsageView request ID column visibility', () => {
       expect.arrayContaining([expect.objectContaining({ key: 'username' })]),
     )
   })
+
+  it('shows cache rate column by default and allows hiding it from column settings', async () => {
+    const wrapper = mount(UsageView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          UsageStatsCards: true,
+          UsageFilters: UsageFiltersStub,
+          UsageTable: UsageTableStub,
+          UsageExportProgress: true,
+          UsageCleanupDialog: true,
+          UserBalanceHistoryModal: true,
+          AuditLogModal: true,
+          Pagination: true,
+          Select: true,
+          DateRangePicker: true,
+          Icon: true,
+          TokenUsageTrend: true,
+          ModelDistributionChart: true,
+          GroupDistributionChart: true,
+          EndpointDistributionChart: true,
+          UserTokenRanking: true,
+        },
+      },
+    })
+    await wrapper.vm.$nextTick()
+
+    const usageTable = wrapper.findComponent(UsageTableStub)
+    expect(usageTable.props('columns')).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'cache_rate', label: 'Cache Rate' })]),
+    )
+
+    await wrapper.get('button[title="admin.users.columnSettings"]').trigger('click')
+    await wrapper.get('[data-testid="usage-column-toggle-cache_rate"]').trigger('click')
+
+    expect(usageTable.props('columns')).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'cache_rate' })]),
+    )
+  })
 })
 
 describe('admin UsageView handleUserClick', () => {
@@ -884,6 +924,8 @@ describe('admin UsageView Excel export', () => {
 		expect(multimodalHeaders.map(header => row[headers.indexOf(header)])).toEqual([
 			12, 4, 8, 15, 9, 0.0001, 0.00002, 0.0002, 0.0003, 0.0004,
 		])
+		expect(headers).toContain('Cache Rate')
+		expect(row[headers.indexOf('Cache Rate')]).toBe('0.0%')
 		expect(saveAs).toHaveBeenCalledTimes(1)
 	})
 

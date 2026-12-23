@@ -215,6 +215,7 @@ import ModelDistributionChart from '@/components/charts/ModelDistributionChart.v
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { baseCostDetail, accountBilledCost } from '@/utils/billingMode'
+import { formatUsageCacheRateForExport } from '@/utils/usageCacheRate'
 import type { AdminUsageLog, TrendDataPoint, ModelStat, GroupStat, EndpointStat, AdminUser } from '@/types'; import type { AdminUsageStatsResponse, AdminUsageQueryParams } from '@/api/admin/usage'
 
 const { t } = useI18n()
@@ -598,7 +599,7 @@ const exportToExcel = async () => {
       t('usage.inboundEndpoint'), t('usage.upstreamEndpoint'),
       t('usage.type'), t('usage.billingSource'), t('usage.subscriptionFilter'),
       t('admin.usage.inputTokens'), t('admin.usage.outputTokens'),
-      t('admin.usage.cacheReadTokens'), t('admin.usage.cacheCreationTokens'),
+      t('admin.usage.cacheReadTokens'), t('admin.usage.cacheCreationTokens'), t('usage.cacheRate'),
       t('usage.imageInputTokens'), t('usage.imageCacheReadTokens'), t('usage.imageOutputTokens'), t('usage.audioInputTokens'), t('usage.audioOutputTokens'),
       t('admin.usage.inputCost'), t('admin.usage.outputCost'),
       t('admin.usage.cacheReadCost'), t('admin.usage.cacheCreationCost'),
@@ -620,7 +621,7 @@ const exportToExcel = async () => {
         log.inbound_endpoint || '', log.upstream_endpoint || '', getRequestTypeLabel(log),
         log.billing_type === 1 ? t('usage.billingSourceSubscription') : t('usage.billingSourceBalance'),
         log.billing_type === 1 ? (log.subscription?.template_name?.trim() || log.group?.name?.trim() || '') : '',
-        log.input_tokens, log.output_tokens, log.cache_read_tokens, log.cache_creation_tokens,
+        log.input_tokens, log.output_tokens, log.cache_read_tokens, log.cache_creation_tokens, formatUsageCacheRateForExport(log),
         log.image_input_tokens ?? 0, log.image_cache_read_tokens ?? 0, log.image_output_tokens ?? 0, log.audio_input_tokens ?? 0, log.audio_output_tokens ?? 0,
         baseCostDetail(log, 'input_cost'), baseCostDetail(log, 'output_cost'),
         baseCostDetail(log, 'cache_read_cost'), baseCostDetail(log, 'cache_creation_cost'),
@@ -670,6 +671,7 @@ const allColumns = computed(() => [
   { key: 'billing_type', label: t('usage.billingSource'), sortable: false },
   { key: 'billing_mode', label: t('admin.usage.billingMode'), sortable: false },
   { key: 'tokens', label: t('usage.tokens'), sortable: false },
+  { key: 'cache_rate', label: t('usage.cacheRate'), sortable: false },
   { key: 'cost', label: t('usage.cost'), sortable: false },
   { key: 'latency', label: t('usage.latency'), sortable: false },
   { key: 'created_at', label: t('usage.time'), sortable: true },
