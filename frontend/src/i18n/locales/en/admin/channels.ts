@@ -305,7 +305,23 @@ export default {
          syncModelsSuccess: 'Synced {count} new model(s)',
          syncModelsAlreadyUpToDate: 'Models already up to date',
          syncModelsProviderUnavailable: 'The pricing catalog has no provider {provider}; configure prices manually or switch catalogs',
-         syncModelsError: 'Failed to sync models'
+         syncModelsError: 'Failed to sync models',
+         migratePlatform: 'Migrate to Another Channel',
+         migratePlatformTitle: 'Migrate Platform to Another Channel',
+         migratePlatformDesc: 'Move the {platform} platform configuration (associated groups, model pricing, model mapping, account stats pricing rules, group selling rules, and platform feature toggles) from "{source}" to the target channel. The platform will be removed from the current channel after migration.',
+         migratePlatformTargetLabel: 'Target Channel',
+         migratePlatformTargetPlaceholder: 'Select target channel',
+         migratePlatformNoTargetChannels: 'No other channels available',
+         migratePlatformAllTargetConflict: 'All other channels already have {platform} configured',
+         migratePlatformConflictTag: 'Platform exists',
+         migratePlatformTargetConflict: 'The target channel already has {platform} configured. Remove it from the target channel first or choose another channel.',
+         migratePlatformUnsavedHint: 'Migration uses the saved configuration of this channel. Click "Update" first if you have unsaved edits.',
+         migratePlatformCompositeHint: 'Composite groups still used by other platforms in the current channel will remain in the current channel; only this platform\'s pricing, mapping, and rules will be moved.',
+         migratePlatformConfirm: 'Confirm Migration',
+         migratePlatformMigrating: 'Migrating...',
+         migratePlatformSuccess: 'Migrated {platform} to "{target}"',
+         migratePlatformSuccessRetainedComposite: 'Migrated {platform} to "{target}" (shared composite groups remained in the source channel)',
+         migratePlatformError: 'Failed to migrate platform'
        }
      },
 

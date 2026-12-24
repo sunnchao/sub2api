@@ -140,6 +140,18 @@ export interface UpdateChannelRequest {
   group_selling_pricing_rules?: GroupSellingPricingRule[]
 }
 
+export interface MigrateChannelPlatformRequest {
+  platform: string
+  target_channel_id: number
+}
+
+export interface MigrateChannelPlatformResponse {
+  source_channel: Channel
+  target_channel: Channel
+  moved_group_ids: number[]
+  retained_composite_group_ids: number[]
+}
+
 interface PaginatedResponse<T> {
   items: T[]
   total: number
@@ -191,6 +203,20 @@ export async function create(req: CreateChannelRequest): Promise<Channel> {
  */
 export async function update(id: number, req: UpdateChannelRequest): Promise<Channel> {
   const { data } = await apiClient.put<Channel>(`/admin/channels/${id}`, req)
+  return data
+}
+
+/**
+ * Migrate a concrete platform's configuration from this channel to another channel
+ */
+export async function migratePlatform(
+  id: number,
+  req: MigrateChannelPlatformRequest
+): Promise<MigrateChannelPlatformResponse> {
+  const { data } = await apiClient.post<MigrateChannelPlatformResponse>(
+    `/admin/channels/${id}/migrate-platform`,
+    req
+  )
   return data
 }
 
@@ -278,6 +304,7 @@ const channelsAPI = {
   getById,
   create,
   update,
+  migratePlatform,
   remove,
   getModelDefaultPricing,
   syncPricingModels,

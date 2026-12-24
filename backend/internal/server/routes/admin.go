@@ -858,6 +858,7 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers, bodyMemo
 		channels.GET("/:id", h.Admin.Channel.GetByID)
 		channels.POST("", h.Admin.Channel.Create)
 		channels.PUT("/:id", h.Admin.Channel.Update)
+		channels.POST("/:id/migrate-platform", h.Admin.Channel.MigratePlatform)
 		channels.DELETE("/:id", h.Admin.Channel.Delete)
 	}
 }

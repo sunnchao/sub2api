@@ -389,13 +389,26 @@ func (c *Channel) IsResponseModelExposed() bool {
 func deepCopyFeaturesConfig(src map[string]any) map[string]any {
 	dst := make(map[string]any, len(src))
 	for k, v := range src {
-		if inner, ok := v.(map[string]any); ok {
-			dst[k] = deepCopyFeaturesConfig(inner)
-		} else {
-			dst[k] = v
-		}
+		dst[k] = deepCopyFeatureValue(v)
 	}
 	return dst
+}
+
+func deepCopyFeatureValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return deepCopyFeaturesConfig(val)
+	case []any:
+		cp := make([]any, len(val))
+		for i := range val {
+			cp[i] = deepCopyFeatureValue(val[i])
+		}
+		return cp
+	case []string:
+		return slices.Clone(val)
+	default:
+		return v
+	}
 }
 
 // ValidateIntervals 校验区间列表的合法性。

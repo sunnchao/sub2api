@@ -305,7 +305,23 @@ export default {
         syncModelsSuccess: '已同步 {count} 个新模型',
         syncModelsAlreadyUpToDate: '模型列表已是最新',
         syncModelsProviderUnavailable: '当前价格目录不包含 provider {provider}，请手动配置价格或更换价格目录',
-        syncModelsError: '同步模型失败'
+        syncModelsError: '同步模型失败',
+        migratePlatform: '迁移到其他渠道',
+        migratePlatformTitle: '迁移平台到其他渠道',
+        migratePlatformDesc: '将「{source}」中的 {platform} 平台配置（关联分组、模型定价、模型映射、账号统计定价规则、分组售价规则及平台特性开关）迁移到目标渠道，迁移成功后将从当前渠道移除该平台。',
+        migratePlatformTargetLabel: '目标渠道',
+        migratePlatformTargetPlaceholder: '选择目标渠道',
+        migratePlatformNoTargetChannels: '暂无其他可迁移的目标渠道',
+        migratePlatformAllTargetConflict: '所有其他渠道均已配置 {platform} 平台，暂无法迁移',
+        migratePlatformConflictTag: '已存在该平台',
+        migratePlatformTargetConflict: '目标渠道已配置 {platform} 平台，为避免覆盖请先清理目标渠道的该平台配置或选择其他渠道。',
+        migratePlatformUnsavedHint: '迁移基于当前渠道已保存的配置执行；如有未保存修改请先点击「更新」。',
+        migratePlatformCompositeHint: '组合分组若仍被当前渠道的其他平台使用，将保留在当前渠道，仅迁移该平台的定价、映射等配置。',
+        migratePlatformConfirm: '确认迁移',
+        migratePlatformMigrating: '迁移中...',
+        migratePlatformSuccess: '已将 {platform} 平台迁移至「{target}」',
+        migratePlatformSuccessRetainedComposite: '已将 {platform} 平台迁移至「{target}」（组合分组仍被当前渠道其他平台使用，已保留在原渠道）',
+        migratePlatformError: '迁移平台失败'
       }
     },
 

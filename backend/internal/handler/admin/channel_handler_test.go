@@ -976,3 +976,91 @@ func TestCheckModelsPricingStatus_UsesSharedBodyBudget(t *testing.T) {
 	require.Equal(t, http.StatusRequestEntityTooLarge, send(payload+strings.Repeat(" ", 128)).Code)
 	require.Equal(t, http.StatusOK, send(payload).Code)
 }
+
+type migrateHandlerChannelRepo struct {
+	service.ChannelRepository
+	channels       map[int64]*service.Channel
+	groupPlatforms map[int64]string
+}
+
+func (r *migrateHandlerChannelRepo) GetByID(_ context.Context, id int64) (*service.Channel, error) {
+	ch, ok := r.channels[id]
+	if !ok {
+		return nil, service.ErrChannelNotFound
+	}
+	return ch.Clone(), nil
+}
+
+func (r *migrateHandlerChannelRepo) GetGroupPlatforms(_ context.Context, _ []int64) (map[int64]string, error) {
+	return r.groupPlatforms, nil
+}
+
+func (r *migrateHandlerChannelRepo) UpdatePair(_ context.Context, first, second *service.Channel) error {
+	r.channels[first.ID] = first.Clone()
+	r.channels[second.ID] = second.Clone()
+	return nil
+}
+
+func (r *migrateHandlerChannelRepo) ListAll(_ context.Context) ([]service.Channel, error) {
+	out := make([]service.Channel, 0, len(r.channels))
+	for _, ch := range r.channels {
+		out = append(out, *ch.Clone())
+	}
+	return out, nil
+}
+
+func TestChannelHandler_MigratePlatform(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &migrateHandlerChannelRepo{
+		channels: map[int64]*service.Channel{
+			1: {ID: 1, Name: "Source", Status: service.StatusActive, GroupIDs: []int64{11, 22}},
+			2: {ID: 2, Name: "Target", Status: service.StatusActive, GroupIDs: []int64{33}},
+			3: {ID: 3, Name: "Conflict", Status: service.StatusActive, GroupIDs: []int64{12}},
+		},
+		groupPlatforms: map[int64]string{
+			11: service.PlatformAnthropic,
+			12: service.PlatformAnthropic,
+			22: service.PlatformOpenAI,
+			33: service.PlatformGemini,
+		},
+	}
+	h := NewChannelHandler(service.NewChannelService(repo, nil, nil, nil, nil), nil, nil)
+	router := gin.New()
+	router.POST("/channels/:id/migrate-platform", h.MigratePlatform)
+
+	// 1. Target conflict returns 409 Conflict.
+	conflictReq := httptest.NewRequest(
+		http.MethodPost,
+		"/channels/1/migrate-platform",
+		strings.NewReader(`{"platform":"anthropic","target_channel_id":3}`),
+	)
+	conflictReq.Header.Set("Content-Type", "application/json")
+	conflictRec := httptest.NewRecorder()
+	router.ServeHTTP(conflictRec, conflictReq)
+	require.Equal(t, http.StatusConflict, conflictRec.Code)
+
+	// 2. Valid migration returns 200 with updated source & target channels.
+	okReq := httptest.NewRequest(
+		http.MethodPost,
+		"/channels/1/migrate-platform",
+		strings.NewReader(`{"platform":"anthropic","target_channel_id":2}`),
+	)
+	okReq.Header.Set("Content-Type", "application/json")
+	okRec := httptest.NewRecorder()
+	router.ServeHTTP(okRec, okReq)
+	require.Equal(t, http.StatusOK, okRec.Code)
+
+	var resp struct {
+		Data struct {
+			SourceChannel             channelResponse `json:"source_channel"`
+			TargetChannel             channelResponse `json:"target_channel"`
+			MovedGroupIDs             []int64         `json:"moved_group_ids"`
+			RetainedCompositeGroupIDs []int64         `json:"retained_composite_group_ids"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(okRec.Body.Bytes(), &resp))
+	require.Equal(t, []int64{22}, resp.Data.SourceChannel.GroupIDs)
+	require.Equal(t, []int64{33, 11}, resp.Data.TargetChannel.GroupIDs)
+	require.Equal(t, []int64{11}, resp.Data.MovedGroupIDs)
+	require.Empty(t, resp.Data.RetainedCompositeGroupIDs)
+}

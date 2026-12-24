@@ -134,60 +134,101 @@ func (r *channelRepository) GetByID(ctx context.Context, id int64) (*service.Cha
 
 func (r *channelRepository) Update(ctx context.Context, channel *service.Channel) error {
 	return r.runInTx(ctx, func(tx *sql.Tx) error {
-		modelMappingJSON, err := marshalModelMapping(channel.ModelMapping)
-		if err != nil {
-			return err
+		return updateChannelTx(ctx, tx, channel)
+	})
+}
+
+// UpdatePair 在单个数据库事务中依次更新两个渠道（如平台迁移场景：先更新源渠道释放分组唯一约束，再更新目标渠道挂载分组）。
+func (r *channelRepository) UpdatePair(ctx context.Context, first, second *service.Channel) error {
+	return r.runInTx(ctx, func(tx *sql.Tx) error {
+		// 按 ID 升序加行锁，避免并发反向迁移产生死锁。
+		minID, maxID := first.ID, second.ID
+		if minID > maxID {
+			minID, maxID = maxID, minID
 		}
-		featuresConfigJSON, err := marshalFeaturesConfig(channel.FeaturesConfig)
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM channels WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, minID, maxID)
 		if err != nil {
-			return err
+			return fmt.Errorf("lock channels for update: %w", err)
 		}
-		result, err := tx.ExecContext(ctx,
-			`UPDATE channels SET name = $1, description = $2, status = $3, model_mapping = $4, billing_model_source = $5, restrict_models = $6, features = $7, features_config = $8, apply_pricing_to_account_stats = $9, updated_at = NOW()
-			 WHERE id = $10`,
-			channel.Name, channel.Description, channel.Status, modelMappingJSON, channel.BillingModelSource, channel.RestrictModels, channel.Features, featuresConfigJSON, channel.ApplyPricingToAccountStats, channel.ID,
-		)
-		if err != nil {
-			if isUniqueViolation(err) {
-				return service.ErrChannelExists
+		locked := 0
+		for rows.Next() {
+			var lockedID int64
+			if err := rows.Scan(&lockedID); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan locked channel id: %w", err)
 			}
-			return fmt.Errorf("update channel: %w", err)
+			locked++
 		}
-		rows, _ := result.RowsAffected()
-		if rows == 0 {
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("iterate locked channels: %w", err)
+		}
+		_ = rows.Close()
+		if locked < 2 {
 			return service.ErrChannelNotFound
 		}
 
-		// 更新分组关联
-		if channel.GroupIDs != nil {
-			if err := setGroupIDsTx(ctx, tx, channel.ID, channel.GroupIDs); err != nil {
-				return err
-			}
+		if err := updateChannelTx(ctx, tx, first); err != nil {
+			return err
 		}
-
-		// 更新模型定价
-		if channel.ModelPricing != nil {
-			if err := replaceModelPricingTx(ctx, tx, channel.ID, channel.ModelPricing); err != nil {
-				return err
-			}
-		}
-
-		// 更新账号统计定价规则
-		if channel.AccountStatsPricingRules != nil {
-			if err := replaceAccountStatsPricingRulesTx(ctx, tx, channel.ID, channel.AccountStatsPricingRules); err != nil {
-				return err
-			}
-		}
-
-		// 更新分组售价规则
-		if channel.GroupSellingPricingRules != nil {
-			if err := replaceGroupSellingPricingRulesTx(ctx, tx, channel.ID, channel.GroupSellingPricingRules); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return updateChannelTx(ctx, tx, second)
 	})
+}
+
+func updateChannelTx(ctx context.Context, tx *sql.Tx, channel *service.Channel) error {
+	modelMappingJSON, err := marshalModelMapping(channel.ModelMapping)
+	if err != nil {
+		return err
+	}
+	featuresConfigJSON, err := marshalFeaturesConfig(channel.FeaturesConfig)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx,
+		`UPDATE channels SET name = $1, description = $2, status = $3, model_mapping = $4, billing_model_source = $5, restrict_models = $6, features = $7, features_config = $8, apply_pricing_to_account_stats = $9, updated_at = NOW()
+		 WHERE id = $10`,
+		channel.Name, channel.Description, channel.Status, modelMappingJSON, channel.BillingModelSource, channel.RestrictModels, channel.Features, featuresConfigJSON, channel.ApplyPricingToAccountStats, channel.ID,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return service.ErrChannelExists
+		}
+		return fmt.Errorf("update channel: %w", err)
+	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return service.ErrChannelNotFound
+	}
+
+	// 更新分组关联
+	if channel.GroupIDs != nil {
+		if err := setGroupIDsTx(ctx, tx, channel.ID, channel.GroupIDs); err != nil {
+			return err
+		}
+	}
+
+	// 更新模型定价
+	if channel.ModelPricing != nil {
+		if err := replaceModelPricingTx(ctx, tx, channel.ID, channel.ModelPricing); err != nil {
+			return err
+		}
+	}
+
+	// 更新账号统计定价规则
+	if channel.AccountStatsPricingRules != nil {
+		if err := replaceAccountStatsPricingRulesTx(ctx, tx, channel.ID, channel.AccountStatsPricingRules); err != nil {
+			return err
+		}
+	}
+
+	// 更新分组售价规则
+	if channel.GroupSellingPricingRules != nil {
+		if err := replaceGroupSellingPricingRulesTx(ctx, tx, channel.ID, channel.GroupSellingPricingRules); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (r *channelRepository) Delete(ctx context.Context, id int64) error {

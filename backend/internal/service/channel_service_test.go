@@ -25,6 +25,7 @@ type mockChannelRepository struct {
 	createFn                   func(ctx context.Context, channel *Channel) error
 	getByIDFn                  func(ctx context.Context, id int64) (*Channel, error)
 	updateFn                   func(ctx context.Context, channel *Channel) error
+	updatePairFn               func(ctx context.Context, first, second *Channel) error
 	deleteFn                   func(ctx context.Context, id int64) error
 	listFn                     func(ctx context.Context, params pagination.PaginationParams, status, search string) ([]Channel, *pagination.PaginationResult, error)
 	existsByNameFn             func(ctx context.Context, name string) (bool, error)
@@ -57,6 +58,19 @@ func (m *mockChannelRepository) GetByID(ctx context.Context, id int64) (*Channel
 func (m *mockChannelRepository) Update(ctx context.Context, channel *Channel) error {
 	if m.updateFn != nil {
 		return m.updateFn(ctx, channel)
+	}
+	return nil
+}
+
+func (m *mockChannelRepository) UpdatePair(ctx context.Context, first, second *Channel) error {
+	if m.updatePairFn != nil {
+		return m.updatePairFn(ctx, first, second)
+	}
+	if m.updateFn != nil {
+		if err := m.updateFn(ctx, first); err != nil {
+			return err
+		}
+		return m.updateFn(ctx, second)
 	}
 	return nil
 }

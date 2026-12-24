@@ -32,6 +32,7 @@ type ChannelRepository interface {
 	Create(ctx context.Context, channel *Channel) error
 	GetByID(ctx context.Context, id int64) (*Channel, error)
 	Update(ctx context.Context, channel *Channel) error
+	UpdatePair(ctx context.Context, first, second *Channel) error
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, params pagination.PaginationParams, status, search string) ([]Channel, *pagination.PaginationResult, error)
 	ListAll(ctx context.Context) ([]Channel, error)

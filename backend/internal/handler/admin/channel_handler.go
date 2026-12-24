@@ -145,6 +145,18 @@ type groupSellingPricingRuleRequest struct {
 	Pricing        []channelModelPricingRequest `json:"pricing"`
 }
 
+type migrateChannelPlatformRequest struct {
+	Platform        string `json:"platform" binding:"required,max=50"`
+	TargetChannelID int64  `json:"target_channel_id" binding:"required,gt=0"`
+}
+
+type migrateChannelPlatformResponse struct {
+	SourceChannel             *channelResponse `json:"source_channel"`
+	TargetChannel             *channelResponse `json:"target_channel"`
+	MovedGroupIDs             []int64          `json:"moved_group_ids"`
+	RetainedCompositeGroupIDs []int64          `json:"retained_composite_group_ids"`
+}
+
 type channelResponse struct {
 	ID                         int64                             `json:"id"`
 	Name                       string                            `json:"name"`
@@ -737,6 +749,47 @@ func (h *ChannelHandler) Update(c *gin.Context) {
 	}
 
 	response.Success(c, channelToResponse(channel))
+}
+
+// MigratePlatform migrates a concrete platform's full configuration from one channel to another.
+// POST /api/v1/admin/channels/:id/migrate-platform
+func (h *ChannelHandler) MigratePlatform(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INVALID_CHANNEL_ID", "Invalid channel ID"))
+		return
+	}
+
+	var req migrateChannelPlatformRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("VALIDATION_ERROR", err.Error()))
+		return
+	}
+
+	result, err := h.channelService.MigratePlatform(c.Request.Context(), id, &service.MigrateChannelPlatformInput{
+		Platform:        req.Platform,
+		TargetChannelID: req.TargetChannelID,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	movedGroupIDs := result.MovedGroupIDs
+	if movedGroupIDs == nil {
+		movedGroupIDs = []int64{}
+	}
+	retainedCompositeGroupIDs := result.RetainedCompositeGroupIDs
+	if retainedCompositeGroupIDs == nil {
+		retainedCompositeGroupIDs = []int64{}
+	}
+
+	response.Success(c, migrateChannelPlatformResponse{
+		SourceChannel:             channelToResponse(result.SourceChannel),
+		TargetChannel:             channelToResponse(result.TargetChannel),
+		MovedGroupIDs:             movedGroupIDs,
+		RetainedCompositeGroupIDs: retainedCompositeGroupIDs,
+	})
 }
 
 // Delete handles deleting a channel

@@ -295,6 +295,30 @@
             v-show="section.enabled && activeTab === section.platform"
             class="space-y-4"
           >
+            <!-- Platform Actions Bar (edit mode, persisted platforms only) -->
+            <div
+              v-if="editingChannel && persistedPlatforms.has(section.platform)"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-2 dark:border-dark-600 dark:bg-dark-900/50"
+            >
+              <div class="flex items-center gap-2 text-xs">
+                <PlatformIcon :platform="section.platform" size="xs" :class="platformTextClass(section.platform)" />
+                <span class="font-medium" :class="platformTextClass(section.platform)">
+                  {{ t('admin.groups.platforms.' + section.platform, catalogPlatformLabel(section.platform)) }}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="channel-migrate-platform-btn"
+                :disabled="otherChannelsForMigration.length === 0"
+                :title="otherChannelsForMigration.length === 0 ? t('admin.channels.form.migratePlatformNoTargetChannels') : undefined"
+                class="inline-flex items-center gap-1.5 rounded-md border border-primary-300 bg-white px-2.5 py-1 text-xs font-medium text-primary-600 transition-colors hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-primary-700 dark:bg-dark-800 dark:text-primary-400 dark:hover:bg-primary-900/20"
+                @click="openMigratePlatformDialog(section.platform)"
+              >
+                <Icon name="swap" size="xs" />
+                <span>{{ t('admin.channels.form.migratePlatform') }}</span>
+              </button>
+            </div>
+
             <!-- Groups -->
             <div>
               <label class="input-label text-xs">
@@ -797,6 +821,102 @@
       </template>
     </BaseDialog>
 
+    <!-- Migrate Platform Dialog -->
+    <BaseDialog
+      :show="showMigrateDialog"
+      :title="t('admin.channels.form.migratePlatformTitle')"
+      width="normal"
+      @close="closeMigratePlatformDialog"
+    >
+      <div v-if="editingChannel && migratingPlatform" class="space-y-4">
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          {{
+            t('admin.channels.form.migratePlatformDesc', {
+              source: editingChannel.name,
+              platform: t('admin.groups.platforms.' + migratingPlatform, catalogPlatformLabel(migratingPlatform))
+            })
+          }}
+        </p>
+
+        <div>
+          <label class="input-label">
+            {{ t('admin.channels.form.migratePlatformTargetLabel') }} <span class="text-red-500">*</span>
+          </label>
+          <Select
+            v-model="migrateTargetChannelId"
+            data-testid="channel-migrate-target-select"
+            :options="migrateTargetOptions"
+            :placeholder="t('admin.channels.form.migratePlatformTargetPlaceholder')"
+            :disabled="migrating || migrateTargetOptions.length === 0"
+          />
+          <p
+            v-if="otherChannelsForMigration.length === 0"
+            class="mt-1.5 text-xs text-gray-500 dark:text-gray-400"
+          >
+            {{ t('admin.channels.form.migratePlatformNoTargetChannels') }}
+          </p>
+          <p
+            v-else-if="allMigrateTargetsConflicting"
+            class="mt-1.5 text-xs text-amber-600 dark:text-amber-400"
+          >
+            {{
+              t('admin.channels.form.migratePlatformAllTargetConflict', {
+                platform: t('admin.groups.platforms.' + migratingPlatform, catalogPlatformLabel(migratingPlatform))
+              })
+            }}
+          </p>
+          <p
+            v-else-if="selectedMigrateTargetHasConflict"
+            role="alert"
+            class="mt-1.5 text-xs text-red-500 dark:text-red-400"
+          >
+            {{
+              t('admin.channels.form.migratePlatformTargetConflict', {
+                platform: t('admin.groups.platforms.' + migratingPlatform, catalogPlatformLabel(migratingPlatform))
+              })
+            }}
+          </p>
+        </div>
+
+        <div
+          v-if="migratingPlatformHasCompositeGroup"
+          class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-300"
+        >
+          {{ t('admin.channels.form.migratePlatformCompositeHint') }}
+        </div>
+
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          {{ t('admin.channels.form.migratePlatformUnsavedHint') }}
+        </p>
+      </div>
+
+      <template #footer>
+        <div class="flex justify-end gap-3">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="migrating"
+            @click="closeMigratePlatformDialog"
+          >
+            {{ t('common.cancel', 'Cancel') }}
+          </button>
+          <button
+            type="button"
+            data-testid="channel-migrate-platform-confirm"
+            class="btn btn-primary"
+            :disabled="!canConfirmMigratePlatform"
+            @click="confirmMigratePlatform"
+          >
+            {{
+              migrating
+                ? t('admin.channels.form.migratePlatformMigrating')
+                : t('admin.channels.form.migratePlatformConfirm')
+            }}
+          </button>
+        </div>
+      </template>
+    </BaseDialog>
+
     <!-- Delete Confirmation -->
     <ConfirmDialog
       :show="showDeleteDialog"
@@ -841,6 +961,9 @@ import { useKeyedDebouncedSearch } from '@/composables/useKeyedDebouncedSearch'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+
+// features_config key storing the concrete platforms explicitly enabled for composite groups on this channel.
+const COMPOSITE_PLATFORMS_FEATURE_KEY = 'composite_platforms'
 
 // Web Search global enabled state (loaded once on mount)
 // Platforms that support the account-level Web Search emulation toggle
@@ -956,9 +1079,14 @@ const sortState = reactive({
 // Dialog state
 const showDialog = ref(false)
 const editingChannel = ref<Channel | null>(null)
+const persistedPlatforms = ref<Set<GroupPlatform>>(new Set())
 const submitting = ref(false)
 const showDeleteDialog = ref(false)
 const deletingChannel = ref<Channel | null>(null)
+const showMigrateDialog = ref(false)
+const migratingPlatform = ref<GroupPlatform | null>(null)
+const migrateTargetChannelId = ref<string>('')
+const migrating = ref(false)
 const activeTab = ref<string>('basic')
 
 // Groups
@@ -1033,6 +1161,109 @@ function getGroupsForPlatform(platform: GroupPlatform): AdminGroup[] {
 }
 
 // ── Group helpers ──
+const groupPlatformLookup = computed(() => {
+  const map = new Map<number, GroupPlatform>()
+  for (const g of allGroups.value) {
+    map.set(g.id, g.platform)
+  }
+  return map
+})
+
+function channelHasPlatformConflict(channel: Channel, platform: GroupPlatform): boolean {
+  const groupMap = groupPlatformLookup.value
+  let hasCompositeGroup = false
+  for (const gid of channel.group_ids || []) {
+    const p = groupMap.get(gid)
+    if (p === platform) return true
+    if (p === 'composite') hasCompositeGroup = true
+  }
+  for (const entry of channel.model_pricing || []) {
+    if ((entry.platform || 'anthropic') === platform) return true
+  }
+  const mapping = (channel.model_mapping || {})[platform]
+  if (mapping && Object.keys(mapping).length > 0) return true
+
+  for (const rule of channel.account_stats_pricing_rules || []) {
+    for (const gid of rule.group_ids || []) {
+      if (groupMap.get(gid) === platform) return true
+    }
+    if ((rule.pricing?.[0]?.platform || '') === platform) return true
+  }
+  for (const rule of channel.group_selling_pricing_rules || []) {
+    for (const gid of rule.group_ids || []) {
+      if (groupMap.get(gid) === platform) return true
+    }
+    if ((rule.pricing?.[0]?.platform || '') === platform) return true
+  }
+
+  if (hasCompositeGroup) {
+    const stored = parseStoredCompositePlatforms(channel)
+    if (stored && stored.size > 0) {
+      return stored.has(platform)
+    }
+    const fc = channel.features_config
+    const ws = fc?.web_search_emulation as Record<string, unknown> | undefined
+    if (ws?.[platform] === true) return true
+    const img = fc?.codex_image_generation_bridge as Record<string, unknown> | undefined
+    if (img?.[platform] === true) return true
+    const video = fc?.codex_video_read_bridge
+    if (platform === 'openai' && typeof video === 'boolean') return true
+    if (video && typeof video === 'object' && typeof (video as Record<string, unknown>)[platform] === 'boolean') return true
+    if (platform === 'anthropic' && fc?.bedrock_cc_compat === true) return true
+  }
+  return false
+}
+
+const otherChannelsForMigration = computed(() => {
+  if (!editingChannel.value) return []
+  return allChannelsForConflict.value.filter(ch => ch.id !== editingChannel.value!.id)
+})
+
+const migrateTargetOptions = computed(() => {
+  const platform = migratingPlatform.value
+  if (!platform) return []
+  return otherChannelsForMigration.value.map(ch => {
+    const hasConflict = channelHasPlatformConflict(ch, platform)
+    return {
+      value: String(ch.id),
+      label: hasConflict
+        ? `${ch.name} (${t('admin.channels.form.migratePlatformConflictTag')})`
+        : ch.name,
+      disabled: hasConflict
+    }
+  })
+})
+
+const allMigrateTargetsConflicting = computed(() =>
+  migrateTargetOptions.value.length > 0 && migrateTargetOptions.value.every(opt => opt.disabled)
+)
+
+const selectedMigrateTargetChannel = computed(() => {
+  const id = Number(migrateTargetChannelId.value)
+  if (!Number.isFinite(id) || id <= 0) return null
+  return otherChannelsForMigration.value.find(ch => ch.id === id) || null
+})
+
+const selectedMigrateTargetHasConflict = computed(() => {
+  if (!selectedMigrateTargetChannel.value || !migratingPlatform.value) return false
+  return channelHasPlatformConflict(selectedMigrateTargetChannel.value, migratingPlatform.value)
+})
+
+const migratingPlatformHasCompositeGroup = computed(() => {
+  if (!migratingPlatform.value) return false
+  const section = form.platforms.find(s => s.platform === migratingPlatform.value)
+  if (!section) return false
+  return section.group_ids.some(gid => groupPlatformLookup.value.get(gid) === 'composite')
+})
+
+const canConfirmMigratePlatform = computed(() =>
+  !migrating.value &&
+  !!editingChannel.value &&
+  !!migratingPlatform.value &&
+  !!selectedMigrateTargetChannel.value &&
+  !selectedMigrateTargetHasConflict.value
+)
+
 const groupToChannelMap = computed(() => {
   const map = new Map<number, Channel>()
   for (const ch of allChannelsForConflict.value) {
@@ -1463,8 +1694,12 @@ function distributeGroupSellingRulesToPlatforms(apiRules: GroupSellingPricingRul
       if (p) platforms.add(p)
     }
     const targetPlatform = platforms.size >= 1 ? [...platforms][0] : null
-    if (!targetPlatform) continue
-    const section = form.platforms.find(s => s.platform === targetPlatform)
+    let section = targetPlatform ? form.platforms.find(s => s.platform === targetPlatform) : undefined
+    if (!section && (apiRule.group_ids || []).some(gid => groupPlatformMap.get(gid) === 'composite')) {
+      section = form.platforms.find(
+        s => s.enabled && (apiRule.group_ids || []).some(gid => s.group_ids.includes(gid))
+      )
+    }
     if (!section) continue
     const formRule: FormGroupSellingRule = {
       name: apiRule.name || '',
@@ -1496,6 +1731,19 @@ function distributeGroupSellingRulesToPlatforms(apiRules: GroupSellingPricingRul
   }
 }
 
+function parseStoredCompositePlatforms(channel: Channel): Set<GroupPlatform> | null {
+  const raw = channel.features_config?.[COMPOSITE_PLATFORMS_FEATURE_KEY]
+  if (!Array.isArray(raw)) return null
+  const allowed = new Set<GroupPlatform>(compositePlatforms.value)
+  const result = new Set<GroupPlatform>()
+  for (const item of raw) {
+    if (typeof item === 'string' && allowed.has(item as GroupPlatform)) {
+      result.add(item as GroupPlatform)
+    }
+  }
+  return result
+}
+
 // ── Form ↔ API conversion ──
 function formToAPI(): { group_ids: number[], model_pricing: ChannelModelPricing[], model_mapping: Record<string, Record<string, string>>, features_config: Record<string, unknown> } {
   const group_ids: number[] = []
@@ -1505,6 +1753,10 @@ function formToAPI(): { group_ids: number[], model_pricing: ChannelModelPricing[
   const featuresConfig: Record<string, unknown> = editingChannel.value?.features_config
     ? { ...editingChannel.value.features_config }
     : {}
+  const groupPlatformMap = new Map<number, GroupPlatform>()
+  for (const g of allGroups.value) {
+    groupPlatformMap.set(g.id, g.platform)
+  }
 
   for (const section of form.platforms) {
     if (!section.enabled) continue
@@ -1533,6 +1785,19 @@ function formToAPI(): { group_ids: number[], model_pricing: ChannelModelPricing[
     }
   }
   const uniqueGroupIds = Array.from(new Set(group_ids))
+  const hasCompositeGroup = uniqueGroupIds.some(gid => groupPlatformMap.get(gid) === 'composite')
+  if (hasCompositeGroup) {
+    featuresConfig[COMPOSITE_PLATFORMS_FEATURE_KEY] = platformOrder.value.filter(platform =>
+      form.platforms.some(
+        section =>
+          section.enabled &&
+          section.platform === platform &&
+          section.group_ids.some(gid => groupPlatformMap.get(gid) === 'composite')
+      )
+    )
+  } else {
+    delete featuresConfig[COMPOSITE_PLATFORMS_FEATURE_KEY]
+  }
 
   // Collect web_search_emulation（whitelist platforms only: the UI is the single
   // source of truth, so every whitelisted section is written explicitly — false
@@ -1591,21 +1856,89 @@ function apiToForm(channel: Channel): PlatformSection[] {
     groupPlatformMap.set(g.id, g.platform)
   }
 
-  // Determine which platforms are active (from groups + pricing + mapping)
-  const activePlatforms = new Set<GroupPlatform>()
+  const concreteGroupPlatforms = new Set<GroupPlatform>()
+  let hasCompositeGroup = false
   for (const gid of channel.group_ids || []) {
     const p = groupPlatformMap.get(gid)
     if (p === 'composite') {
-      compositePlatforms.value.forEach(platform => activePlatforms.add(platform))
+      hasCompositeGroup = true
     } else if (p) {
-      activePlatforms.add(p)
+      concreteGroupPlatforms.add(p)
     }
   }
+
+  // Determine which platforms are active (concrete groups + pricing + mapping + rules + composite scope)
+  const activePlatforms = new Set<GroupPlatform>(concreteGroupPlatforms)
   for (const p of channel.model_pricing || []) {
-    if (p.platform) activePlatforms.add(p.platform as GroupPlatform)
+    activePlatforms.add((p.platform || 'anthropic') as GroupPlatform)
   }
   for (const p of Object.keys(channel.model_mapping || {})) {
     if (platformOrder.value.includes(p as GroupPlatform)) activePlatforms.add(p as GroupPlatform)
+  }
+  for (const rule of channel.account_stats_pricing_rules || []) {
+    for (const gid of rule.group_ids || []) {
+      const p = groupPlatformMap.get(gid)
+      if (p && p !== 'composite') activePlatforms.add(p)
+    }
+    for (const p of rule.pricing || []) {
+      if (p.platform) activePlatforms.add(p.platform as GroupPlatform)
+    }
+  }
+  for (const rule of channel.group_selling_pricing_rules || []) {
+    for (const gid of rule.group_ids || []) {
+      const p = groupPlatformMap.get(gid)
+      if (p && p !== 'composite') activePlatforms.add(p)
+    }
+    for (const p of rule.pricing || []) {
+      if (p.platform) activePlatforms.add(p.platform as GroupPlatform)
+    }
+  }
+
+  const storedCompositePlatforms = hasCompositeGroup ? parseStoredCompositePlatforms(channel) : null
+  const hasStoredCompositePlatforms = storedCompositePlatforms !== null && storedCompositePlatforms.size > 0
+  if (hasCompositeGroup) {
+    if (hasStoredCompositePlatforms) {
+      storedCompositePlatforms.forEach(platform => activePlatforms.add(platform))
+    } else {
+      // Legacy composite channel without stored composite_platforms: also recover platforms
+      // that have explicit platform-scoped feature toggles enabled.
+      const fc = channel.features_config
+      const wsEmulationCfg = fc?.web_search_emulation as Record<string, unknown> | undefined
+      if (wsEmulationCfg && typeof wsEmulationCfg === 'object') {
+        for (const [platform, enabled] of Object.entries(wsEmulationCfg)) {
+          if (enabled === true && platformOrder.value.includes(platform as GroupPlatform)) {
+            activePlatforms.add(platform as GroupPlatform)
+          }
+        }
+      }
+      const codexImgCfg = fc?.codex_image_generation_bridge as Record<string, unknown> | undefined
+      if (codexImgCfg && typeof codexImgCfg === 'object') {
+        for (const [platform, enabled] of Object.entries(codexImgCfg)) {
+          if (enabled === true && platformOrder.value.includes(platform as GroupPlatform)) {
+            activePlatforms.add(platform as GroupPlatform)
+          }
+        }
+      }
+      const rawCodexVideoCfg = fc?.codex_video_read_bridge
+      if (typeof rawCodexVideoCfg === 'boolean') {
+        if (platformOrder.value.includes('openai')) activePlatforms.add('openai')
+      } else if (rawCodexVideoCfg && typeof rawCodexVideoCfg === 'object') {
+        for (const [platform, value] of Object.entries(rawCodexVideoCfg as Record<string, unknown>)) {
+          if (typeof value === 'boolean' && platformOrder.value.includes(platform as GroupPlatform)) {
+            activePlatforms.add(platform as GroupPlatform)
+          }
+        }
+      }
+      if (fc?.bedrock_cc_compat === true && platformOrder.value.includes('anthropic')) {
+        activePlatforms.add('anthropic')
+      }
+
+      // Only expand to all composite platforms when a legacy channel has composite group(s)
+      // and zero platform-scoped data, so its composite group remains visible until saved.
+      if (activePlatforms.size === 0) {
+        compositePlatforms.value.forEach(platform => activePlatforms.add(platform))
+      }
+    }
   }
 
   // Build sections in platform order
@@ -1613,10 +1946,17 @@ function apiToForm(channel: Channel): PlatformSection[] {
   for (const platform of platformOrder.value) {
     if (!activePlatforms.has(platform)) continue
 
+    const hasOwnConcreteGroup = concreteGroupPlatforms.has(platform)
+    const includeCompositeGroups =
+      hasCompositeGroup &&
+      compositePlatforms.value.includes(platform) &&
+      (hasStoredCompositePlatforms
+        ? storedCompositePlatforms.has(platform) || !hasOwnConcreteGroup
+        : true)
+
     const groupIds = (channel.group_ids || []).filter(gid => {
       const groupPlatform = groupPlatformMap.get(gid)
-      return groupPlatform === platform ||
-        (groupPlatform === 'composite' && compositePlatforms.value.includes(platform))
+      return groupPlatform === platform || (groupPlatform === 'composite' && includeCompositeGroups)
     })
     const mapping = (channel.model_mapping || {})[platform] || {}
     const pricing = (channel.model_pricing || [])
@@ -1779,6 +2119,7 @@ function resetForm() {
 
 async function openCreateDialog() {
   editingChannel.value = null
+  persistedPlatforms.value = new Set()
   resetForm()
   await Promise.all([loadGroups(), loadAllChannelsForConflict()])
   showDialog.value = true
@@ -1795,7 +2136,9 @@ async function openEditDialog(channel: Channel) {
   form.apply_pricing_to_account_stats = channel.apply_pricing_to_account_stats || false
   // Must load groups first so apiToForm can map groupID → platform
   await Promise.all([loadGroups(), loadAllChannelsForConflict()])
-  form.platforms = apiToForm(channel)
+  const sections = apiToForm(channel)
+  form.platforms = sections
+  persistedPlatforms.value = new Set(sections.map(s => s.platform))
 
   // Distribute channel-level rules into per-platform sections
   distributeRulesToPlatforms(channel.account_stats_pricing_rules || [])
@@ -1805,6 +2148,106 @@ async function openEditDialog(channel: Channel) {
   await populateRuleAccountNameCache()
 
   showDialog.value = true
+}
+
+function openMigratePlatformDialog(platform: GroupPlatform) {
+  if (!editingChannel.value) return
+  migratingPlatform.value = platform
+  const firstAvailable = otherChannelsForMigration.value.find(
+    ch => !channelHasPlatformConflict(ch, platform)
+  )
+  migrateTargetChannelId.value = firstAvailable ? String(firstAvailable.id) : ''
+  showMigrateDialog.value = true
+}
+
+function closeMigratePlatformDialog() {
+  if (migrating.value) return
+  showMigrateDialog.value = false
+  migratingPlatform.value = null
+  migrateTargetChannelId.value = ''
+}
+
+function upsertChannelInList(list: Channel[], updated: Channel) {
+  const idx = list.findIndex(c => c.id === updated.id)
+  if (idx !== -1) {
+    list.splice(idx, 1, updated)
+  }
+}
+
+async function confirmMigratePlatform() {
+  if (!canConfirmMigratePlatform.value || !editingChannel.value || !migratingPlatform.value || !selectedMigrateTargetChannel.value) {
+    return
+  }
+  const sourceId = editingChannel.value.id
+  const platform = migratingPlatform.value
+  const targetChannel = selectedMigrateTargetChannel.value
+  const platformLabel = t('admin.groups.platforms.' + platform, catalogPlatformLabel(platform))
+
+  migrating.value = true
+  try {
+    const res = await adminAPI.channels.migratePlatform(sourceId, {
+      platform,
+      target_channel_id: targetChannel.id
+    })
+
+    if (res.source_channel) {
+      upsertChannelInList(channels.value, res.source_channel)
+      upsertChannelInList(allChannelsForConflict.value, res.source_channel)
+      editingChannel.value = res.source_channel
+      persistedPlatforms.value = new Set(apiToForm(res.source_channel).map(s => s.platform))
+    }
+    if (res.target_channel) {
+      upsertChannelInList(channels.value, res.target_channel)
+      upsertChannelInList(allChannelsForConflict.value, res.target_channel)
+    }
+
+    // Remove the migrated platform section from the open edit form without discarding edits on other tabs.
+    const sectionIdx = form.platforms.findIndex(s => s.platform === platform)
+    if (sectionIdx !== -1) {
+      form.platforms.splice(sectionIdx, 1)
+    }
+    if (res.moved_group_ids && res.moved_group_ids.length > 0) {
+      const movedSet = new Set(res.moved_group_ids)
+      for (const section of form.platforms) {
+        section.group_ids = section.group_ids.filter(gid => !movedSet.has(gid))
+      }
+    }
+    if (activeTab.value === platform) {
+      activeTab.value = 'basic'
+    }
+    ruleAccountSearchRunner.clearAll()
+    clearAllRuleAccountSearchState()
+
+    showMigrateDialog.value = false
+    migratingPlatform.value = null
+    migrateTargetChannelId.value = ''
+
+    const targetName = res.target_channel?.name || targetChannel.name
+    if (res.retained_composite_group_ids && res.retained_composite_group_ids.length > 0) {
+      appStore.showSuccess(
+        t('admin.channels.form.migratePlatformSuccessRetainedComposite', {
+          platform: platformLabel,
+          target: targetName
+        })
+      )
+    } else {
+      appStore.showSuccess(
+        t('admin.channels.form.migratePlatformSuccess', {
+          platform: platformLabel,
+          target: targetName
+        })
+      )
+    }
+
+    migrating.value = false
+    await Promise.all([loadChannels(), loadAllChannelsForConflict()])
+  } catch (error: unknown) {
+    appStore.showError(
+      extractApiErrorMessage(error, t('admin.channels.form.migratePlatformError'))
+    )
+  } finally {
+    migrating.value = false
+  }
 }
 
 /** Distribute flat channel-level rules into the matching platform section based on group_ids */
@@ -1889,7 +2332,11 @@ async function populateRuleAccountNameCache() {
 
 function closeDialog() {
   showDialog.value = false
+  showMigrateDialog.value = false
+  migratingPlatform.value = null
+  migrateTargetChannelId.value = ''
   editingChannel.value = null
+  persistedPlatforms.value = new Set()
   resetForm()
 }
 
@@ -2107,7 +2554,13 @@ async function handleSubmit() {
         account_stats_pricing_rules: accountStatsRulesToAPI(),
         group_selling_pricing_rules: groupSellingRulesToAPI()
       }
-      await adminAPI.channels.update(editingChannel.value.id, req)
+      const updated = await adminAPI.channels.update(editingChannel.value.id, req)
+      if (updated && typeof updated.id === 'number') {
+        const idx = channels.value.findIndex(c => c.id === updated.id)
+        if (idx !== -1) {
+          channels.value.splice(idx, 1, updated)
+        }
+      }
       appStore.showSuccess(t('admin.channels.updateSuccess', 'Channel updated'))
     } else {
       const req: CreateChannelRequest = {
@@ -2127,7 +2580,8 @@ async function handleSubmit() {
       appStore.showSuccess(t('admin.channels.createSuccess', 'Channel created'))
     }
     closeDialog()
-    loadChannels()
+    submitting.value = false
+    await loadChannels()
   } catch (error: unknown) {
     appStore.showError(extractApiErrorMessage(error, editingChannel.value
       ? t('admin.channels.updateError', 'Failed to update channel')
