@@ -130,19 +130,33 @@
     </div>
 
     <!-- 删除确认：吊销凭据需验证当前密码，防止被窃会话静默移除 Passkey -->
-    <div v-if="deleteTarget" class="fixed inset-0 z-50 overflow-y-auto">
-      <div class="flex min-h-full items-center justify-center p-4">
-        <div class="fixed inset-0 bg-black/50 transition-opacity" @click="closeDeleteDialog"></div>
-        <div
-          class="relative w-full max-w-md transform rounded-xl bg-white p-6 shadow-xl transition-all dark:bg-dark-800"
-        >
-          <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+    <div
+      v-if="deleteTarget"
+      class="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      @click.self="closeDeleteDialog"
+    >
+      <div class="modal-content max-w-md" @click.stop>
+        <div class="modal-header">
+          <h3 class="modal-title">
             {{ t('profile.passkey.deleteTitle') }}
           </h3>
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            {{ t('profile.passkey.deleteConfirm', { name: deleteTarget.name }) }}
-          </p>
-          <form class="mt-4 space-y-4" @submit.prevent="confirmDelete">
+          <button
+            type="button"
+            class="-mr-2 shrink-0 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300"
+            :disabled="busy"
+            :aria-label="t('common.close')"
+            @click="closeDeleteDialog"
+          >
+            <Icon name="x" size="md" />
+          </button>
+        </div>
+        <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="confirmDelete">
+          <div class="modal-body space-y-4">
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+              {{ t('profile.passkey.deleteConfirm', { name: deleteTarget.name }) }}
+            </p>
             <div>
               <label for="passkey-delete-password" class="input-label">{{
                 t('profile.currentPassword')
@@ -157,20 +171,20 @@
                 autofocus
               />
             </div>
-            <div class="flex justify-end gap-3">
-              <button type="button" class="btn btn-secondary" :disabled="busy" @click="closeDeleteDialog">
-                {{ t('common.cancel') }}
-              </button>
-              <button
-                type="submit"
-                class="btn btn-danger"
-                :disabled="busy || deletePassword.length === 0"
-              >
-                {{ busy ? t('common.processing') : t('common.delete') }}
-              </button>
-            </div>
-          </form>
-        </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" :disabled="busy" @click="closeDeleteDialog">
+              {{ t('common.cancel') }}
+            </button>
+            <button
+              type="submit"
+              class="btn btn-danger"
+              :disabled="busy || deletePassword.length === 0"
+            >
+              {{ busy ? t('common.processing') : t('common.delete') }}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>

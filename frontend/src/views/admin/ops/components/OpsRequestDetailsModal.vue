@@ -186,7 +186,13 @@ function accountLabel(row: OpsRequestDetail): string {
 </script>
 
 <template>
-  <BaseDialog :show="modelValue" :title="props.preset.title || t('admin.ops.requestDetails.title')" width="full" @close="close">
+  <BaseDialog
+    :show="modelValue"
+    :title="props.preset.title || t('admin.ops.requestDetails.title')"
+    width="full"
+    :full-height="true"
+    @close="close"
+  >
     <template #default>
       <div class="flex h-full min-h-0 flex-col">
         <div class="mb-4 flex flex-shrink-0 items-center justify-between">
@@ -359,6 +365,11 @@ function accountLabel(row: OpsRequestDetail): string {
           </div>
         </div>
       </div>
+    </template>
+    <template #footer>
+      <button type="button" class="btn btn-secondary btn-sm" @click="close">
+        {{ t('common.close') }}
+      </button>
     </template>
   </BaseDialog>
 </template>

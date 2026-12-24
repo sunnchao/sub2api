@@ -24,7 +24,7 @@ async function openGroup() {
   const wrapper = mount(GroupRateMultipliersModal, {
     props: { show: false, group: group(1) },
     global: { stubs: {
-      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' },
+      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
       Icon: true, PlatformIcon: true, Pagination: true
     } }
   })

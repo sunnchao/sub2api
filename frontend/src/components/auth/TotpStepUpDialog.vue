@@ -1,24 +1,42 @@
 <template>
-  <div v-if="controller.visible.value" class="fixed inset-0 z-[60] overflow-y-auto">
-    <div class="flex min-h-full items-center justify-center p-4">
-      <div class="fixed inset-0 bg-black/50 transition-opacity" @click="handleCancel"></div>
+  <div
+    v-if="controller.visible.value"
+    class="modal-overlay z-[60]"
+    role="dialog"
+    aria-modal="true"
+    @click.self="handleCancel"
+  >
+    <div class="modal-content max-w-md" @click.stop>
+      <div class="modal-header">
+        <h3 class="modal-title">
+          {{ t('stepUp.title') }}
+        </h3>
+        <button
+          type="button"
+          class="-mr-2 shrink-0 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300"
+          :disabled="verifying"
+          :aria-label="t('common.close')"
+          @click="handleCancel"
+        >
+          <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
 
-      <div class="relative w-full max-w-md transform rounded-xl bg-white p-6 shadow-xl transition-all dark:bg-dark-800">
-        <div class="mb-6 text-center">
+      <div class="modal-body relative">
+        <div class="mb-5 text-center">
           <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/30">
             <svg class="h-6 w-6 text-primary-600 dark:text-primary-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
             </svg>
           </div>
-          <h3 class="mt-4 text-xl font-semibold text-gray-900 dark:text-white">
-            {{ t('stepUp.title') }}
-          </h3>
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          <p class="mt-3 text-sm text-gray-500 dark:text-gray-400">
             {{ t('stepUp.hint') }}
           </p>
         </div>
 
-        <div class="mb-6">
+        <div class="pb-2">
           <input
             ref="hiddenOtpInputRef"
             type="text"
@@ -52,7 +70,9 @@
             {{ t('common.verifying') }}
           </div>
         </div>
+      </div>
 
+      <div class="modal-footer">
         <button
           type="button"
           class="btn btn-secondary w-full"

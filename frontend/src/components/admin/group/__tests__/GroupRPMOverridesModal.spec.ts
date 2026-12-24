@@ -21,7 +21,7 @@ async function selectUser() {
   const wrapper = mount(GroupRPMOverridesModal, {
     props: { show: false, group: { id: 1, name: 'Group', platform: 'openai' } as AdminGroup },
     global: { stubs: {
-      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' },
+      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
       Icon: true, PlatformIcon: true, Pagination: true
     } }
   })

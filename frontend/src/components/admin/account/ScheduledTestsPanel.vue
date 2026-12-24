@@ -459,6 +459,12 @@
       @confirm="handleDelete"
       @cancel="showDeleteConfirm = false"
     />
+
+    <template #footer>
+      <button type="button" class="btn btn-secondary btn-sm" @click="emit('close')">
+        {{ t('common.close') }}
+      </button>
+    </template>
   </BaseDialog>
 </template>
 

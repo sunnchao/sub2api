@@ -34,4 +34,28 @@ describe('BaseDialog', () => {
     expect(document.body.querySelector<HTMLElement>('.modal-body')?.scrollTop).toBe(0)
     wrapper.unmount()
   })
+
+  it('applies fullHeight layout classes and non-submit close button type', async () => {
+    const wrapper = mount(BaseDialog, {
+      attachTo: document.body,
+      props: { show: true, title: 'Workspace', fullHeight: true, bodyClass: '!p-0' },
+      slots: {
+        default: '<div>body</div>',
+        footer: '<button type="button">Close</button>'
+      },
+      global: { stubs: { Icon: true } }
+    })
+
+    await nextTick()
+    const content = document.body.querySelector<HTMLElement>('.modal-content')
+    const body = document.body.querySelector<HTMLElement>('.modal-body')
+    const closeBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="Close modal"]')
+
+    expect(content?.classList.contains('modal-content-full-height')).toBe(true)
+    expect(body?.classList.contains('modal-body-flex')).toBe(true)
+    expect(body?.classList.contains('!p-0')).toBe(true)
+    expect(closeBtn?.type).toBe('button')
+    expect(document.body.querySelector('.modal-footer')?.textContent).toContain('Close')
+    wrapper.unmount()
+  })
 })

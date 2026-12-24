@@ -21,7 +21,7 @@ async function openCustomRange(now: Date) {
     props: { platform: '', groupId: null, timeRange: '1h', queryMode: 'auto', loading: false, lastUpdated: null },
     global: { stubs: {
       Select: true, HelpTooltip: true, Icon: true,
-      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' }
+      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' }
     } }
   })
   await flushPromises()

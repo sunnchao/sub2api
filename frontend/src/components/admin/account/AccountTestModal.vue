@@ -289,7 +289,9 @@
             @click.self="previewImageUrl = ''"
           >
             <button
-              class="absolute right-4 top-4 rounded-full bg-black/50 p-2 text-white transition-colors hover:bg-black/70"
+              type="button"
+              class="fixed right-4 top-4 z-10 rounded-full bg-black/60 p-2 text-white transition-colors hover:bg-black/80"
+              :aria-label="t('common.close')"
               @click="previewImageUrl = ''"
             >
               <Icon name="x" size="lg" :stroke-width="2" />
@@ -297,7 +299,7 @@
             <img
               :src="previewImageUrl"
               :alt="t('admin.accounts.imageLightboxAlt')"
-              class="max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
+              class="max-h-full max-w-full rounded-lg object-contain shadow-2xl sm:max-h-[min(100%,90dvh)] sm:max-w-[90vw]"
             />
           </div>
         </Transition>

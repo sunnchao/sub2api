@@ -19,7 +19,7 @@ async function openEditor() {
   const wrapper = mount(GroupRateMultipliersModal, {
     props: { show: false, group: { id: 1, name: 'Group', platform: 'openai', rate_multiplier: 1 } as AdminGroup },
     global: { stubs: {
-      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' },
+      BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
       Icon: true, PlatformIcon: true, Pagination: true
     } }
   })

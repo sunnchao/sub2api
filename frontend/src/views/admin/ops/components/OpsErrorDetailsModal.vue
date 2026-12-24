@@ -216,7 +216,7 @@ watch(
 </script>
 
 <template>
-  <BaseDialog :show="show" :title="modalTitle" width="full" @close="close">
+  <BaseDialog :show="show" :title="modalTitle" width="full" :full-height="true" @close="close">
     <div class="flex h-full min-h-0 flex-col">
       <!-- Filters -->
       <div class="mb-4 flex-shrink-0 border-b border-gray-200 pb-4 dark:border-dark-700">
@@ -291,6 +291,11 @@ watch(
 
       </div>
     </div>
+    <template #footer>
+      <button type="button" class="btn btn-secondary btn-sm" @click="close">
+        {{ t('common.close') }}
+      </button>
+    </template>
   </BaseDialog>
 </template>
 

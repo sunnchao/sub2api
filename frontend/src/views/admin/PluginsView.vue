@@ -290,11 +290,13 @@
           t('admin.plugins.configTitle', { name: configPlugin?.name || '' })
         "
         width="full"
+        :full-height="true"
+        body-class="!p-0"
         @close="closeConfiguration"
       >
         <div
-          class="relative min-h-[520px] overflow-hidden bg-gray-50 dark:bg-dark-900"
-          :style="{ height: `${iframeHeight}px` }"
+          class="relative min-h-0 flex-1 overflow-hidden bg-gray-50 dark:bg-dark-900"
+          :data-ui-height="iframeHeight"
         >
           <div
             v-if="uiLoading"
@@ -325,6 +327,15 @@
             @load="handlePluginFrameLoad"
           />
         </div>
+        <template #footer>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            @click="closeConfiguration"
+          >
+            {{ t("common.close") }}
+          </button>
+        </template>
       </BaseDialog>
 
       <TotpStepUpDialog :controller="pluginStepUp" />

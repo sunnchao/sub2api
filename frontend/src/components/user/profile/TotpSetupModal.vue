@@ -1,21 +1,31 @@
 <template>
-  <div class="fixed inset-0 z-50 overflow-y-auto" @click.self="$emit('close')">
-    <div class="flex min-h-full items-center justify-center p-4">
-      <div class="fixed inset-0 bg-black/50 transition-opacity" @click="$emit('close')"></div>
-
-      <div class="relative w-full max-w-md transform rounded-xl bg-white p-6 shadow-xl transition-all dark:bg-dark-800">
-        <!-- Header -->
-        <div class="mb-6 text-center">
-          <h3 class="text-xl font-semibold text-gray-900 dark:text-white">
+  <div class="modal-overlay" role="dialog" aria-modal="true" @click.self="$emit('close')">
+    <div class="modal-content max-w-md" @click.stop>
+      <!-- Header -->
+      <div class="modal-header">
+        <div class="min-w-0">
+          <h3 class="modal-title">
             {{ t('profile.totp.setupTitle') }}
           </h3>
-          <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          <p class="mt-0.5 text-xs text-gray-500 sm:text-sm dark:text-gray-400">
             {{ stepDescription }}
           </p>
         </div>
+        <button
+          type="button"
+          class="-mr-2 shrink-0 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300"
+          :aria-label="t('common.close')"
+          @click="$emit('close')"
+        >
+          <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
 
-        <!-- Step 0: Identity Verification -->
-        <div v-if="step === 0" class="space-y-6">
+      <!-- Step 0: Identity Verification -->
+      <template v-if="step === 0">
+        <div class="modal-body space-y-5">
           <!-- Loading verification method -->
           <div v-if="methodLoading" class="flex items-center justify-center py-8">
             <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div>
@@ -60,44 +70,46 @@
                 />
               </div>
             </div>
-
-            <div class="flex justify-end gap-3 pt-4">
-              <button type="button" class="btn btn-secondary" @click="$emit('close')">
-                {{ t('common.cancel') }}
-              </button>
-              <button
-                type="button"
-                class="btn btn-primary"
-                :disabled="!canProceedFromVerify || setupLoading"
-                @click="handleVerifyAndSetup"
-              >
-                {{ setupLoading ? t('common.loading') : t('common.next') }}
-              </button>
-            </div>
           </template>
         </div>
 
-        <!-- Step 1: Show QR Code -->
-        <div v-if="step === 1" class="space-y-6">
+        <div v-if="!methodLoading" class="modal-footer">
+          <button type="button" class="btn btn-secondary" @click="$emit('close')">
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="!canProceedFromVerify || setupLoading"
+            @click="handleVerifyAndSetup"
+          >
+            {{ setupLoading ? t('common.loading') : t('common.next') }}
+          </button>
+        </div>
+      </template>
+
+      <!-- Step 1: Show QR Code -->
+      <template v-if="step === 1">
+        <div class="modal-body space-y-5">
           <!-- QR Code and Secret -->
           <template v-if="setupData">
             <div class="flex justify-center">
-              <div class="rounded-lg border border-gray-200 p-4 bg-white dark:border-dark-600 dark:bg-white">
-                <img :src="qrCodeDataUrl" alt="QR Code" class="h-48 w-48" />
+              <div class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-600 dark:bg-white">
+                <img :src="qrCodeDataUrl" alt="QR Code" class="h-44 w-44 sm:h-48 sm:w-48" />
               </div>
             </div>
 
             <div class="text-center">
-              <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
+              <p class="mb-2 text-sm text-gray-500 dark:text-gray-400">
                 {{ t('profile.totp.manualEntry') }}
               </p>
               <div class="flex items-center justify-center gap-2">
-                <code class="rounded bg-gray-100 px-3 py-2 font-mono text-sm dark:bg-dark-700">
+                <code class="break-all rounded bg-gray-100 px-3 py-2 font-mono text-sm dark:bg-dark-700">
                   {{ setupData.secret }}
                 </code>
                 <button
                   type="button"
-                  class="rounded p-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700"
+                  class="shrink-0 rounded p-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700"
                   @click="copySecret"
                 >
                   <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
@@ -107,62 +119,62 @@
               </div>
             </div>
           </template>
+        </div>
 
-          <div class="flex justify-end gap-3 pt-4">
-            <button type="button" class="btn btn-secondary" @click="$emit('close')">
-              {{ t('common.cancel') }}
-            </button>
-            <button
-              type="button"
-              class="btn btn-primary"
-              :disabled="!setupData"
-              @click="step = 2"
-            >
-              {{ t('common.next') }}
-            </button>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" @click="$emit('close')">
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="!setupData"
+            @click="step = 2"
+          >
+            {{ t('common.next') }}
+          </button>
+        </div>
+      </template>
+
+      <!-- Step 2: Verify Code -->
+      <form v-if="step === 2" class="flex min-h-0 flex-1 flex-col" @submit.prevent="handleVerify">
+        <div class="modal-body">
+          <div class="py-2">
+            <label class="input-label mb-3 block text-center">
+              {{ t('profile.totp.enterCode') }}
+            </label>
+            <div class="flex justify-center gap-2">
+              <input
+                v-for="(_, index) in 6"
+                :key="index"
+                :ref="(el) => setInputRef(el, index)"
+                :value="code[index]"
+                type="text"
+                maxlength="1"
+                inputmode="numeric"
+                pattern="[0-9]"
+                class="h-12 w-10 rounded-lg border border-gray-300 text-center text-lg font-semibold focus:border-primary-500 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-700"
+                @input="handleCodeInput($event, index)"
+                @keydown="handleKeydown($event, index)"
+                @paste="handlePaste"
+              />
+            </div>
           </div>
         </div>
 
-        <!-- Step 2: Verify Code -->
-        <div v-if="step === 2" class="space-y-6">
-          <form @submit.prevent="handleVerify">
-            <div class="mb-6">
-              <label class="input-label text-center block mb-3">
-                {{ t('profile.totp.enterCode') }}
-              </label>
-              <div class="flex justify-center gap-2">
-                <input
-                  v-for="(_, index) in 6"
-                  :key="index"
-                  :ref="(el) => setInputRef(el, index)"
-                  :value="code[index]"
-                  type="text"
-                  maxlength="1"
-                  inputmode="numeric"
-                  pattern="[0-9]"
-                  class="h-12 w-10 rounded-lg border border-gray-300 text-center text-lg font-semibold focus:border-primary-500 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-700"
-                  @input="handleCodeInput($event, index)"
-                  @keydown="handleKeydown($event, index)"
-                  @paste="handlePaste"
-                />
-              </div>
-            </div>
-
-            <div class="flex justify-end gap-3">
-              <button type="button" class="btn btn-secondary" @click="step = 1">
-                {{ t('common.back') }}
-              </button>
-              <button
-                type="submit"
-                class="btn btn-primary"
-                :disabled="verifying || code.join('').length !== 6"
-              >
-                {{ verifying ? t('common.verifying') : t('profile.totp.verify') }}
-              </button>
-            </div>
-          </form>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" @click="step = 1">
+            {{ t('common.back') }}
+          </button>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            :disabled="verifying || code.join('').length !== 6"
+          >
+            {{ verifying ? t('common.verifying') : t('profile.totp.verify') }}
+          </button>
         </div>
-      </div>
+      </form>
     </div>
   </div>
 </template>

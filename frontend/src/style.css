@@ -380,39 +380,75 @@
   .modal-overlay {
     @apply fixed inset-0 z-50;
     @apply bg-black/50 backdrop-blur-sm;
-    @apply flex items-center justify-center p-2 sm:p-4;
+    @apply flex justify-center overflow-y-auto overscroll-contain;
+    padding: max(0.5rem, env(safe-area-inset-top))
+      max(0.5rem, env(safe-area-inset-right))
+      max(0.5rem, env(safe-area-inset-bottom))
+      max(0.5rem, env(safe-area-inset-left));
+  }
+
+  @media (min-width: 640px) {
+    .modal-overlay {
+      padding: max(1rem, env(safe-area-inset-top))
+        max(1rem, env(safe-area-inset-right))
+        max(1rem, env(safe-area-inset-bottom))
+        max(1rem, env(safe-area-inset-left));
+    }
   }
 
   .modal-content {
-    @apply w-full;
-    @apply max-h-[95vh] sm:max-h-[90vh];
+    @apply my-auto w-full min-h-0 overflow-hidden;
+    max-height: 100%;
     @apply bg-white dark:bg-dark-900;
     @apply rounded-xl shadow-2xl;
-    @apply border border-gray-200 dark:border-dark-800;
+    @apply border border-gray-200/90 dark:border-dark-800;
+    @apply ring-1 ring-black/[0.04] dark:ring-white/[0.06];
     @apply flex flex-col;
   }
 
+  @media (min-width: 640px) {
+    .modal-content {
+      max-height: min(100%, 90vh);
+      max-height: min(100%, 90dvh);
+    }
+  }
+
+  .modal-content-full-height {
+    height: 100%;
+  }
+
+  @media (min-width: 640px) {
+    .modal-content-full-height {
+      height: min(100%, 90vh);
+      height: min(100%, 90dvh);
+    }
+  }
+
   .modal-header {
-    @apply border-b border-gray-200 px-4 py-3 dark:border-dark-700;
+    @apply border-b border-gray-200/80 bg-white px-4 py-3 dark:border-dark-800 dark:bg-dark-900;
     @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-between;
+    @apply flex items-center justify-between gap-3;
     @apply flex-shrink-0;
   }
 
   .modal-title {
-    @apply text-lg font-semibold text-gray-900 dark:text-white;
+    @apply min-w-0 break-words text-base font-semibold leading-snug tracking-tight text-gray-900 sm:text-lg dark:text-white;
   }
 
   .modal-body {
     @apply px-4 py-3;
     @apply sm:px-6 sm:py-4;
-    @apply flex-1 overflow-y-auto;
+    @apply flex-1 min-h-0 overflow-y-auto overscroll-contain;
+  }
+
+  .modal-body-flex {
+    @apply flex flex-col overflow-hidden;
   }
 
   .modal-footer {
-    @apply border-t border-gray-200 px-4 py-3 dark:border-dark-700;
-    @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-end gap-3;
+    @apply border-t border-gray-200/80 bg-gray-50/70 px-4 py-3 dark:border-dark-800 dark:bg-dark-950/40;
+    @apply sm:px-6 sm:py-3.5;
+    @apply flex flex-wrap items-center justify-end gap-2.5 sm:gap-3;
     @apply flex-shrink-0;
   }
 
@@ -422,11 +458,11 @@
   }
 
   .modal-enter-active {
-    transition: opacity 250ms ease-out;
+    transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .modal-leave-active {
-    transition: opacity 200ms ease-in;
+    transition: opacity 180ms ease-in;
   }
 
   .modal-enter-from,
@@ -435,22 +471,26 @@
   }
 
   .modal-enter-active .modal-content {
-    transition: transform 250ms ease-out, opacity 250ms ease-out;
+    transition:
+      transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .modal-leave-active .modal-content {
-    transition: transform 200ms ease-in, opacity 200ms ease-in;
+    transition:
+      transform 180ms ease-in,
+      opacity 180ms ease-in;
   }
 
   .modal-enter-from .modal-content,
   .modal-leave-to .modal-content {
-    transform: scale(0.95);
+    transform: translateY(6px) scale(0.98);
     opacity: 0;
   }
 
   .modal-enter-to .modal-content,
   .modal-leave-from .modal-content {
-    transform: scale(1);
+    transform: translateY(0) scale(1);
     opacity: 1;
   }
 
@@ -473,12 +513,13 @@
   .dialog-overlay {
     @apply fixed inset-0 z-50;
     @apply bg-black/40 dark:bg-black/60;
-    @apply flex items-center justify-center p-4;
+    @apply flex justify-center overflow-y-auto overscroll-contain p-4;
   }
 
   .dialog-container {
-    @apply flex w-full flex-col;
-    @apply max-h-[90vh];
+    @apply my-auto flex w-full min-h-0 flex-col overflow-hidden;
+    max-height: min(100%, 90vh);
+    max-height: min(100%, 90dvh);
     @apply rounded-xl bg-white dark:bg-dark-900;
     @apply border border-gray-200 dark:border-dark-800;
     @apply shadow-xl;
@@ -486,17 +527,17 @@
 
   .dialog-header {
     @apply border-b border-gray-100 px-6 py-4 dark:border-dark-700;
-    @apply flex items-center justify-between;
+    @apply flex flex-shrink-0 items-center justify-between gap-3;
   }
 
   .dialog-body {
-    @apply overflow-y-auto px-6 py-4;
+    @apply flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-4;
   }
 
   .dialog-footer {
     @apply border-t border-gray-100 px-6 py-4 dark:border-dark-700;
     @apply bg-gray-50/60 dark:bg-dark-900/40;
-    @apply flex items-center justify-end gap-3;
+    @apply flex flex-shrink-0 flex-wrap items-center justify-end gap-3;
   }
 
   /* ============ Toast 通知 ============ */

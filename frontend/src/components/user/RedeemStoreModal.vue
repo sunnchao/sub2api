@@ -3,7 +3,7 @@
     <Transition name="modal">
       <div
         v-if="show && safeUrl"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-5"
+        class="fixed inset-0 z-50 flex justify-center overflow-y-auto overscroll-contain bg-black/60 p-2 backdrop-blur-sm sm:p-5"
         role="dialog"
         aria-modal="true"
         :aria-label="modalTitle"
@@ -11,7 +11,7 @@
         @click.self="emit('close')"
       >
         <div
-          class="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-dark-700 dark:bg-dark-900"
+          class="my-auto flex h-full max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl sm:h-[min(100%,85dvh)] sm:max-h-[min(100%,90dvh)] dark:border-dark-700 dark:bg-dark-900"
         >
           <!-- Modal Header -->
           <div
@@ -56,7 +56,7 @@
           </div>
 
           <!-- Iframe Container -->
-          <div class="relative flex-1 bg-gray-50 dark:bg-dark-950">
+          <div class="relative min-h-0 flex-1 bg-gray-50 dark:bg-dark-950">
             <div
               v-if="frameLoading"
               class="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/70 dark:bg-dark-900/70"

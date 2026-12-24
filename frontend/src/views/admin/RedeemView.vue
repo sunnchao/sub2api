@@ -276,393 +276,370 @@
     />
 
     <!-- Generate Codes Dialog -->
-    <Teleport to="body">
-      <div v-if="showGenerateDialog" class="fixed inset-0 z-50 flex items-center justify-center">
-        <div class="fixed inset-0 bg-black/50" @click="showGenerateDialog = false"></div>
-        <div
-          class="relative z-10 w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-dark-800"
-        >
-          <h2 class="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
-            {{ t('admin.redeem.generateCodesTitle') }}
-          </h2>
-          <form @submit.prevent="handleGenerateCodes" class="space-y-4">
-            <div>
-              <label class="input-label">{{ t('admin.redeem.codeType') }}</label>
-              <Select v-model="generateForm.type" :options="typeOptions" />
-            </div>
-            <!-- 余额/并发类型：显示数值输入 -->
-            <div v-if="generateForm.type !== 'subscription' && generateForm.type !== 'invitation'">
-              <label class="input-label">
-                {{
-                  generateForm.type === 'balance'
-                    ? t('admin.redeem.amount')
-                    : t('admin.redeem.columns.value')
-                }}
-              </label>
-              <input
-                v-model.number="generateForm.value"
-                type="number"
-                :step="generateForm.type === 'balance' ? '0.01' : '1'"
-                :min="generateForm.type === 'balance' ? '0.01' : '1'"
-                required
-                class="input"
-              />
-            </div>
-            <!-- 邀请码类型：显示提示信息 -->
-            <div v-if="generateForm.type === 'invitation'" class="rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20">
-              <p class="text-sm text-blue-700 dark:text-blue-300">
-                {{ t('admin.redeem.invitationHint') }}
-              </p>
-            </div>
-            <!-- 订阅类型：显示分组选择和有效天数 -->
-            <template v-if="generateForm.type === 'subscription'">
-              <div v-if="subscriptionTemplateOptions.length > 0">
-                <label class="input-label">{{ t('admin.redeem.subscriptionSource') }}</label>
-                <div class="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-test="redeem-source-template"
-                    :class="[
-                      'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
-                      generateForm.subscription_source === 'template'
-                        ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
-                        : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
-                    ]"
-                    @click="generateForm.subscription_source = 'template'"
-                  >
-                    {{ t('admin.redeem.bindTemplate') }}
-                  </button>
-                  <button
-                    type="button"
-                    data-test="redeem-source-group"
-                    :class="[
-                      'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
-                      generateForm.subscription_source === 'group'
-                        ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
-                        : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
-                    ]"
-                    @click="generateForm.subscription_source = 'group'"
-                  >
-                    {{ t('admin.redeem.bindGroup') }}
-                  </button>
-                </div>
-              </div>
-
-              <template v-if="generateForm.subscription_source === 'template' && subscriptionTemplateOptions.length > 0">
-                <div>
-                  <label class="input-label">{{ t('admin.subscriptions.templates.name') }}</label>
-                  <Select
-                    v-model="generateForm.template_id"
-                    :options="subscriptionTemplateOptions"
-                    :placeholder="t('admin.redeem.selectTemplatePlaceholder')"
-                    data-test="redeem-template-select"
-                    @change="onRedeemTemplateChange"
-                  />
-                </div>
-                <div>
-                  <label class="input-label">{{ t('admin.redeem.redeemMode') }}</label>
-                  <Select
-                    v-model="generateForm.redeem_mode"
-                    :options="redeemModeOptions"
-                    data-test="redeem-mode-select"
-                  />
-                </div>
-              </template>
-
-              <div v-else>
-                <label class="input-label">{{ t('admin.redeem.selectGroup') }}</label>
-                <Select
-                  v-model="generateForm.group_id"
-                  :options="subscriptionGroupOptions"
-                  :placeholder="t('admin.redeem.selectGroupPlaceholder')"
-                >
-                  <template #selected="{ option }">
-                    <GroupBadge
-                      v-if="option"
-                      :name="(option as unknown as GroupOption).label"
-                      :platform="(option as unknown as GroupOption).platform"
-                      :subscription-type="(option as unknown as GroupOption).subscriptionType"
-                      :rate-multiplier="(option as unknown as GroupOption).rate"
-                    />
-                    <span v-else class="text-gray-400">{{
-                      t('admin.redeem.selectGroupPlaceholder')
-                    }}</span>
-                  </template>
-                  <template #option="{ option, selected }">
-                    <GroupOptionItem
-                      :name="(option as unknown as GroupOption).label"
-                      :platform="(option as unknown as GroupOption).platform"
-                      :subscription-type="(option as unknown as GroupOption).subscriptionType"
-                      :rate-multiplier="(option as unknown as GroupOption).rate"
-                      :description="(option as unknown as GroupOption).description"
-                      :selected="selected"
-                    />
-                  </template>
-                </Select>
-              </div>
-              <div>
-                <label class="input-label">{{ t('admin.redeem.validityDays') }}</label>
-                <input
-                  v-model.number="generateForm.validity_days"
-                  type="number"
-                  min="1"
-                  max="36500"
-                  required
-                  class="input"
-                />
-              </div>
-            </template>
-            <div>
-              <label class="input-label">{{ t('admin.redeem.codeExpiry') }}</label>
-              <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                <button
-                  v-for="option in redeemCodeExpiryOptions"
-                  :key="option.value"
-                  type="button"
-                  @click="generateForm.expiry_option = option.value"
-                  :class="[
-                    'rounded-lg border px-3 py-2 text-sm transition-colors',
-                    generateForm.expiry_option === option.value
-                      ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
-                      : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
-                  ]"
-                >
-                  {{ option.label }}
-                </button>
-              </div>
-              <input
-                v-if="generateForm.expiry_option === 'custom'"
-                v-model.number="generateForm.custom_expiry_days"
-                type="number"
-                min="1"
-                max="3650"
-                required
-                class="input mt-2"
-                :placeholder="t('admin.redeem.customExpiryDays')"
-              />
-            </div>
-            <div>
-              <label class="input-label">{{ t('admin.redeem.count') }}</label>
-              <input
-                v-model.number="generateForm.count"
-                type="number"
-                min="1"
-                max="100"
-                required
-                class="input"
-              />
-            </div>
-            <div class="flex justify-end gap-3 pt-2">
-              <button type="button" @click="showGenerateDialog = false" class="btn btn-secondary">
-                {{ t('common.cancel') }}
-              </button>
-              <button type="submit" :disabled="generating" class="btn btn-primary">
-                {{ generating ? t('admin.redeem.generating') : t('admin.redeem.generate') }}
-              </button>
-            </div>
-          </form>
+    <BaseDialog
+      :show="showGenerateDialog"
+      :title="t('admin.redeem.generateCodesTitle')"
+      width="narrow"
+      :close-on-click-outside="true"
+      @close="showGenerateDialog = false"
+    >
+      <form id="redeem-generate-form" @submit.prevent="handleGenerateCodes" class="space-y-4">
+        <div>
+          <label class="input-label">{{ t('admin.redeem.codeType') }}</label>
+          <Select v-model="generateForm.type" :options="typeOptions" />
         </div>
-      </div>
-    </Teleport>
-
-    <!-- Batch Update Dialog -->
-    <Teleport to="body">
-      <div
-        v-if="showBatchUpdateDialog"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4"
-      >
-        <div class="fixed inset-0 bg-black/50" @click="closeBatchUpdateDialog"></div>
-        <div
-          class="relative z-10 w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-dark-800"
-        >
-          <h2 class="mb-1 text-lg font-semibold text-gray-900 dark:text-white">
-            {{ t('admin.redeem.batchUpdateTitle') }}
-          </h2>
-          <p class="mb-4 text-sm text-gray-500 dark:text-gray-400">
-            {{ t('admin.redeem.selectedCount', { count: selectedCount }) }}
+        <!-- 余额/并发类型：显示数值输入 -->
+        <div v-if="generateForm.type !== 'subscription' && generateForm.type !== 'invitation'">
+          <label class="input-label">
+            {{
+              generateForm.type === 'balance'
+                ? t('admin.redeem.amount')
+                : t('admin.redeem.columns.value')
+            }}
+          </label>
+          <input
+            v-model.number="generateForm.value"
+            type="number"
+            :step="generateForm.type === 'balance' ? '0.01' : '1'"
+            :min="generateForm.type === 'balance' ? '0.01' : '1'"
+            required
+            class="input"
+          />
+        </div>
+        <!-- 邀请码类型：显示提示信息 -->
+        <div v-if="generateForm.type === 'invitation'" class="rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20">
+          <p class="text-sm text-blue-700 dark:text-blue-300">
+            {{ t('admin.redeem.invitationHint') }}
           </p>
-
-          <form data-test="batch-update-form" class="space-y-4" @submit.prevent="handleBatchUpdate">
-            <div class="space-y-2">
-              <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-                <input
-                  data-test="batch-field-status"
-                  v-model="batchUpdateForm.update_status"
-                  type="checkbox"
-                  class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                />
-                {{ t('admin.redeem.batchFields.status') }}
-              </label>
-              <Select
-                v-if="batchUpdateForm.update_status"
-                v-model="batchUpdateForm.status"
-                data-test="batch-status-select"
-                :options="batchStatusOptions"
-              />
-            </div>
-
-            <div class="space-y-2">
-              <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-                <input
-                  v-model="batchUpdateForm.update_expires_at"
-                  type="checkbox"
-                  class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                />
-                {{ t('admin.redeem.batchFields.expiresAt') }}
-              </label>
-              <template v-if="batchUpdateForm.update_expires_at">
-                <Select v-model="batchUpdateForm.expires_mode" :options="batchExpiryModeOptions" />
-                <input
-                  v-if="batchUpdateForm.expires_mode === 'custom'"
-                  v-model="batchUpdateForm.expires_at_local"
-                  type="datetime-local"
-                  class="input"
-                />
-                <p v-if="batchUpdateForm.expires_mode === 'custom'" class="input-hint">
-                  {{ t('admin.redeem.localTimeZoneHint', { timezone: browserTimeZone }) }}
-                </p>
-              </template>
-            </div>
-
-            <div class="space-y-2">
-              <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-                <input
-                  data-test="batch-field-notes"
-                  v-model="batchUpdateForm.update_notes"
-                  type="checkbox"
-                  class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                />
-                {{ t('admin.redeem.batchFields.notes') }}
-              </label>
-              <textarea
-                v-if="batchUpdateForm.update_notes"
-                data-test="batch-notes-input"
-                v-model="batchUpdateForm.notes"
-                rows="3"
-                class="input"
-                :placeholder="t('admin.redeem.batchNotesPlaceholder')"
-              ></textarea>
-            </div>
-
-            <div class="space-y-2">
-              <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-                <input
-                  v-model="batchUpdateForm.update_group_id"
-                  type="checkbox"
-                  class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                />
-                {{ t('admin.redeem.batchFields.group') }}
-              </label>
-              <Select
-                v-if="batchUpdateForm.update_group_id"
-                v-model="batchUpdateForm.group_id"
-                :options="batchGroupOptions"
-                :placeholder="t('admin.redeem.selectGroupPlaceholder')"
-              />
-            </div>
-
-            <div class="flex justify-end gap-3 pt-2">
-              <button type="button" @click="closeBatchUpdateDialog" class="btn btn-secondary">
-                {{ t('common.cancel') }}
+        </div>
+        <!-- 订阅类型：显示分组选择和有效天数 -->
+        <template v-if="generateForm.type === 'subscription'">
+          <div v-if="subscriptionTemplateOptions.length > 0">
+            <label class="input-label">{{ t('admin.redeem.subscriptionSource') }}</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-test="redeem-source-template"
+                :class="[
+                  'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
+                  generateForm.subscription_source === 'template'
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                    : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+                ]"
+                @click="generateForm.subscription_source = 'template'"
+              >
+                {{ t('admin.redeem.bindTemplate') }}
               </button>
               <button
-                data-test="batch-update-submit"
-                type="submit"
-                :disabled="batchUpdating"
-                class="btn btn-primary"
+                type="button"
+                data-test="redeem-source-group"
+                :class="[
+                  'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
+                  generateForm.subscription_source === 'group'
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                    : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+                ]"
+                @click="generateForm.subscription_source = 'group'"
               >
-                {{ batchUpdating ? t('common.submitting') : t('admin.redeem.batchUpdate') }}
+                {{ t('admin.redeem.bindGroup') }}
               </button>
             </div>
-          </form>
-        </div>
-      </div>
-    </Teleport>
+          </div>
 
-    <!-- Generated Codes Result Dialog -->
-    <Teleport to="body">
-      <div v-if="showResultDialog" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div class="fixed inset-0 bg-black/50" @click="closeResultDialog"></div>
-        <div class="relative z-10 w-full max-w-lg rounded-xl bg-white shadow-xl dark:bg-dark-800">
-          <!-- Header -->
-          <div
-            class="flex items-center justify-between border-b border-gray-200 px-5 py-4 dark:border-dark-600"
-          >
-            <div class="flex items-center gap-3">
-              <div
-                class="flex h-10 w-10 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
-              >
-                <svg
-                  class="h-5 w-5 text-green-600 dark:text-green-400"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M5 13l4 4L19 7"
-                  />
-                </svg>
-              </div>
-              <div>
-                <h2 class="text-base font-semibold text-gray-900 dark:text-white">
-                  {{ t('admin.redeem.generatedSuccessfully') }}
-                </h2>
-                <p class="text-sm text-gray-500 dark:text-gray-400">
-                  {{ t('admin.redeem.codesCreated', { count: generatedCodes.length }) }}
-                </p>
-              </div>
+          <template v-if="generateForm.subscription_source === 'template' && subscriptionTemplateOptions.length > 0">
+            <div>
+              <label class="input-label">{{ t('admin.subscriptions.templates.name') }}</label>
+              <Select
+                v-model="generateForm.template_id"
+                :options="subscriptionTemplateOptions"
+                :placeholder="t('admin.redeem.selectTemplatePlaceholder')"
+                data-test="redeem-template-select"
+                @change="onRedeemTemplateChange"
+              />
             </div>
-            <button
-              @click="closeResultDialog"
-              class="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-gray-300"
+            <div>
+              <label class="input-label">{{ t('admin.redeem.redeemMode') }}</label>
+              <Select
+                v-model="generateForm.redeem_mode"
+                :options="redeemModeOptions"
+                data-test="redeem-mode-select"
+              />
+            </div>
+          </template>
+
+          <div v-else>
+            <label class="input-label">{{ t('admin.redeem.selectGroup') }}</label>
+            <Select
+              v-model="generateForm.group_id"
+              :options="subscriptionGroupOptions"
+              :placeholder="t('admin.redeem.selectGroupPlaceholder')"
             >
-              <Icon name="x" size="md" :stroke-width="2" />
-            </button>
+              <template #selected="{ option }">
+                <GroupBadge
+                  v-if="option"
+                  :name="(option as unknown as GroupOption).label"
+                  :platform="(option as unknown as GroupOption).platform"
+                  :subscription-type="(option as unknown as GroupOption).subscriptionType"
+                  :rate-multiplier="(option as unknown as GroupOption).rate"
+                />
+                <span v-else class="text-gray-400">{{
+                  t('admin.redeem.selectGroupPlaceholder')
+                }}</span>
+              </template>
+              <template #option="{ option, selected }">
+                <GroupOptionItem
+                  :name="(option as unknown as GroupOption).label"
+                  :platform="(option as unknown as GroupOption).platform"
+                  :subscription-type="(option as unknown as GroupOption).subscriptionType"
+                  :rate-multiplier="(option as unknown as GroupOption).rate"
+                  :description="(option as unknown as GroupOption).description"
+                  :selected="selected"
+                />
+              </template>
+            </Select>
           </div>
-          <!-- Content -->
-          <div class="p-5">
-            <div class="relative">
-              <textarea
-                readonly
-                :value="generatedCodesText"
-                :style="{ height: textareaHeight }"
-                class="w-full resize-none rounded-lg border border-gray-200 bg-gray-50 p-3 font-mono text-sm text-gray-800 focus:outline-none dark:border-dark-600 dark:bg-dark-700 dark:text-gray-200"
-              ></textarea>
-            </div>
+          <div>
+            <label class="input-label">{{ t('admin.redeem.validityDays') }}</label>
+            <input
+              v-model.number="generateForm.validity_days"
+              type="number"
+              min="1"
+              max="36500"
+              required
+              class="input"
+            />
           </div>
-          <!-- Footer -->
-          <div
-            class="flex justify-end gap-2 rounded-b-xl border-t border-gray-200 bg-gray-50 px-5 py-4 dark:border-dark-600 dark:bg-dark-700/50"
-          >
+        </template>
+        <div>
+          <label class="input-label">{{ t('admin.redeem.codeExpiry') }}</label>
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <button
-              @click="copyGeneratedCodes"
+              v-for="option in redeemCodeExpiryOptions"
+              :key="option.value"
+              type="button"
+              @click="generateForm.expiry_option = option.value"
               :class="[
-                'btn flex items-center gap-2 transition-all',
-                copiedAll ? 'btn-success' : 'btn-secondary'
+                'rounded-lg border px-3 py-2 text-sm transition-colors',
+                generateForm.expiry_option === option.value
+                  ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                  : 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
               ]"
             >
-              <Icon v-if="!copiedAll" name="copy" size="sm" :stroke-width="2" />
-              <svg v-else class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M5 13l4 4L19 7"
-                />
-              </svg>
-              {{ copiedAll ? t('admin.redeem.copied') : t('admin.redeem.copyAll') }}
-            </button>
-            <button @click="downloadGeneratedCodes" class="btn btn-primary flex items-center gap-2">
-              <Icon name="download" size="sm" :stroke-width="2" />
-              {{ t('admin.redeem.download') }}
+              {{ option.label }}
             </button>
           </div>
+          <input
+            v-if="generateForm.expiry_option === 'custom'"
+            v-model.number="generateForm.custom_expiry_days"
+            type="number"
+            min="1"
+            max="3650"
+            required
+            class="input mt-2"
+            :placeholder="t('admin.redeem.customExpiryDays')"
+          />
         </div>
+        <div>
+          <label class="input-label">{{ t('admin.redeem.count') }}</label>
+          <input
+            v-model.number="generateForm.count"
+            type="number"
+            min="1"
+            max="100"
+            required
+            class="input"
+          />
+        </div>
+      </form>
+      <template #footer>
+        <button type="button" @click="showGenerateDialog = false" class="btn btn-secondary">
+          {{ t('common.cancel') }}
+        </button>
+        <button type="submit" form="redeem-generate-form" :disabled="generating" class="btn btn-primary">
+          {{ generating ? t('admin.redeem.generating') : t('admin.redeem.generate') }}
+        </button>
+      </template>
+    </BaseDialog>
+
+    <!-- Batch Update Dialog -->
+    <BaseDialog
+      :show="showBatchUpdateDialog"
+      :title="t('admin.redeem.batchUpdateTitle')"
+      width="normal"
+      :close-on-click-outside="true"
+      @close="closeBatchUpdateDialog"
+    >
+      <p class="mb-4 text-sm text-gray-500 dark:text-gray-400">
+        {{ t('admin.redeem.selectedCount', { count: selectedCount }) }}
+      </p>
+
+      <form
+        id="redeem-batch-update-form"
+        data-test="batch-update-form"
+        class="space-y-4"
+        @submit.prevent="handleBatchUpdate"
+      >
+        <div class="space-y-2">
+          <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+            <input
+              data-test="batch-field-status"
+              v-model="batchUpdateForm.update_status"
+              type="checkbox"
+              class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            {{ t('admin.redeem.batchFields.status') }}
+          </label>
+          <Select
+            v-if="batchUpdateForm.update_status"
+            v-model="batchUpdateForm.status"
+            data-test="batch-status-select"
+            :options="batchStatusOptions"
+          />
+        </div>
+
+        <div class="space-y-2">
+          <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+            <input
+              v-model="batchUpdateForm.update_expires_at"
+              type="checkbox"
+              class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            {{ t('admin.redeem.batchFields.expiresAt') }}
+          </label>
+          <template v-if="batchUpdateForm.update_expires_at">
+            <Select v-model="batchUpdateForm.expires_mode" :options="batchExpiryModeOptions" />
+            <input
+              v-if="batchUpdateForm.expires_mode === 'custom'"
+              v-model="batchUpdateForm.expires_at_local"
+              type="datetime-local"
+              class="input"
+            />
+            <p v-if="batchUpdateForm.expires_mode === 'custom'" class="input-hint">
+              {{ t('admin.redeem.localTimeZoneHint', { timezone: browserTimeZone }) }}
+            </p>
+          </template>
+        </div>
+
+        <div class="space-y-2">
+          <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+            <input
+              data-test="batch-field-notes"
+              v-model="batchUpdateForm.update_notes"
+              type="checkbox"
+              class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            {{ t('admin.redeem.batchFields.notes') }}
+          </label>
+          <textarea
+            v-if="batchUpdateForm.update_notes"
+            data-test="batch-notes-input"
+            v-model="batchUpdateForm.notes"
+            rows="3"
+            class="input"
+            :placeholder="t('admin.redeem.batchNotesPlaceholder')"
+          ></textarea>
+        </div>
+
+        <div class="space-y-2">
+          <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+            <input
+              v-model="batchUpdateForm.update_group_id"
+              type="checkbox"
+              class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            {{ t('admin.redeem.batchFields.group') }}
+          </label>
+          <Select
+            v-if="batchUpdateForm.update_group_id"
+            v-model="batchUpdateForm.group_id"
+            :options="batchGroupOptions"
+            :placeholder="t('admin.redeem.selectGroupPlaceholder')"
+          />
+        </div>
+      </form>
+      <template #footer>
+        <button type="button" @click="closeBatchUpdateDialog" class="btn btn-secondary">
+          {{ t('common.cancel') }}
+        </button>
+        <button
+          data-test="batch-update-submit"
+          type="submit"
+          form="redeem-batch-update-form"
+          :disabled="batchUpdating"
+          class="btn btn-primary"
+        >
+          {{ batchUpdating ? t('common.submitting') : t('admin.redeem.batchUpdate') }}
+        </button>
+      </template>
+    </BaseDialog>
+
+    <!-- Generated Codes Result Dialog -->
+    <BaseDialog
+      :show="showResultDialog"
+      :title="t('admin.redeem.generatedSuccessfully')"
+      width="normal"
+      :close-on-click-outside="true"
+      @close="closeResultDialog"
+    >
+      <div class="space-y-4">
+        <div class="flex items-center gap-3 rounded-lg border border-emerald-200/70 bg-emerald-50/70 px-3.5 py-2.5 dark:border-emerald-800/40 dark:bg-emerald-900/20">
+          <div
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/40"
+          >
+            <svg
+              class="h-4 w-4 text-green-600 dark:text-green-400"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M5 13l4 4L19 7"
+              />
+            </svg>
+          </div>
+          <p class="text-sm font-medium text-emerald-800 dark:text-emerald-300">
+            {{ t('admin.redeem.codesCreated', { count: generatedCodes.length }) }}
+          </p>
+        </div>
+        <textarea
+          readonly
+          :value="generatedCodesText"
+          :style="{ height: textareaHeight }"
+          class="w-full resize-none rounded-lg border border-gray-200 bg-gray-50 p-3 font-mono text-sm text-gray-800 focus:outline-none dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
+        ></textarea>
       </div>
-    </Teleport>
+      <template #footer>
+        <button type="button" @click="closeResultDialog" class="btn btn-secondary">
+          {{ t('common.close') }}
+        </button>
+        <button
+          type="button"
+          @click="copyGeneratedCodes"
+          :class="[
+            'btn flex items-center gap-2 transition-all',
+            copiedAll ? 'btn-success' : 'btn-secondary'
+          ]"
+        >
+          <Icon v-if="!copiedAll" name="copy" size="sm" :stroke-width="2" />
+          <svg v-else class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M5 13l4 4L19 7"
+            />
+          </svg>
+          {{ copiedAll ? t('admin.redeem.copied') : t('admin.redeem.copyAll') }}
+        </button>
+        <button type="button" @click="downloadGeneratedCodes" class="btn btn-primary flex items-center gap-2">
+          <Icon name="download" size="sm" :stroke-width="2" />
+          {{ t('admin.redeem.download') }}
+        </button>
+      </template>
+    </BaseDialog>
   </AppLayout>
 </template>
 
@@ -692,6 +669,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import Pagination from '@/components/common/Pagination.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'

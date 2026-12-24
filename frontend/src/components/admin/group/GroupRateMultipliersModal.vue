@@ -202,9 +202,10 @@
           />
         </div>
       </div>
+    </div>
 
-      <!-- 底部操作栏 -->
-      <div class="flex items-center gap-3 border-t border-gray-200 pt-4 dark:border-dark-600">
+    <template #footer>
+      <div v-if="group" class="flex w-full flex-wrap items-center gap-3">
         <!-- 左侧：未保存提示 + 撤销 -->
         <template v-if="isDirty">
           <span class="text-xs text-amber-600 dark:text-amber-400">{{ t('admin.groups.unsavedChanges') }}</span>
@@ -218,7 +219,7 @@
         </template>
         <!-- 右侧：关闭 / 保存 -->
         <div class="ml-auto flex items-center gap-3">
-          <button type="button" class="btn btn-sm px-4 py-1.5" @click="handleClose">
+          <button type="button" class="btn btn-secondary btn-sm px-4 py-1.5" @click="handleClose">
             {{ t('common.close') }}
           </button>
           <button
@@ -233,7 +234,7 @@
           </button>
         </div>
       </div>
-    </div>
+    </template>
   </BaseDialog>
 
 </template>

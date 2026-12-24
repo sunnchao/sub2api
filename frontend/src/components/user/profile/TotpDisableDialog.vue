@@ -1,30 +1,41 @@
 <template>
-  <div class="fixed inset-0 z-50 overflow-y-auto" @click.self="$emit('close')">
-    <div class="flex min-h-full items-center justify-center p-4">
-      <div class="fixed inset-0 bg-black/50 transition-opacity" @click="$emit('close')"></div>
-
-      <div class="relative w-full max-w-md transform rounded-xl bg-white p-6 shadow-xl transition-all dark:bg-dark-800">
-        <!-- Header -->
-        <div class="mb-6">
-          <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
-            <svg class="h-6 w-6 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+  <div class="modal-overlay" role="dialog" aria-modal="true" @click.self="$emit('close')">
+    <div class="modal-content max-w-md" @click.stop>
+      <!-- Header -->
+      <div class="modal-header">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
+            <svg class="h-4 w-4 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
             </svg>
           </div>
-          <h3 class="mt-4 text-center text-xl font-semibold text-gray-900 dark:text-white">
+          <h3 class="modal-title">
             {{ t('profile.totp.disableTitle') }}
           </h3>
-          <p class="mt-2 text-center text-sm text-gray-500 dark:text-gray-400">
+        </div>
+        <button
+          type="button"
+          class="-mr-2 shrink-0 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300"
+          :aria-label="t('common.close')"
+          @click="$emit('close')"
+        >
+          <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Loading verification method -->
+      <div v-if="methodLoading" class="modal-body flex items-center justify-center py-8">
+        <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div>
+      </div>
+
+      <form v-else class="flex min-h-0 flex-1 flex-col" @submit.prevent="handleDisable">
+        <div class="modal-body space-y-4">
+          <p class="text-sm text-gray-500 dark:text-gray-400">
             {{ t('profile.totp.disableWarning') }}
           </p>
-        </div>
 
-        <!-- Loading verification method -->
-        <div v-if="methodLoading" class="flex items-center justify-center py-8">
-          <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div>
-        </div>
-
-        <form v-else @submit.prevent="handleDisable" class="space-y-4">
           <!-- Email verification -->
           <div v-if="verificationMethod === 'email'">
             <label class="input-label">{{ t('profile.totp.emailCode') }}</label>
@@ -62,22 +73,22 @@
               :placeholder="t('profile.totp.enterPassword')"
             />
           </div>
+        </div>
 
-          <!-- Actions -->
-          <div class="flex justify-end gap-3 pt-4">
-            <button type="button" class="btn btn-secondary" @click="$emit('close')">
-              {{ t('common.cancel') }}
-            </button>
-            <button
-              type="submit"
-              class="btn btn-danger"
-              :disabled="loading || !canSubmit"
-            >
-              {{ loading ? t('common.processing') : t('profile.totp.confirmDisable') }}
-            </button>
-          </div>
-        </form>
-      </div>
+        <!-- Actions -->
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" @click="$emit('close')">
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="submit"
+            class="btn btn-danger"
+            :disabled="loading || !canSubmit"
+          >
+            {{ loading ? t('common.processing') : t('profile.totp.confirmDisable') }}
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 </template>

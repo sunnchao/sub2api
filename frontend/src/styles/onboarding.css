@@ -36,6 +36,9 @@
   border-radius: 12px !important;
   padding: 0 !important;
   max-width: min(440px, 90vw) !important; /* Responsive on small screens */
+  max-height: min(85vh, 85dvh) !important;
+  display: flex !important;
+  flex-direction: column !important;
   color: #1f2937 !important;
   font-family: ui-sans-serif, system-ui, sans-serif !important;
   overflow: hidden !important;
@@ -51,6 +54,7 @@
 .theme-tour-popover .driver-popover-title {
   display: flex !important;
   align-items: center !important;
+  flex-shrink: 0 !important;
   padding: 20px 24px 12px 24px !important; 
   margin: 0 !important;
   background-color: transparent !important;
@@ -89,6 +93,10 @@
 /* 4. Body Content */
 .theme-tour-popover .driver-popover-description {
   display: block !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
   font-size: 14px !important;
   font-weight: 400 !important;
   color: #4b5563 !important;
@@ -102,6 +110,7 @@
 /* 5. Footer Area - Flex Row with Left/Right Containers */
 .theme-tour-popover .driver-popover-footer {
   display: flex !important;
+  flex-shrink: 0 !important;
   align-items: center !important;
   justify-content: space-between !important; /* Push Left and Right apart */
   padding: 16px 24px !important;
