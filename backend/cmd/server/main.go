@@ -157,7 +157,7 @@ func runSetupServer(rt *graceful.Runtime) {
 		Addr:              addr,
 		Handler:           r,
 		ReadHeaderTimeout: 30 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		IdleTimeout:       300 * time.Second,
 		Protocols:         protocols,
 	}
 
