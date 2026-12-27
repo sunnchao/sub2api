@@ -14,19 +14,13 @@
         <template #cell-name="{ value, row }">
           <span class="text-sm font-medium" :class="getPlanNameClass(row.group_id)">{{ value }}</span>
         </template>
-        <template #cell-group_id="{ value, row }">
+        <template #cell-group_id="{ row }">
           <div class="flex flex-wrap items-center gap-1.5">
-            <span v-if="isGroupMissing(value)" class="text-sm">
-              <span class="text-gray-400">#{{ value }}</span>
-              <span class="ml-1 badge badge-danger">{{ t('payment.admin.groupMissing') }}</span>
-            </span>
-            <GroupBadge
-              v-else-if="getGroup(value)"
-              :name="getGroup(value)!.name"
-              :platform="getGroup(value)!.platform"
-              :rate-multiplier="getGroup(value)!.rate_multiplier"
+            <SubscriptionGroupsBadges
+              :items="planDisplayGroups(row)"
+              :max-visible="2"
+              :show-rate="false"
             />
-            <span v-else class="text-sm text-gray-400">-</span>
             <span v-if="row.template_name" class="badge badge-primary text-[11px]">{{ row.template_name }}</span>
           </div>
         </template>
@@ -93,7 +87,8 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
-import GroupBadge from '@/components/common/GroupBadge.vue'
+import SubscriptionGroupsBadges from '@/components/common/SubscriptionGroupsBadges.vue'
+import { normalizeGroupDisplayItems } from '@/utils/subscriptionGroups'
 import PlanEditDialog from './PlanEditDialog.vue'
 import { currencySymbol } from '@/components/payment/currency'
 import { platformTextClass } from '@/utils/platformColors'
@@ -134,8 +129,15 @@ function getGroup(id: number): AdminGroup | undefined {
   return groups.value.find(g => g.id === id)
 }
 
-function isGroupMissing(id: number): boolean {
-  return id > 0 && !groups.value.find(g => g.id === id)
+function planDisplayGroups(plan: SubscriptionPlan) {
+  const gids = plan.group_ids?.length ? plan.group_ids : (plan.group_id > 0 ? [plan.group_id] : [])
+  const loadedGroups = gids
+    .map(id => getGroup(id))
+    .filter((g): g is AdminGroup => Boolean(g))
+  return normalizeGroupDisplayItems({
+    groups: loadedGroups.length > 0 ? loadedGroups : plan.groups,
+    groupIds: gids
+  })
 }
 
 function getPlanNameClass(groupId: number): string {

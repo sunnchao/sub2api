@@ -11,6 +11,7 @@ export interface SubscriptionTemplate {
   name: string
   description: string
   group_id: number
+  group_ids?: number[]
   daily_limit_usd: number | null
   weekly_limit_usd: number | null
   monthly_limit_usd: number | null
@@ -22,6 +23,7 @@ export interface SubscriptionTemplate {
   created_at: string
   updated_at: string
   group?: Group
+  groups?: Group[]
 }
 
 export interface SubscriptionTemplateFilters {
@@ -34,7 +36,8 @@ export interface SubscriptionTemplateFilters {
 export interface CreateSubscriptionTemplateRequest {
   name: string
   description?: string
-  group_id: number
+  group_id?: number
+  group_ids: number[]
   daily_limit_usd?: number | null
   weekly_limit_usd?: number | null
   monthly_limit_usd?: number | null
@@ -49,6 +52,7 @@ export interface UpdateSubscriptionTemplateRequest {
   name?: string
   description?: string
   group_id?: number
+  group_ids?: number[]
   daily_limit_usd?: number | null
   weekly_limit_usd?: number | null
   monthly_limit_usd?: number | null

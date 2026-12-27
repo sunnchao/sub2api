@@ -136,9 +136,12 @@
                 <span v-if="row.template_name" class="ml-1 badge badge-primary text-[10px]">
                   {{ row.template_name }}
                 </span>
-                <span v-if="row.group" class="ml-1 text-xs text-gray-500 dark:text-gray-400"
-                  >({{ row.group.name }})</span
+                <span
+                  v-if="formatRedeemGroupNames(row)"
+                  class="ml-1 text-xs text-gray-500 dark:text-gray-400"
                 >
+                  ({{ formatRedeemGroupNames(row) }})
+                </span>
               </template>
               <template v-else>{{ value }}</template>
             </span>
@@ -656,6 +659,7 @@ import {
   getBrowserTimeZone,
   parseDateTimeLocalInput
 } from '@/utils/format'
+import { formatGroupNamesCompact, normalizeGroupDisplayItems } from '@/utils/subscriptionGroups'
 import type {
   RedeemCode,
   RedeemCodeType,
@@ -924,6 +928,16 @@ const buildRedeemQueryFilters = () => ({
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order
 })
+
+const formatRedeemGroupNames = (row: RedeemCode) => {
+  const items = normalizeGroupDisplayItems({
+    groups: row.groups,
+    groupIds: row.group_ids,
+    fallbackGroup: row.group,
+    fallbackGroupId: row.group_id
+  })
+  return formatGroupNamesCompact(items, t, 3)
+}
 
 const loadCodes = async () => {
   if (abortController) {

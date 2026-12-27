@@ -1179,10 +1179,12 @@ func (s *APIKeyService) GetAvailableGroups(ctx context.Context, userID int64) ([
 		return nil, fmt.Errorf("list active subscriptions: %w", err)
 	}
 
-	// 构建订阅分组 ID 集合
+	// 构建订阅分组 ID 集合（支持多分组共享额度订阅）
 	subscribedGroupIDs := make(map[int64]bool)
 	for _, sub := range activeSubscriptions {
-		subscribedGroupIDs[sub.GroupID] = true
+		for _, gid := range sub.BoundGroupIDs() {
+			subscribedGroupIDs[gid] = true
+		}
 	}
 
 	// 过滤出用户有权限的分组
@@ -1233,7 +1235,9 @@ func (s *APIKeyService) GetUserGroupVisibility(ctx context.Context, userID int64
 		return nil, false, fmt.Errorf("list active subscriptions: %w", err)
 	}
 	for _, sub := range subscriptions {
-		allowed[sub.GroupID] = struct{}{}
+		for _, gid := range sub.BoundGroupIDs() {
+			allowed[gid] = struct{}{}
+		}
 	}
 	return allowed, user.RestrictPublicGroups, nil
 }

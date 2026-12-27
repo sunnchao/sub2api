@@ -44,7 +44,9 @@ func isMissingExtTableErr(err error, dialectName string) bool {
 		strings.Contains(msg, "no such table: user_subscription_snapshots") ||
 		strings.Contains(msg, "no such table: subscription_plan_templates") ||
 		strings.Contains(msg, "no such table: payment_order_subscriptions") ||
-		strings.Contains(msg, "no such table: redeem_code_templates")
+		strings.Contains(msg, "no such table: redeem_code_templates") ||
+		strings.Contains(msg, "no such table: subscription_template_groups") ||
+		strings.Contains(msg, "no such table: subscription_plan_groups")
 }
 
 func nullableFloat64Ptr(v sql.NullFloat64) *float64 {
@@ -152,7 +154,11 @@ func (r *entSubscriptionTemplateStore) Create(ctx context.Context, tpl *Subscrip
 				return err
 			}
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		_ = rows.Close()
+		return r.setTemplateGroups(ctx, client, tpl.ID, normalizeOrderedGroupIDs(tpl.GroupID, tpl.GroupIDs))
 	}
 
 	query := `
@@ -175,7 +181,7 @@ func (r *entSubscriptionTemplateStore) Create(ctx context.Context, tpl *Subscrip
 	tpl.ID = id
 	tpl.CreatedAt = now
 	tpl.UpdatedAt = now
-	return nil
+	return r.setTemplateGroups(ctx, client, tpl.ID, normalizeOrderedGroupIDs(tpl.GroupID, tpl.GroupIDs))
 }
 
 func isUniqueConstraintError(err error) bool {
@@ -317,6 +323,9 @@ func (r *entSubscriptionTemplateStore) Update(ctx context.Context, tpl *Subscrip
 		return ErrSubscriptionTemplateNotFound
 	}
 	tpl.UpdatedAt = now
+	if err := r.setTemplateGroups(ctx, client, tpl.ID, normalizeOrderedGroupIDs(tpl.GroupID, tpl.GroupIDs)); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -346,60 +355,95 @@ func (r *entSubscriptionTemplateStore) Delete(ctx context.Context, id int64) err
 func (r *entSubscriptionTemplateStore) List(ctx context.Context, filter SubscriptionTemplateListFilter) ([]SubscriptionTemplate, error) {
 	client := entClientFromContext(ctx, r.client)
 	d := client.Driver().Dialect()
-	conds := []string{"st.deleted_at IS NULL"}
-	args := make([]any, 0, 4)
+	runList := func(useMultiTable bool) ([]SubscriptionTemplate, error) {
+		conds := []string{"st.deleted_at IS NULL"}
+		args := make([]any, 0, 6)
 
-	if filter.GroupID != nil && *filter.GroupID > 0 {
-		args = append(args, *filter.GroupID)
-		conds = append(conds, fmt.Sprintf("st.group_id = %s", extSQLPlaceholder(d, len(args))))
-	}
-	if status := strings.TrimSpace(filter.Status); status != "" {
-		args = append(args, status)
-		conds = append(conds, fmt.Sprintf("st.status = %s", extSQLPlaceholder(d, len(args))))
-	}
-	if platform := strings.TrimSpace(filter.Platform); platform != "" {
-		args = append(args, platform)
-		conds = append(conds, fmt.Sprintf("g.platform = %s", extSQLPlaceholder(d, len(args))))
-	}
-	if search := strings.TrimSpace(filter.Search); search != "" {
-		args = append(args, "%"+strings.ToLower(search)+"%")
-		p := extSQLPlaceholder(d, len(args))
-		conds = append(conds, fmt.Sprintf("(LOWER(st.name) LIKE %s OR LOWER(st.description) LIKE %s)", p, p))
-		if d != dialect.Postgres {
-			args = append(args, "%"+strings.ToLower(search)+"%")
+		if filter.GroupID != nil && *filter.GroupID > 0 {
+			if useMultiTable {
+				p1 := extSQLPlaceholder(d, len(args)+1)
+				args = append(args, *filter.GroupID)
+				if d == dialect.Postgres {
+					conds = append(conds, fmt.Sprintf("(st.group_id = %s OR EXISTS (SELECT 1 FROM subscription_template_groups stg WHERE stg.template_id = st.id AND stg.group_id = %s))", p1, p1))
+				} else {
+					p2 := extSQLPlaceholder(d, len(args)+1)
+					args = append(args, *filter.GroupID)
+					conds = append(conds, fmt.Sprintf("(st.group_id = %s OR EXISTS (SELECT 1 FROM subscription_template_groups stg WHERE stg.template_id = st.id AND stg.group_id = %s))", p1, p2))
+				}
+			} else {
+				args = append(args, *filter.GroupID)
+				conds = append(conds, fmt.Sprintf("st.group_id = %s", extSQLPlaceholder(d, len(args))))
+			}
 		}
+		if status := strings.TrimSpace(filter.Status); status != "" {
+			args = append(args, status)
+			conds = append(conds, fmt.Sprintf("st.status = %s", extSQLPlaceholder(d, len(args))))
+		}
+		if platform := strings.TrimSpace(filter.Platform); platform != "" {
+			if useMultiTable {
+				p1 := extSQLPlaceholder(d, len(args)+1)
+				args = append(args, platform)
+				if d == dialect.Postgres {
+					conds = append(conds, fmt.Sprintf("(g.platform = %s OR EXISTS (SELECT 1 FROM subscription_template_groups stg JOIN groups sg ON sg.id = stg.group_id WHERE stg.template_id = st.id AND sg.platform = %s AND sg.deleted_at IS NULL))", p1, p1))
+				} else {
+					p2 := extSQLPlaceholder(d, len(args)+1)
+					args = append(args, platform)
+					conds = append(conds, fmt.Sprintf("(g.platform = %s OR EXISTS (SELECT 1 FROM subscription_template_groups stg JOIN groups sg ON sg.id = stg.group_id WHERE stg.template_id = st.id AND sg.platform = %s AND sg.deleted_at IS NULL))", p1, p2))
+				}
+			} else {
+				args = append(args, platform)
+				conds = append(conds, fmt.Sprintf("g.platform = %s", extSQLPlaceholder(d, len(args))))
+			}
+		}
+		if search := strings.TrimSpace(filter.Search); search != "" {
+			args = append(args, "%"+strings.ToLower(search)+"%")
+			p := extSQLPlaceholder(d, len(args))
+			conds = append(conds, fmt.Sprintf("(LOWER(st.name) LIKE %s OR LOWER(st.description) LIKE %s)", p, p))
+			if d != dialect.Postgres {
+				args = append(args, "%"+strings.ToLower(search)+"%")
+			}
+		}
+
+		query := `
+			SELECT st.id, st.name, st.description, st.group_id,
+				st.daily_limit_usd, st.weekly_limit_usd, st.monthly_limit_usd, st.hourly_limit_usd,
+				st.hourly_window_hours, st.default_validity_days, st.status, st.sort_order, st.created_at, st.updated_at, st.deleted_at
+			FROM subscription_templates st
+			LEFT JOIN groups g ON g.id = st.group_id
+			WHERE ` + strings.Join(conds, " AND ") + `
+			ORDER BY st.sort_order ASC, st.id ASC`
+
+		rows, err := client.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]SubscriptionTemplate, 0)
+		for rows.Next() {
+			tpl, scanErr := scanSubscriptionTemplate(rows)
+			if scanErr != nil {
+				_ = rows.Close()
+				return nil, scanErr
+			}
+			out = append(out, *tpl)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		return out, nil
 	}
 
-	query := `
-		SELECT st.id, st.name, st.description, st.group_id,
-			st.daily_limit_usd, st.weekly_limit_usd, st.monthly_limit_usd, st.hourly_limit_usd,
-			st.hourly_window_hours, st.default_validity_days, st.status, st.sort_order, st.created_at, st.updated_at, st.deleted_at
-		FROM subscription_templates st
-		LEFT JOIN groups g ON g.id = st.group_id
-		WHERE ` + strings.Join(conds, " AND ") + `
-		ORDER BY st.sort_order ASC, st.id ASC`
-
-	rows, err := client.QueryContext(ctx, query, args...)
+	out, err := runList(true)
+	if err != nil && d != dialect.Postgres && strings.Contains(err.Error(), "no such table: subscription_template_groups") {
+		out, err = runList(false)
+	}
 	if err != nil {
 		if isMissingExtTableErr(err, d) {
 			return []SubscriptionTemplate{}, nil
 		}
-		return nil, err
-	}
-	out := make([]SubscriptionTemplate, 0)
-	for rows.Next() {
-		tpl, scanErr := scanSubscriptionTemplate(rows)
-		if scanErr != nil {
-			_ = rows.Close()
-			return nil, scanErr
-		}
-		out = append(out, *tpl)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
 		return nil, err
 	}
 	ptrs := make([]*SubscriptionTemplate, len(out))
@@ -497,21 +541,106 @@ func scanSubscriptionTemplate(rows interface{ Scan(dest ...any) error }) (*Subsc
 	return &tpl, nil
 }
 
+func (r *entSubscriptionTemplateStore) setTemplateGroups(ctx context.Context, client *dbent.Client, templateID int64, rawGroupIDs []int64) error {
+	if templateID <= 0 || client == nil {
+		return nil
+	}
+	d := client.Driver().Dialect()
+	groupIDs := normalizeOrderedGroupIDs(0, rawGroupIDs)
+	delQuery := fmt.Sprintf(`DELETE FROM subscription_template_groups WHERE template_id = %s`, extSQLPlaceholder(d, 1))
+	if _, err := client.ExecContext(ctx, delQuery, templateID); err != nil {
+		if isMissingExtTableErr(err, d) {
+			return nil
+		}
+		return err
+	}
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	values := make([]string, 0, len(groupIDs))
+	args := make([]any, 0, len(groupIDs)*4)
+	for idx, gid := range groupIDs {
+		base := len(args)
+		values = append(values, fmt.Sprintf("(%s, %s, %s, %s)",
+			extSQLPlaceholder(d, base+1),
+			extSQLPlaceholder(d, base+2),
+			extSQLPlaceholder(d, base+3),
+			extSQLPlaceholder(d, base+4),
+		))
+		args = append(args, templateID, gid, idx, now)
+	}
+	insertQuery := `INSERT INTO subscription_template_groups (template_id, group_id, sort_order, created_at) VALUES ` +
+		strings.Join(values, ", ") +
+		` ON CONFLICT (template_id, group_id) DO UPDATE SET sort_order = EXCLUDED.sort_order`
+	_, err := client.ExecContext(ctx, insertQuery, args...)
+	if isMissingExtTableErr(err, d) {
+		return nil
+	}
+	return err
+}
+
+func (r *entSubscriptionTemplateStore) getTemplateGroupIDs(ctx context.Context, client *dbent.Client, templateIDs []int64) (map[int64][]int64, error) {
+	out := make(map[int64][]int64)
+	if len(templateIDs) == 0 || client == nil {
+		return out, nil
+	}
+	d := client.Driver().Dialect()
+	args := make([]any, len(templateIDs))
+	for i, id := range templateIDs {
+		args[i] = id
+	}
+	query := fmt.Sprintf(`
+		SELECT template_id, group_id
+		FROM subscription_template_groups
+		WHERE template_id IN (%s)
+		ORDER BY template_id ASC, sort_order ASC, group_id ASC`,
+		extSQLInPlaceholders(d, 1, len(templateIDs)))
+	rows, err := client.QueryContext(ctx, query, args...)
+	if err != nil {
+		if isMissingExtTableErr(err, d) {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var tplID, gid int64
+		if scanErr := rows.Scan(&tplID, &gid); scanErr != nil {
+			return nil, scanErr
+		}
+		out[tplID] = append(out[tplID], gid)
+	}
+	return out, rows.Err()
+}
+
 func (r *entSubscriptionTemplateStore) attachGroups(ctx context.Context, client *dbent.Client, templates []*SubscriptionTemplate) error {
 	if len(templates) == 0 || client == nil {
 		return nil
 	}
+	tplIDs := make([]int64, 0, len(templates))
+	for _, t := range templates {
+		if t != nil && t.ID > 0 {
+			tplIDs = append(tplIDs, t.ID)
+		}
+	}
+	groupIDsByTpl, _ := r.getTemplateGroupIDs(ctx, client, tplIDs)
+
 	seen := make(map[int64]struct{}, len(templates))
 	ids := make([]int64, 0, len(templates))
 	for _, t := range templates {
-		if t == nil || t.GroupID <= 0 {
+		if t == nil {
 			continue
 		}
-		if _, ok := seen[t.GroupID]; ok {
-			continue
+		gids := normalizeOrderedGroupIDs(t.GroupID, groupIDsByTpl[t.ID])
+		t.GroupIDs = gids
+		for _, gid := range gids {
+			if _, ok := seen[gid]; ok {
+				continue
+			}
+			seen[gid] = struct{}{}
+			ids = append(ids, gid)
 		}
-		seen[t.GroupID] = struct{}{}
-		ids = append(ids, t.GroupID)
 	}
 	if len(ids) == 0 {
 		return nil
@@ -547,9 +676,17 @@ func (r *entSubscriptionTemplateStore) attachGroups(ctx context.Context, client 
 		}
 	}
 	for _, t := range templates {
-		if t != nil {
-			t.Group = byID[t.GroupID]
+		if t == nil {
+			continue
 		}
+		bound := make([]*Group, 0, len(t.GroupIDs))
+		for _, gid := range t.GroupIDs {
+			if g := byID[gid]; g != nil {
+				bound = append(bound, g)
+			}
+		}
+		t.Groups = bound
+		t.Group = byID[t.GroupID]
 	}
 	return nil
 }
@@ -807,4 +944,94 @@ func (r *entSubscriptionExtStore) GetRedeemCodeTemplates(ctx context.Context, re
 	return out, rows.Err()
 }
 
+func (r *entSubscriptionExtStore) SetPlanGroups(ctx context.Context, planID int64, rawGroupIDs []int64) error {
+	if planID <= 0 {
+		return nil
+	}
+	client := entClientFromContext(ctx, r.client)
+	d := client.Driver().Dialect()
+	groupIDs := normalizeOrderedGroupIDs(0, rawGroupIDs)
+	delQuery := fmt.Sprintf(`DELETE FROM subscription_plan_groups WHERE plan_id = %s`, extSQLPlaceholder(d, 1))
+	if _, err := client.ExecContext(ctx, delQuery, planID); err != nil {
+		if isMissingExtTableErr(err, d) {
+			return nil
+		}
+		return err
+	}
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	values := make([]string, 0, len(groupIDs))
+	args := make([]any, 0, len(groupIDs)*4)
+	for idx, gid := range groupIDs {
+		base := len(args)
+		values = append(values, fmt.Sprintf("(%s, %s, %s, %s)",
+			extSQLPlaceholder(d, base+1),
+			extSQLPlaceholder(d, base+2),
+			extSQLPlaceholder(d, base+3),
+			extSQLPlaceholder(d, base+4),
+		))
+		args = append(args, planID, gid, idx, now)
+	}
+	insertQuery := `INSERT INTO subscription_plan_groups (plan_id, group_id, sort_order, created_at) VALUES ` +
+		strings.Join(values, ", ") +
+		` ON CONFLICT (plan_id, group_id) DO UPDATE SET sort_order = EXCLUDED.sort_order`
+	_, err := client.ExecContext(ctx, insertQuery, args...)
+	if isMissingExtTableErr(err, d) {
+		return nil
+	}
+	return err
+}
+
+func (r *entSubscriptionExtStore) ClearPlanGroups(ctx context.Context, planID int64) error {
+	if planID <= 0 {
+		return nil
+	}
+	client := entClientFromContext(ctx, r.client)
+	d := client.Driver().Dialect()
+	query := fmt.Sprintf(`DELETE FROM subscription_plan_groups WHERE plan_id = %s`, extSQLPlaceholder(d, 1))
+	_, err := client.ExecContext(ctx, query, planID)
+	if isMissingExtTableErr(err, d) {
+		return nil
+	}
+	return err
+}
+
+func (r *entSubscriptionExtStore) GetPlanGroupIDs(ctx context.Context, planIDs []int64) (map[int64][]int64, error) {
+	out := make(map[int64][]int64)
+	if len(planIDs) == 0 {
+		return out, nil
+	}
+	client := entClientFromContext(ctx, r.client)
+	d := client.Driver().Dialect()
+	args := make([]any, len(planIDs))
+	for i, id := range planIDs {
+		args[i] = id
+	}
+	query := fmt.Sprintf(`
+		SELECT plan_id, group_id
+		FROM subscription_plan_groups
+		WHERE plan_id IN (%s)
+		ORDER BY plan_id ASC, sort_order ASC, group_id ASC`,
+		extSQLInPlaceholders(d, 1, len(planIDs)))
+	rows, err := client.QueryContext(ctx, query, args...)
+	if err != nil {
+		if isMissingExtTableErr(err, d) {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var planID, gid int64
+		if scanErr := rows.Scan(&planID, &gid); scanErr != nil {
+			return nil, scanErr
+		}
+		out[planID] = append(out[planID], gid)
+	}
+	return out, rows.Err()
+}
+
+var _ PlanGroupsRepository = (*entSubscriptionExtStore)(nil)
 var _ = errors.New

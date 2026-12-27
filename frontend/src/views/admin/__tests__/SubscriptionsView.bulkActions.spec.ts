@@ -34,7 +34,7 @@ function mountView() {
         DataTable: { name: 'DataTable', props: ['data', 'selectedKeys'], emits: ['update:selectedKeys', 'sort'], template: '<div />' },
         BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
         Pagination: true, Select: true, ConfirmDialog: true, Icon: true,
-        GroupBadge: true, GroupOptionItem: true, EmptyState: true, Teleport: true, RouterLink: true
+        GroupBadge: true, GroupOptionItem: true, GroupSelector: { name: 'GroupSelector', props: ['modelValue', 'groups'], emits: ['update:modelValue'], template: '<div />' }, SubscriptionGroupsBadges: true, EmptyState: true, Teleport: true, RouterLink: true
       }
     }
   })
@@ -111,7 +111,7 @@ describe('subscription bulk operations', () => {
     await wrapper.findAll('button').find(button => button.text() === 'admin.subscriptions.assignSubscription')!.trigger('click')
     const form = wrapper.get('#assign-subscription-form')
     await form.get('input[type="checkbox"]').setValue(true)
-    form.getComponent({ name: 'Select' }).vm.$emit('update:modelValue', 7)
+    form.getComponent({ name: 'GroupSelector' }).vm.$emit('update:modelValue', [7])
     const search = form.get('[data-assign-user-search] input')
     for (const id of [11, 22]) {
       listUsers.mockResolvedValue({ items: [{ id, email: `user${id}@example.com` }] })
@@ -128,7 +128,7 @@ describe('subscription bulk operations', () => {
     await form.trigger('submit')
     await form.trigger('submit')
     expect(bulkAssign).toHaveBeenCalledTimes(1)
-    expect(bulkAssign).toHaveBeenCalledWith({ user_ids: [11, 22], group_id: 7, validity_days: 30 })
+    expect(bulkAssign).toHaveBeenCalledWith({ user_ids: [11, 22], group_id: 7, group_ids: [7], validity_days: 30 })
     resolveAssign({ success_count: 1, failed_count: 1, subscriptions: [{ user_id: 11 }], errors: ['User 22: conflict'] })
     await flushPromises()
     expect(form.get('[data-test="assign-users"]').text()).not.toContain('user11@example.com')
@@ -137,7 +137,7 @@ describe('subscription bulk operations', () => {
     bulkAssign.mockResolvedValueOnce({ success_count: 1, failed_count: 0, subscriptions: [{ user_id: 22 }], errors: [] })
     await form.trigger('submit')
     await flushPromises()
-    expect(bulkAssign).toHaveBeenLastCalledWith({ user_ids: [22], group_id: 7, validity_days: 30 })
+    expect(bulkAssign).toHaveBeenLastCalledWith({ user_ids: [22], group_id: 7, group_ids: [7], validity_days: 30 })
     expect(form.find('[data-test="assign-users"]').exists()).toBe(false)
   })
 })

@@ -80,6 +80,7 @@ type SubscriptionTemplate struct {
 	Name                string
 	Description         string
 	GroupID             int64
+	GroupIDs            []int64
 	DailyLimitUSD       *float64
 	WeeklyLimitUSD      *float64
 	MonthlyLimitUSD     *float64
@@ -92,7 +93,8 @@ type SubscriptionTemplate struct {
 	UpdatedAt           time.Time
 	DeletedAt           *time.Time
 
-	Group *Group
+	Group  *Group
+	Groups []*Group
 }
 
 func (t *SubscriptionTemplate) IsActive() bool {

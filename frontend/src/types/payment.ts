@@ -132,13 +132,32 @@ export interface PaymentOrder {
 
 // ==================== Plans & Channels ====================
 
+export interface PlanGroupSummary {
+  id: number
+  name: string
+  platform: string
+  supported_platforms?: string[]
+  subscription_type?: 'standard' | 'subscription'
+  status?: string
+  rate_multiplier: number
+  peak_rate_enabled?: boolean
+  peak_start?: string
+  peak_end?: string
+  peak_rate_multiplier?: number
+  supported_model_scopes?: string[]
+}
+
 export interface SubscriptionPlan {
   id: number
   group_id: number
+  group_ids?: number[]
+  groups?: PlanGroupSummary[]
   template_id?: number | null
   template_name?: string
   group_platform?: string
   group_name?: string
+  group_subscription_type?: 'standard' | 'subscription'
+  group_status?: string
   rate_multiplier?: number
   peak_rate_enabled?: boolean
   peak_start?: string

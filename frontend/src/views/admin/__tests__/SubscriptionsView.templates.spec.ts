@@ -139,6 +139,8 @@ describe('SubscriptionsView templates & snapshot limits', () => {
           Select: true,
           GroupBadge: { props: ['name'], template: '<span>{{ name }}</span>' },
           GroupOptionItem: true,
+          GroupSelector: { name: 'GroupSelector', props: ['modelValue', 'groups'], emits: ['update:modelValue'], template: '<div data-testid="group-selector-stub" />' },
+          SubscriptionGroupsBadges: { props: ['items'], template: '<span><span v-for="i in items" :key="i.id">{{ i.name }}</span></span>' },
           BulkSubscriptionActionDialog: true,
           SubscriptionTemplatesTab: { template: '<div data-test="templates-tab-panel">templates</div>' },
           Icon: true,

@@ -271,15 +271,11 @@
 
           <template #cell-group="{ row }">
             <div class="flex flex-wrap items-center gap-1.5">
-              <GroupBadge
-                v-if="row.group"
-                :name="row.group.name"
-                :platform="row.group.platform"
-                :subscription-type="row.group.subscription_type"
-                :rate-multiplier="row.group.rate_multiplier"
+              <SubscriptionGroupsBadges
+                :items="subscriptionGroupItems(row)"
+                :max-visible="2"
                 :show-rate="false"
               />
-              <span v-else class="text-sm text-gray-400 dark:text-dark-500">-</span>
               <span v-if="row.template_name" class="badge badge-primary text-[11px]" data-test="sub-template-badge">
                 {{ row.template_name }}
               </span>
@@ -588,6 +584,7 @@
     <SubscriptionLimitsEditDialog
       :show="showEditLimitsModal"
       :subscription="editingLimitsSubscription"
+      :groups="groups"
       @close="showEditLimitsModal = false"
       @saved="loadSubscriptions"
     />
@@ -738,35 +735,12 @@
         </template>
 
         <div v-else>
-          <label class="input-label">{{ t('admin.subscriptions.form.group') }}</label>
-          <Select
-            v-model="assignForm.group_id"
-            :disabled="submitting"
-            :options="subscriptionGroupOptions"
-            :placeholder="t('admin.subscriptions.selectGroup')"
-          >
-            <template #selected="{ option }">
-              <GroupBadge
-                v-if="option"
-                :name="(option as unknown as GroupOption).label"
-                :platform="(option as unknown as GroupOption).platform"
-                :subscription-type="(option as unknown as GroupOption).subscriptionType"
-                :rate-multiplier="(option as unknown as GroupOption).rate"
-              />
-              <span v-else class="text-gray-400">{{ t('admin.subscriptions.selectGroup') }}</span>
-            </template>
-            <template #option="{ option, selected }">
-              <GroupOptionItem
-                :name="(option as unknown as GroupOption).label"
-                :platform="(option as unknown as GroupOption).platform"
-                :subscription-type="(option as unknown as GroupOption).subscriptionType"
-                :rate-multiplier="(option as unknown as GroupOption).rate"
-                :description="(option as unknown as GroupOption).description"
-                :selected="selected"
-              />
-            </template>
-          </Select>
-          <p class="input-hint">{{ t('admin.subscriptions.groupHint') }}</p>
+          <GroupSelector
+            v-model="assignForm.group_ids"
+            :groups="activeAssignGroups"
+            data-test="assign-group-selector"
+          />
+          <p class="input-hint">{{ t('admin.subscriptions.multiGroupHint') }}</p>
         </div>
         <div>
           <label class="input-label">{{ t('admin.subscriptions.form.validityDays') }}</label>
@@ -1000,7 +974,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import type { AdminUser, UserSubscription, Group, GroupPlatform, SubscriptionType } from '@/types'
+import type { AdminUser, UserSubscription, Group } from '@/types'
 import type { SimpleUser } from '@/api/admin/usage'
 import type { SubscriptionBulkAction, SubscriptionBulkActionResult, BulkAssignSubscriptionResult } from '@/api/admin/subscriptions'
 import type { SubscriptionTemplate } from '@/api/admin/subscriptionTemplates'
@@ -1019,8 +993,13 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Select from '@/components/common/Select.vue'
-import GroupBadge from '@/components/common/GroupBadge.vue'
-import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
+import SubscriptionGroupsBadges from '@/components/common/SubscriptionGroupsBadges.vue'
+import GroupSelector from '@/components/common/GroupSelector.vue'
+import {
+  formatGroupNamesCompact,
+  normalizeGroupDisplayItems,
+  subscriptionGroupItems
+} from '@/utils/subscriptionGroups'
 import Icon from '@/components/icons/Icon.vue'
 import {
   getRemainingDurationParts,
@@ -1032,15 +1011,6 @@ import { GROUP_PLATFORM_OPTIONS } from '@/constants/platforms'
 
 const { t } = useI18n()
 const appStore = useAppStore()
-
-interface GroupOption {
-  value: number
-  label: string
-  description: string | null
-  platform: GroupPlatform
-  subscriptionType: SubscriptionType
-  rate: number
-}
 
 // Guide modal state
 const showGuideModal = ref(false)
@@ -1284,18 +1254,32 @@ const restoringSubscription = ref<UserSubscription | null>(null)
 const assignForm = reactive({
   user_id: null as number | null,
   group_id: null as number | null,
+  group_ids: [] as number[],
   template_id: null as number | null,
   mode: 'stack' as 'stack' | 'extend',
   validity_days: 30
 })
 
+const activeAssignGroups = computed(() =>
+  groups.value.filter((g) => g.status === 'active')
+)
+
 const activeTemplateOptions = computed(() =>
   subscriptionTemplates.value
     .filter((tpl) => tpl.status === 'active')
-    .map((tpl) => ({
-      value: tpl.id,
-      label: tpl.group ? `${tpl.name} (${tpl.group.name})` : tpl.name
-    }))
+    .map((tpl) => {
+      const items = normalizeGroupDisplayItems({
+        groups: tpl.groups,
+        groupIds: tpl.group_ids,
+        fallbackGroup: tpl.group,
+        fallbackGroupId: tpl.group_id
+      })
+      const summary = formatGroupNamesCompact(items, t)
+      return {
+        value: tpl.id,
+        label: summary ? `${tpl.name} (${summary})` : tpl.name
+      }
+    })
 )
 
 const assignModeOptions = computed(() => [
@@ -1324,20 +1308,6 @@ const platformFilterOptions = computed(() => [
   { value: '', label: t('admin.subscriptions.allPlatforms') },
   ...GROUP_PLATFORM_OPTIONS
 ])
-
-// Group options for assign (only subscription type groups)
-const subscriptionGroupOptions = computed(() =>
-  groups.value
-    .filter((g) => g.subscription_type === 'subscription' && g.status === 'active')
-    .map((g) => ({
-      value: g.id,
-      label: g.name,
-      description: g.description,
-      platform: g.platform,
-      subscriptionType: g.subscription_type,
-      rate: g.rate_multiplier
-    }))
-)
 
 const applyFilters = () => {
   clearSelection()
@@ -1555,6 +1525,7 @@ const closeAssignModal = () => {
   batchAssignResult.value = null
   assignForm.user_id = null
   assignForm.group_id = null
+  assignForm.group_ids = []
   assignForm.template_id = null
   assignForm.mode = 'stack'
   assignForm.validity_days = 30
@@ -1583,7 +1554,7 @@ const handleAssignSubscription = async () => {
       appStore.showError(t('admin.subscriptions.assignSource.templateRequired'))
       return
     }
-  } else if (!assignForm.group_id) {
+  } else if (assignForm.group_ids.length === 0 && !assignForm.group_id) {
     appStore.showError(t('admin.subscriptions.pleaseSelectGroup'))
     return
   }
@@ -1594,6 +1565,9 @@ const handleAssignSubscription = async () => {
 
   submitting.value = true
   try {
+    const directGroupIds = assignForm.group_ids.length > 0
+      ? [...assignForm.group_ids]
+      : (assignForm.group_id ? [assignForm.group_id] : [])
     const idempotencyKey = useTemplate ? generateAssignIdempotencyKey() : undefined
     if (batchAssignEnabled.value) {
       const payload = useTemplate
@@ -1605,7 +1579,8 @@ const handleAssignSubscription = async () => {
           }
         : {
             user_ids: assignUsers.value.map((user) => user.id),
-            group_id: assignForm.group_id!,
+            group_id: directGroupIds[0],
+            group_ids: directGroupIds,
             validity_days: assignForm.validity_days
           }
       batchAssignResult.value = idempotencyKey
@@ -1629,7 +1604,8 @@ const handleAssignSubscription = async () => {
         }
       : {
           user_id: assignForm.user_id!,
-          group_id: assignForm.group_id!,
+          group_id: directGroupIds[0],
+          group_ids: directGroupIds,
           validity_days: assignForm.validity_days
         }
     if (idempotencyKey) {

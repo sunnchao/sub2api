@@ -75,8 +75,12 @@ func validatePlanPatch(req UpdatePlanRequest) error {
 
 // PlanGroupInfo holds the group details needed for subscription plan display.
 type PlanGroupInfo struct {
+	ID                 int64    `json:"id"`
 	Platform           string   `json:"platform"`
+	SupportedPlatforms []string `json:"supported_platforms,omitempty"`
 	Name               string   `json:"name"`
+	SubscriptionType   string   `json:"subscription_type"`
+	Status             string   `json:"status"`
 	RateMultiplier     float64  `json:"rate_multiplier"`
 	PeakRateEnabled    bool     `json:"peak_rate_enabled"`
 	PeakStart          string   `json:"peak_start"`
@@ -93,14 +97,68 @@ type PlanGroupInfo struct {
 	I18n GroupI18n `json:"-"`
 }
 
-// GetGroupInfoMap returns a map of group_id → PlanGroupInfo for the given plans.
+// GetPlanGroupIDsMap resolves authoritative ordered group IDs per plan:
+// template-linked plans use the template's bound groups; direct plans use subscription_plan_groups (fallback plan.GroupID).
+func (s *PaymentConfigService) GetPlanGroupIDsMap(ctx context.Context, plans []*dbent.SubscriptionPlan, planTemplates map[int64]PlanTemplateInfo) map[int64][]int64 {
+	out := make(map[int64][]int64, len(plans))
+	if len(plans) == 0 {
+		return out
+	}
+	directPlanIDs := make([]int64, 0, len(plans))
+	for _, p := range plans {
+		if p == nil || p.ID <= 0 {
+			continue
+		}
+		if tpl, ok := planTemplates[p.ID]; ok && len(tpl.GroupIDs) > 0 {
+			out[p.ID] = normalizeOrderedGroupIDs(0, tpl.GroupIDs)
+			continue
+		}
+		directPlanIDs = append(directPlanIDs, p.ID)
+	}
+	var stored map[int64][]int64
+	if len(directPlanIDs) > 0 && s != nil && s.entClient != nil {
+		if extStore, ok := newEntSubscriptionExtStore(s.entClient).(PlanGroupsRepository); ok && extStore != nil {
+			if m, err := extStore.GetPlanGroupIDs(ctx, directPlanIDs); err == nil {
+				stored = m
+			}
+		}
+	}
+	for _, p := range plans {
+		if p == nil || p.ID <= 0 {
+			continue
+		}
+		if _, exists := out[p.ID]; exists {
+			continue
+		}
+		out[p.ID] = normalizeOrderedGroupIDs(p.GroupID, stored[p.ID])
+	}
+	return out
+}
+
+// GetGroupInfoMap returns a map of group_id → PlanGroupInfo for the given plans (including all multi-bound groups).
 func (s *PaymentConfigService) GetGroupInfoMap(ctx context.Context, plans []*dbent.SubscriptionPlan) map[int64]PlanGroupInfo {
+	planTemplates := s.GetPlanTemplateMap(ctx, plans)
+	return s.GetGroupInfoMapWithTemplates(ctx, plans, planTemplates)
+}
+
+// GetGroupInfoMapWithTemplates returns group info covering all group IDs referenced by plans or their templates.
+func (s *PaymentConfigService) GetGroupInfoMapWithTemplates(ctx context.Context, plans []*dbent.SubscriptionPlan, planTemplates map[int64]PlanTemplateInfo) map[int64]PlanGroupInfo {
+	planGroupIDs := s.GetPlanGroupIDsMap(ctx, plans, planTemplates)
 	ids := make([]int64, 0, len(plans))
 	seen := make(map[int64]bool)
+	addID := func(gid int64) {
+		if gid > 0 && !seen[gid] {
+			seen[gid] = true
+			ids = append(ids, gid)
+		}
+	}
 	for _, p := range plans {
-		if !seen[p.GroupID] {
-			seen[p.GroupID] = true
-			ids = append(ids, p.GroupID)
+		if p == nil {
+			continue
+		}
+		addID(p.GroupID)
+		for _, gid := range planGroupIDs[p.ID] {
+			addID(gid)
 		}
 	}
 	if len(ids) == 0 {
@@ -113,8 +171,11 @@ func (s *PaymentConfigService) GetGroupInfoMap(ctx context.Context, plans []*dbe
 	m := make(map[int64]PlanGroupInfo, len(groups))
 	for _, g := range groups {
 		m[int64(g.ID)] = PlanGroupInfo{
+			ID:                 int64(g.ID),
 			Platform:           g.Platform,
 			Name:               g.Name,
+			SubscriptionType:   g.SubscriptionType,
+			Status:             g.Status,
 			RateMultiplier:     g.RateMultiplier,
 			PeakRateEnabled:    g.PeakRateEnabled,
 			PeakStart:          g.PeakStart,
@@ -141,14 +202,24 @@ func (s *PaymentConfigService) ListPlansForSale(ctx context.Context) ([]*dbent.S
 }
 
 func (s *PaymentConfigService) CreatePlan(ctx context.Context, req CreatePlanRequest) (*dbent.SubscriptionPlan, error) {
+	var directGroupIDs []int64
 	if req.TemplateID != nil && *req.TemplateID > 0 {
 		tpl, err := s.resolveActiveTemplateForPlan(ctx, *req.TemplateID)
 		if err != nil {
 			return nil, err
 		}
-		req.GroupID = tpl.GroupID
+		tplGroupIDs := tpl.BoundGroupIDs()
+		req.GroupID = tplGroupIDs[0]
 		if req.ValidityDays <= 0 && tpl.DefaultValidityDays > 0 {
 			req.ValidityDays = tpl.DefaultValidityDays
+		}
+	} else {
+		directGroupIDs = normalizeOrderedGroupIDs(req.GroupID, req.GroupIDs)
+		if len(directGroupIDs) > 0 {
+			req.GroupID = directGroupIDs[0]
+		}
+		if err := s.validateDirectPlanGroups(ctx, directGroupIDs); err != nil {
+			return nil, err
 		}
 	}
 	if err := validatePlanRequired(req.Name, req.GroupID, req.Price, req.ValidityDays, req.ValidityUnit, req.OriginalPrice); err != nil {
@@ -174,6 +245,11 @@ func (s *PaymentConfigService) CreatePlan(ctx context.Context, req CreatePlanReq
 		if bindErr := s.setPlanTemplateBinding(ctx, plan.ID, *req.TemplateID); bindErr != nil {
 			return nil, bindErr
 		}
+		_ = s.clearPlanGroupsBinding(ctx, plan.ID)
+	} else if len(directGroupIDs) > 0 {
+		if bindErr := s.setPlanGroupsBinding(ctx, plan.ID, directGroupIDs); bindErr != nil {
+			return nil, bindErr
+		}
 	}
 	return plan, nil
 }
@@ -186,14 +262,32 @@ func (s *PaymentConfigService) UpdatePlan(ctx context.Context, id int64, req Upd
 		return nil, err
 	}
 	u := s.entClient.SubscriptionPlan.UpdateOneID(id)
+	var directGroupIDs []int64
+	updateDirectGroups := false
 	if req.TemplateID != nil && *req.TemplateID > 0 {
 		tpl, err := s.resolveActiveTemplateForPlan(ctx, *req.TemplateID)
 		if err != nil {
 			return nil, err
 		}
-		u.SetGroupID(tpl.GroupID)
+		tplGroupIDs := tpl.BoundGroupIDs()
+		u.SetGroupID(tplGroupIDs[0])
+	} else if req.GroupIDs != nil {
+		directGroupIDs = normalizeOrderedGroupIDs(0, req.GroupIDs)
+		if len(directGroupIDs) == 0 {
+			return nil, infraerrors.BadRequest("PLAN_GROUP_REQUIRED", "at least one group is required")
+		}
+		if err := s.validateDirectPlanGroups(ctx, directGroupIDs); err != nil {
+			return nil, err
+		}
+		u.SetGroupID(directGroupIDs[0])
+		updateDirectGroups = true
 	} else if req.GroupID != nil {
+		directGroupIDs = []int64{*req.GroupID}
+		if err := s.validateDirectPlanGroups(ctx, directGroupIDs); err != nil {
+			return nil, err
+		}
 		u.SetGroupID(*req.GroupID)
+		updateDirectGroups = true
 	}
 	if req.Name != nil {
 		u.SetName(*req.Name)
@@ -240,8 +334,22 @@ func (s *PaymentConfigService) UpdatePlan(ctx context.Context, id int64, req Upd
 		if clearErr := s.clearPlanTemplateBinding(ctx, plan.ID); clearErr != nil {
 			return nil, clearErr
 		}
+		if updateDirectGroups {
+			if bindErr := s.setPlanGroupsBinding(ctx, plan.ID, directGroupIDs); bindErr != nil {
+				return nil, bindErr
+			}
+		} else if plan.GroupID > 0 {
+			if bindErr := s.setPlanGroupsBinding(ctx, plan.ID, []int64{plan.GroupID}); bindErr != nil {
+				return nil, bindErr
+			}
+		}
 	} else if req.TemplateID != nil && *req.TemplateID > 0 {
 		if bindErr := s.setPlanTemplateBinding(ctx, plan.ID, *req.TemplateID); bindErr != nil {
+			return nil, bindErr
+		}
+		_ = s.clearPlanGroupsBinding(ctx, plan.ID)
+	} else if updateDirectGroups {
+		if bindErr := s.setPlanGroupsBinding(ctx, plan.ID, directGroupIDs); bindErr != nil {
 			return nil, bindErr
 		}
 	}

@@ -179,6 +179,7 @@ type UpdateProviderInstanceRequest struct {
 }
 type CreatePlanRequest struct {
 	GroupID       int64    `json:"group_id"`
+	GroupIDs      []int64  `json:"group_ids"`
 	TemplateID    *int64   `json:"template_id"`
 	Name          string   `json:"name"`
 	Description   string   `json:"description"`
@@ -195,6 +196,7 @@ type CreatePlanRequest struct {
 
 type UpdatePlanRequest struct {
 	GroupID       *int64   `json:"group_id"`
+	GroupIDs      []int64  `json:"group_ids"`
 	TemplateID    *int64   `json:"template_id"`
 	ClearTemplate bool     `json:"clear_template"`
 	Name          *string  `json:"name"`

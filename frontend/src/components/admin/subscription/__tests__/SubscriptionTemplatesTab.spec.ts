@@ -13,9 +13,13 @@ const { listMock, createMock, updateMock, removeMock, showSuccessMock, showError
   showErrorMock: vi.fn()
 }))
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (k: string) => k })
-}))
+vi.mock('vue-i18n', async () => {
+  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+  return {
+    ...actual,
+    useI18n: () => ({ t: (k: string) => k })
+  }
+})
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
@@ -24,14 +28,15 @@ vi.mock('@/stores/app', () => ({
   })
 }))
 
-vi.mock('@/api/admin/subscriptionTemplates', () => ({
-  subscriptionTemplatesAPI: {
+vi.mock('@/api/admin/subscriptionTemplates', () => {
+  const api = {
     list: listMock,
     create: createMock,
     update: updateMock,
     remove: removeMock
   }
-}))
+  return { default: api, subscriptionTemplatesAPI: api }
+})
 
 const DataTableStub = defineComponent({
   name: 'DataTable',
@@ -56,6 +61,23 @@ const SelectStub = defineComponent({
     <select :value="modelValue ?? ''" @change="$emit('update:modelValue', $event.target.value === '' ? null : Number($event.target.value)); $emit('change')">
       <option v-for="o in options" :key="String(o.value)" :value="o.value">{{ o.label }}</option>
     </select>
+  `
+})
+
+const GroupSelectorStub = defineComponent({
+  name: 'GroupSelector',
+  props: { modelValue: { type: Array, default: () => [] }, groups: { type: Array, default: () => [] } },
+  emits: ['update:modelValue'],
+  template: `
+    <div>
+      <button
+        v-for="g in groups"
+        :key="g.id"
+        type="button"
+        :data-testid="'template-group-opt-' + g.id"
+        @click="$emit('update:modelValue', [...modelValue, g.id])"
+      >{{ g.name }}</button>
+    </div>
   `
 })
 
@@ -123,6 +145,8 @@ describe('SubscriptionTemplatesTab', () => {
         stubs: {
           DataTable: DataTableStub,
           Select: SelectStub,
+          GroupSelector: GroupSelectorStub,
+          SubscriptionGroupsBadges: { props: ['items'], template: '<span><span v-for="i in items" :key="i.id">{{ i.name }}</span></span>' },
           BaseDialog: BaseDialogStub,
           ConfirmDialog: ConfirmDialogStub,
           GroupBadge: { props: ['name'], template: '<span>{{ name }}</span>' },
@@ -142,7 +166,7 @@ describe('SubscriptionTemplatesTab', () => {
     // Create new template
     await wrapper.get('[data-testid="create-template-btn"]').trigger('click')
     await wrapper.get('[data-testid="template-name-input"]').setValue('Claude Pro')
-    await wrapper.get('[data-testid="template-group-select"]').setValue('10')
+    await wrapper.get('[data-testid="template-group-opt-10"]').trigger('click')
     await wrapper.get('[data-testid="template-daily-limit"]').setValue('50')
     await wrapper.get('#subscription-template-form').trigger('submit')
     await flushPromises()
@@ -151,6 +175,7 @@ describe('SubscriptionTemplatesTab', () => {
       expect.objectContaining({
         name: 'Claude Pro',
         group_id: 10,
+        group_ids: [10],
         daily_limit_usd: 50,
         weekly_limit_usd: null
       })

@@ -2028,6 +2028,8 @@ export interface RedeemCode {
   validity_days?: number // 订阅类型专用
   user?: User
   group?: Group // 关联的分组
+  group_ids?: number[]
+  groups?: Group[]
 }
 
 export interface GenerateRedeemCodesRequest {
@@ -2279,6 +2281,8 @@ export interface UserSubscription {
   expires_at: string | null
   user?: User
   group?: Group
+  group_ids?: number[]
+  groups?: Group[]
 }
 
 export interface UsageWindowProgress {
@@ -2308,6 +2312,7 @@ export interface SubscriptionProgress {
 export interface AssignSubscriptionRequest {
   user_id: number
   group_id?: number
+  group_ids?: number[]
   template_id?: number | null
   mode?: 'stack' | 'extend'
   validity_days?: number
@@ -2317,10 +2322,15 @@ export interface AssignSubscriptionRequest {
 export interface BulkAssignSubscriptionRequest {
   user_ids: number[]
   group_id?: number
+  group_ids?: number[]
   template_id?: number | null
   mode?: 'stack' | 'extend'
   validity_days?: number
   notes?: string
+}
+
+export interface UpdateSubscriptionGroupsRequest {
+  group_ids: number[]
 }
 
 export interface UpdateSubscriptionLimitsRequest {

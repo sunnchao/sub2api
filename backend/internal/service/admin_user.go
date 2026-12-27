@@ -1293,18 +1293,15 @@ func (s *adminServiceImpl) GenerateRedeemCodes(ctx context.Context, input *Gener
 			if !tpl.IsActive() {
 				return nil, ErrSubscriptionTemplateInactive
 			}
-			group, err := s.groupRepo.GetByID(ctx, tpl.GroupID)
-			if err != nil {
-				return nil, fmt.Errorf("group not found: %w", err)
-			}
-			if !group.IsActive() {
-				return nil, infraerrors.BadRequest("GROUP_INACTIVE", "target group is not active")
+			tplGroupIDs := tpl.BoundGroupIDs()
+			if _, err := validateActiveGroups(ctx, s.groupRepo, tplGroupIDs, false); err != nil {
+				return nil, err
 			}
 			mode, err := NormalizeRedeemSubscriptionMode(input.RedeemMode)
 			if err != nil {
 				return nil, err
 			}
-			gid := tpl.GroupID
+			gid := tplGroupIDs[0]
 			tid := tpl.ID
 			resolvedGroupID = &gid
 			resolvedTemplateID = &tid

@@ -11,6 +11,7 @@ import type {
   BulkAssignSubscriptionRequest,
   ExtendSubscriptionRequest,
   UpdateSubscriptionLimitsRequest,
+  UpdateSubscriptionGroupsRequest,
   PaginatedResponse
 } from '@/types'
 
@@ -157,6 +158,17 @@ export async function updateLimits(
 }
 
 /**
+ * Replace the bound groups of an issued user subscription
+ */
+export async function updateGroups(
+  id: number,
+  request: UpdateSubscriptionGroupsRequest
+): Promise<UserSubscription> {
+  const { data } = await apiClient.put<UserSubscription>(`/admin/subscriptions/${id}/groups`, request)
+  return data
+}
+
+/**
  * Extend subscription validity
  * @param id - Subscription ID
  * @param request - Extension request with days
@@ -261,6 +273,7 @@ export const subscriptionsAPI = {
   bulkAction,
   extend,
   updateLimits,
+  updateGroups,
   revoke,
   restore,
   resetQuota,

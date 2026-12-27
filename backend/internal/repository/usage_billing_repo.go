@@ -253,6 +253,30 @@ func incrementUsageBillingSubscription(ctx context.Context, tx *sql.Tx, subscrip
 			monthly_usage_usd = us.monthly_usage_usd + $1,
 			hourly_usage_usd = us.hourly_usage_usd + $1,
 			updated_at = NOW()
+		WHERE us.id = $2
+			AND us.deleted_at IS NULL
+			AND (
+				EXISTS (
+					SELECT 1 FROM user_subscription_groups usg
+					JOIN groups g ON g.id = usg.group_id
+					WHERE usg.subscription_id = us.id
+						AND g.deleted_at IS NULL
+				)
+				OR EXISTS (
+					SELECT 1 FROM groups g
+					WHERE g.id = us.group_id
+						AND g.deleted_at IS NULL
+				)
+			)
+	`
+	const legacyUpdateSQL = `
+		UPDATE user_subscriptions us
+		SET
+			daily_usage_usd = us.daily_usage_usd + $1,
+			weekly_usage_usd = us.weekly_usage_usd + $1,
+			monthly_usage_usd = us.monthly_usage_usd + $1,
+			hourly_usage_usd = us.hourly_usage_usd + $1,
+			updated_at = NOW()
 		FROM groups g
 		WHERE us.id = $2
 			AND us.deleted_at IS NULL
@@ -260,6 +284,9 @@ func incrementUsageBillingSubscription(ctx context.Context, tx *sql.Tx, subscrip
 			AND g.deleted_at IS NULL
 	`
 	res, err := tx.ExecContext(ctx, updateSQL, costUSD, subscriptionID)
+	if err != nil && strings.Contains(err.Error(), "no such table: user_subscription_groups") {
+		res, err = tx.ExecContext(ctx, legacyUpdateSQL, costUSD, subscriptionID)
+	}
 	if err != nil {
 		return err
 	}

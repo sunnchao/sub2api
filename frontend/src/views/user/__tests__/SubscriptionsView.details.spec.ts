@@ -85,4 +85,45 @@ describe('SubscriptionsView view usage details button', () => {
       },
     })
   })
+
+  it('renders multi-group badges alongside template_name using sub.groups', async () => {
+    getMySubscriptions.mockResolvedValue([
+      {
+        id: 88,
+        user_id: 1,
+        group_id: 5,
+        group_ids: [5, 6, 7],
+        template_id: 3,
+        template_name: 'Cross-Platform Pack',
+        status: 'active',
+        starts_at: '2026-11-01T00:00:00Z',
+        expires_at: '2099-12-01T00:00:00Z',
+        groups: [
+          { id: 5, name: 'Claude Sub', platform: 'anthropic', rate_multiplier: 1.0, status: 'active' },
+          { id: 6, name: 'OpenAI Std', platform: 'openai', rate_multiplier: 1.5, status: 'active' },
+          { id: 7, name: 'Gemini Std', platform: 'gemini', rate_multiplier: 0.8, status: 'active' },
+        ],
+      },
+    ])
+
+    const wrapper = mount(SubscriptionsView, {
+      global: {
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          Icon: true,
+          SubscriptionGroupsBadges: {
+            props: ['items'],
+            template: '<div data-testid="sub-groups-list"><span v-for="i in items" :key="i.id">{{ i.name }}</span></div>',
+          },
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Cross-Platform Pack')
+    const groupsText = wrapper.get('[data-testid="sub-groups-list"]').text()
+    expect(groupsText).toContain('Claude Sub')
+    expect(groupsText).toContain('OpenAI Std')
+    expect(groupsText).toContain('Gemini Std')
+  })
 })

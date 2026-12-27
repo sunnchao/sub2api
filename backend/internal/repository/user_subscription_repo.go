@@ -76,6 +76,7 @@ func (r *userSubscriptionRepository) GetByID(ctx context.Context, id int64) (*se
 	}
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
+	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -90,6 +91,7 @@ func (r *userSubscriptionRepository) GetByIDForUpdate(ctx context.Context, id in
 	}
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
+	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -107,13 +109,19 @@ func (r *userSubscriptionRepository) GetByIDIncludeDeleted(ctx context.Context, 
 	}
 	out := userSubscriptionEntityToServicePreserveStatus(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
+	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
 	return out, nil
 }
 
 func (r *userSubscriptionRepository) GetByUserIDAndGroupID(ctx context.Context, userID, groupID int64) (*service.UserSubscription, error) {
 	client := clientFromContext(ctx, r.client)
+	joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, groupID)
+	groupPred := usersubscription.GroupIDEQ(groupID)
+	if len(joinIDs) > 0 {
+		groupPred = usersubscription.Or(usersubscription.GroupIDEQ(groupID), usersubscription.IDIn(joinIDs...))
+	}
 	m, err := client.UserSubscription.Query().
-		Where(usersubscription.UserIDEQ(userID), usersubscription.GroupIDEQ(groupID)).
+		Where(usersubscription.UserIDEQ(userID), groupPred).
 		WithGroup().
 		Order(dbent.Desc(usersubscription.FieldExpiresAt), dbent.Desc(usersubscription.FieldID)).
 		First(ctx)
@@ -122,15 +130,21 @@ func (r *userSubscriptionRepository) GetByUserIDAndGroupID(ctx context.Context, 
 	}
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
+	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
 	return out, nil
 }
 
 func (r *userSubscriptionRepository) GetActiveByUserIDAndGroupID(ctx context.Context, userID, groupID int64) (*service.UserSubscription, error) {
 	client := clientFromContext(ctx, r.client)
+	joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, groupID)
+	groupPred := usersubscription.GroupIDEQ(groupID)
+	if len(joinIDs) > 0 {
+		groupPred = usersubscription.Or(usersubscription.GroupIDEQ(groupID), usersubscription.IDIn(joinIDs...))
+	}
 	m, err := client.UserSubscription.Query().
 		Where(
 			usersubscription.UserIDEQ(userID),
-			usersubscription.GroupIDEQ(groupID),
+			groupPred,
 			usersubscription.StatusEQ(service.SubscriptionStatusActive),
 			usersubscription.ExpiresAtGT(time.Now()),
 		).
@@ -146,6 +160,7 @@ func (r *userSubscriptionRepository) GetActiveByUserIDAndGroupID(ctx context.Con
 	}
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
+	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -214,6 +229,7 @@ func (r *userSubscriptionRepository) ListByUserID(ctx context.Context, userID in
 	}
 	out := userSubscriptionEntitiesToService(subs)
 	_ = r.attachSubscriptionSnapshots(ctx, client, out)
+	_ = r.attachSubscriptionGroups(ctx, client, out)
 	return out, nil
 }
 
@@ -233,12 +249,18 @@ func (r *userSubscriptionRepository) ListActiveByUserID(ctx context.Context, use
 	}
 	out := userSubscriptionEntitiesToService(subs)
 	_ = r.attachSubscriptionSnapshots(ctx, client, out)
+	_ = r.attachSubscriptionGroups(ctx, client, out)
 	return out, nil
 }
 
 func (r *userSubscriptionRepository) ListByGroupID(ctx context.Context, groupID int64, params pagination.PaginationParams) ([]service.UserSubscription, *pagination.PaginationResult, error) {
 	client := clientFromContext(ctx, r.client)
-	q := client.UserSubscription.Query().Where(usersubscription.GroupIDEQ(groupID))
+	joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, groupID)
+	groupPred := usersubscription.GroupIDEQ(groupID)
+	if len(joinIDs) > 0 {
+		groupPred = usersubscription.Or(usersubscription.GroupIDEQ(groupID), usersubscription.IDIn(joinIDs...))
+	}
+	q := client.UserSubscription.Query().Where(groupPred)
 
 	total, err := q.Clone().Count(ctx)
 	if err != nil {
@@ -258,6 +280,7 @@ func (r *userSubscriptionRepository) ListByGroupID(ctx context.Context, groupID 
 
 	out := userSubscriptionEntitiesToService(subs)
 	_ = r.attachSubscriptionSnapshots(ctx, client, out)
+	_ = r.attachSubscriptionGroups(ctx, client, out)
 	return out, paginationResultFromTotal(int64(total), params), nil
 }
 
@@ -269,14 +292,24 @@ func (r *userSubscriptionRepository) List(ctx context.Context, params pagination
 		q = q.Where(usersubscription.UserIDEQ(*userID))
 	}
 	if groupID != nil {
-		q = q.Where(usersubscription.GroupIDEQ(*groupID))
+		joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, *groupID)
+		if len(joinIDs) > 0 {
+			q = q.Where(usersubscription.Or(usersubscription.GroupIDEQ(*groupID), usersubscription.IDIn(joinIDs...)))
+		} else {
+			q = q.Where(usersubscription.GroupIDEQ(*groupID))
+		}
 	}
 	if platform != "" {
 		groupPredicates := []predicate.Group{group.PlatformEQ(platform)}
 		if includeSoftDeleted {
 			groupPredicates = append(groupPredicates, group.DeletedAtIsNil())
 		}
-		q = q.Where(usersubscription.HasGroupWith(groupPredicates...))
+		joinIDs, _ := r.subscriptionIDsMatchingPlatform(ctx, client, platform)
+		if len(joinIDs) > 0 {
+			q = q.Where(usersubscription.Or(usersubscription.HasGroupWith(groupPredicates...), usersubscription.IDIn(joinIDs...)))
+		} else {
+			q = q.Where(usersubscription.HasGroupWith(groupPredicates...))
+		}
 	}
 
 	// Status filtering with real-time expiration check
@@ -356,14 +389,20 @@ func (r *userSubscriptionRepository) List(ctx context.Context, params pagination
 		}
 	}
 	_ = r.attachSubscriptionSnapshots(ctx, client, result)
+	_ = r.attachSubscriptionGroups(ctx, client, result)
 
 	return result, paginationResultFromTotal(int64(total), params), nil
 }
 
 func (r *userSubscriptionRepository) ExistsByUserIDAndGroupID(ctx context.Context, userID, groupID int64) (bool, error) {
 	client := clientFromContext(ctx, r.client)
+	joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, groupID)
+	groupPred := usersubscription.GroupIDEQ(groupID)
+	if len(joinIDs) > 0 {
+		groupPred = usersubscription.Or(usersubscription.GroupIDEQ(groupID), usersubscription.IDIn(joinIDs...))
+	}
 	return client.UserSubscription.Query().
-		Where(usersubscription.UserIDEQ(userID), usersubscription.GroupIDEQ(groupID)).
+		Where(usersubscription.UserIDEQ(userID), groupPred).
 		Exist(ctx)
 }
 
@@ -509,10 +548,33 @@ func (r *userSubscriptionRepository) translateConditionalWindowReset(ctx context
 }
 
 // IncrementUsage 原子性地累加订阅用量。
-// 限额检查已在请求前由 BillingCacheService.CheckBillingEligibility 完成，
-// 此处仅负责记录实际消费，确保消费数据的完整性。
+// 只要订阅至少存在一个未软删除的绑定分组（兼容主分组被软删除但次分组仍活跃的场景）即允许累加。
 func (r *userSubscriptionRepository) IncrementUsage(ctx context.Context, id int64, costUSD float64) error {
 	const updateSQL = `
+		UPDATE user_subscriptions us
+		SET
+			daily_usage_usd = us.daily_usage_usd + $1,
+			weekly_usage_usd = us.weekly_usage_usd + $1,
+			monthly_usage_usd = us.monthly_usage_usd + $1,
+			hourly_usage_usd = us.hourly_usage_usd + $1,
+			updated_at = NOW()
+		WHERE us.id = $2
+			AND us.deleted_at IS NULL
+			AND (
+				EXISTS (
+					SELECT 1 FROM user_subscription_groups usg
+					JOIN groups g ON g.id = usg.group_id
+					WHERE usg.subscription_id = us.id
+						AND g.deleted_at IS NULL
+				)
+				OR EXISTS (
+					SELECT 1 FROM groups g
+					WHERE g.id = us.group_id
+						AND g.deleted_at IS NULL
+				)
+			)
+	`
+	const legacyUpdateSQL = `
 		UPDATE user_subscriptions us
 		SET
 			daily_usage_usd = us.daily_usage_usd + $1,
@@ -529,6 +591,9 @@ func (r *userSubscriptionRepository) IncrementUsage(ctx context.Context, id int6
 
 	client := clientFromContext(ctx, r.client)
 	result, err := client.ExecContext(ctx, updateSQL, costUSD, id)
+	if err != nil && isMissingSubscriptionGroupTable(err, client.Driver().Dialect()) {
+		result, err = client.ExecContext(ctx, legacyUpdateSQL, costUSD, id)
+	}
 	if err != nil {
 		return err
 	}
@@ -542,7 +607,7 @@ func (r *userSubscriptionRepository) IncrementUsage(ctx context.Context, id int6
 		return nil
 	}
 
-	// affected == 0：订阅不存在或已删除
+	// affected == 0：订阅不存在、已删除或全部绑定分组均已删除
 	return service.ErrSubscriptionNotFound
 }
 
@@ -576,15 +641,25 @@ func (r *userSubscriptionRepository) ListExpired(ctx context.Context) ([]service
 
 func (r *userSubscriptionRepository) CountByGroupID(ctx context.Context, groupID int64) (int64, error) {
 	client := clientFromContext(ctx, r.client)
-	count, err := client.UserSubscription.Query().Where(usersubscription.GroupIDEQ(groupID)).Count(ctx)
+	joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, groupID)
+	groupPred := usersubscription.GroupIDEQ(groupID)
+	if len(joinIDs) > 0 {
+		groupPred = usersubscription.Or(usersubscription.GroupIDEQ(groupID), usersubscription.IDIn(joinIDs...))
+	}
+	count, err := client.UserSubscription.Query().Where(groupPred).Count(ctx)
 	return int64(count), err
 }
 
 func (r *userSubscriptionRepository) CountActiveByGroupID(ctx context.Context, groupID int64) (int64, error) {
 	client := clientFromContext(ctx, r.client)
+	joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, groupID)
+	groupPred := usersubscription.GroupIDEQ(groupID)
+	if len(joinIDs) > 0 {
+		groupPred = usersubscription.Or(usersubscription.GroupIDEQ(groupID), usersubscription.IDIn(joinIDs...))
+	}
 	count, err := client.UserSubscription.Query().
 		Where(
-			usersubscription.GroupIDEQ(groupID),
+			groupPred,
 			usersubscription.StatusEQ(service.SubscriptionStatusActive),
 			usersubscription.ExpiresAtGT(time.Now()),
 		).

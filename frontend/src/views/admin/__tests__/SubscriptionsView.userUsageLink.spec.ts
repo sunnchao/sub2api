@@ -111,6 +111,8 @@ describe('admin subscription users', () => {
         Select: true,
         GroupBadge: true,
         GroupOptionItem: true,
+        GroupSelector: { name: 'GroupSelector', props: ['modelValue', 'groups'], emits: ['update:modelValue'], template: '<div />' },
+        SubscriptionGroupsBadges: true,
         Icon: true,
         Teleport: true
       }
@@ -155,7 +157,7 @@ describe('admin subscription users', () => {
         .find((button) => button.text() === 'admin.subscriptions.assignSubscription')!
         .trigger('click')
       const form = wrapper.get('#assign-subscription-form')
-      form.getComponent({ name: 'Select' }).vm.$emit('update:modelValue', 3)
+      form.getComponent({ name: 'GroupSelector' }).vm.$emit('update:modelValue', [3])
       const search = wrapper.get('[data-assign-user-search] input')
       await search.trigger('focus')
       await search.setValue('reader')
@@ -182,7 +184,7 @@ describe('admin subscription users', () => {
 
       expect(assignSubscription).toHaveBeenCalledTimes(1)
       expect(assignSubscription).toHaveBeenCalledWith({
-        user_id: 84, group_id: 3, validity_days: 30
+        user_id: 84, group_id: 3, group_ids: [3], validity_days: 30
       })
     } finally {
       wrapper.unmount()

@@ -23,13 +23,18 @@ func isMissingSubscriptionSnapshotTable(err error, dialectName string) bool {
 }
 
 // ListActiveByUserIDAndGroupID returns all active, non-expired subscriptions for (userID, groupID)
-// ordered strictly by FEFO (expires_at ASC, created_at ASC, id ASC), with snapshotted limits attached.
+// across both primary group_id and user_subscription_groups, ordered strictly by FEFO.
 func (r *userSubscriptionRepository) ListActiveByUserIDAndGroupID(ctx context.Context, userID, groupID int64) ([]service.UserSubscription, error) {
 	client := clientFromContext(ctx, r.client)
+	joinIDs, _ := r.subscriptionIDsMatchingGroup(ctx, client, groupID)
+	groupPred := usersubscription.GroupIDEQ(groupID)
+	if len(joinIDs) > 0 {
+		groupPred = usersubscription.Or(usersubscription.GroupIDEQ(groupID), usersubscription.IDIn(joinIDs...))
+	}
 	subs, err := client.UserSubscription.Query().
 		Where(
 			usersubscription.UserIDEQ(userID),
-			usersubscription.GroupIDEQ(groupID),
+			groupPred,
 			usersubscription.StatusEQ(service.SubscriptionStatusActive),
 			usersubscription.ExpiresAtGT(time.Now()),
 		).
@@ -47,6 +52,7 @@ func (r *userSubscriptionRepository) ListActiveByUserIDAndGroupID(ctx context.Co
 	if err := r.attachSubscriptionSnapshots(ctx, client, out); err != nil {
 		return nil, err
 	}
+	_ = r.attachSubscriptionGroups(ctx, client, out)
 	return out, nil
 }
 
@@ -77,6 +83,7 @@ func (r *userSubscriptionRepository) ListActiveByUserIDAndTemplateID(ctx context
 	if err := r.attachSubscriptionSnapshots(ctx, client, out); err != nil {
 		return nil, err
 	}
+	_ = r.attachSubscriptionGroups(ctx, client, out)
 	return out, nil
 }
 
@@ -105,6 +112,7 @@ func (r *userSubscriptionRepository) FindLatestByUserIDAndTemplateID(ctx context
 	if err := r.attachSubscriptionSnapshotSingle(ctx, client, out); err != nil {
 		return nil, err
 	}
+	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
 	return out, nil
 }
 

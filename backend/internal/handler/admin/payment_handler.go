@@ -285,42 +285,62 @@ func (h *PaymentHandler) ListPlans(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	groupInfo := h.configService.GetGroupInfoMap(c.Request.Context(), plans)
 	planTemplates := h.configService.GetPlanTemplateMap(c.Request.Context(), plans)
-	response.Success(c, adminSubscriptionPlansForResponseWithTemplates(plans, groupInfo, planTemplates))
+	planGroupIDsMap := h.configService.GetPlanGroupIDsMap(c.Request.Context(), plans, planTemplates)
+	groupInfo := h.configService.GetGroupInfoMapWithTemplates(c.Request.Context(), plans, planTemplates)
+	response.Success(c, adminSubscriptionPlansForResponseWithGroups(plans, groupInfo, planTemplates, planGroupIDsMap))
+}
+
+type AdminPlanGroupSummary struct {
+	ID                 int64    `json:"id"`
+	Name               string   `json:"name"`
+	Platform           string   `json:"platform"`
+	SupportedPlatforms []string `json:"supported_platforms,omitempty"`
+	SubscriptionType   string   `json:"subscription_type,omitempty"`
+	Status             string   `json:"status,omitempty"`
+	RateMultiplier     float64  `json:"rate_multiplier"`
+	PeakRateEnabled    bool     `json:"peak_rate_enabled"`
+	PeakStart          string   `json:"peak_start"`
+	PeakEnd            string   `json:"peak_end"`
+	PeakRateMultiplier float64  `json:"peak_rate_multiplier"`
+	ModelScopes        []string `json:"supported_model_scopes,omitempty"`
 }
 
 type AdminSubscriptionPlanResult struct {
-	ID                int64     `json:"id"`
-	GroupID           int64     `json:"group_id"`
-	TemplateID        *int64    `json:"template_id,omitempty"`
-	TemplateName      string    `json:"template_name,omitempty"`
-	GroupPlatform     string    `json:"group_platform,omitempty"`
-	GroupName         string    `json:"group_name,omitempty"`
-	RateMultiplier    float64   `json:"rate_multiplier,omitempty"`
-	DailyLimitUSD     *float64  `json:"daily_limit_usd,omitempty"`
-	WeeklyLimitUSD    *float64  `json:"weekly_limit_usd,omitempty"`
-	MonthlyLimitUSD   *float64  `json:"monthly_limit_usd,omitempty"`
-	HourlyLimitUSD    *float64  `json:"hourly_limit_usd,omitempty"`
-	HourlyWindowHours int       `json:"hourly_window_hours,omitempty"`
-	ModelScopes       []string  `json:"supported_model_scopes,omitempty"`
-	Name              string    `json:"name"`
-	Description       string    `json:"description"`
-	Price             float64   `json:"price"`
-	OriginalPrice     *float64  `json:"original_price,omitempty"`
-	Currency          string    `json:"currency,omitempty"`
-	ValidityDays      int       `json:"validity_days"`
-	ValidityUnit      string    `json:"validity_unit"`
-	Features          string    `json:"features"`
-	ProductName       string    `json:"product_name"`
-	ForSale           bool      `json:"for_sale"`
-	SortOrder         int       `json:"sort_order"`
-	CreatedAt         time.Time `json:"created_at,omitempty"`
-	UpdatedAt         time.Time `json:"updated_at,omitempty"`
+	ID                    int64                   `json:"id"`
+	GroupID               int64                   `json:"group_id"`
+	GroupIDs              []int64                 `json:"group_ids,omitempty"`
+	Groups                []AdminPlanGroupSummary `json:"groups,omitempty"`
+	TemplateID            *int64                  `json:"template_id,omitempty"`
+	TemplateName          string                  `json:"template_name,omitempty"`
+	GroupPlatform         string                  `json:"group_platform,omitempty"`
+	GroupName             string                  `json:"group_name,omitempty"`
+	GroupSubscriptionType string                  `json:"group_subscription_type,omitempty"`
+	GroupStatus           string                  `json:"group_status,omitempty"`
+	RateMultiplier        float64                 `json:"rate_multiplier,omitempty"`
+	DailyLimitUSD         *float64                `json:"daily_limit_usd,omitempty"`
+	WeeklyLimitUSD        *float64                `json:"weekly_limit_usd,omitempty"`
+	MonthlyLimitUSD       *float64                `json:"monthly_limit_usd,omitempty"`
+	HourlyLimitUSD        *float64                `json:"hourly_limit_usd,omitempty"`
+	HourlyWindowHours     int                     `json:"hourly_window_hours,omitempty"`
+	ModelScopes           []string                `json:"supported_model_scopes,omitempty"`
+	Name                  string                  `json:"name"`
+	Description           string                  `json:"description"`
+	Price                 float64                 `json:"price"`
+	OriginalPrice         *float64                `json:"original_price,omitempty"`
+	Currency              string                  `json:"currency,omitempty"`
+	ValidityDays          int                     `json:"validity_days"`
+	ValidityUnit          string                  `json:"validity_unit"`
+	Features              string                  `json:"features"`
+	ProductName           string                  `json:"product_name"`
+	ForSale               bool                    `json:"for_sale"`
+	SortOrder             int                     `json:"sort_order"`
+	CreatedAt             time.Time               `json:"created_at,omitempty"`
+	UpdatedAt             time.Time               `json:"updated_at,omitempty"`
 }
 
 func adminSubscriptionPlansForResponse(plans []*dbent.SubscriptionPlan, groupInfo map[int64]service.PlanGroupInfo) []AdminSubscriptionPlanResult {
-	return adminSubscriptionPlansForResponseWithTemplates(plans, groupInfo, nil)
+	return adminSubscriptionPlansForResponseWithGroups(plans, groupInfo, nil, nil)
 }
 
 func adminSubscriptionPlansForResponseWithTemplates(
@@ -328,37 +348,82 @@ func adminSubscriptionPlansForResponseWithTemplates(
 	groupInfo map[int64]service.PlanGroupInfo,
 	planTemplates map[int64]service.PlanTemplateInfo,
 ) []AdminSubscriptionPlanResult {
+	return adminSubscriptionPlansForResponseWithGroups(plans, groupInfo, planTemplates, nil)
+}
+
+func adminSubscriptionPlansForResponseWithGroups(
+	plans []*dbent.SubscriptionPlan,
+	groupInfo map[int64]service.PlanGroupInfo,
+	planTemplates map[int64]service.PlanTemplateInfo,
+	planGroupIDsMap map[int64][]int64,
+) []AdminSubscriptionPlanResult {
 	result := make([]AdminSubscriptionPlanResult, 0, len(plans))
 	for _, p := range plans {
 		if p == nil {
 			continue
 		}
-		gi := groupInfo[p.GroupID]
+		gids := planGroupIDsMap[p.ID]
+		if len(gids) == 0 && p.GroupID > 0 {
+			gids = []int64{p.GroupID}
+		}
+		primaryGID := p.GroupID
+		if len(gids) > 0 {
+			primaryGID = gids[0]
+		}
+		gi := groupInfo[primaryGID]
+		var summaries []AdminPlanGroupSummary
+		if len(gids) > 0 {
+			summaries = make([]AdminPlanGroupSummary, 0, len(gids))
+			for _, gid := range gids {
+				info, ok := groupInfo[gid]
+				if !ok {
+					continue
+				}
+				summaries = append(summaries, AdminPlanGroupSummary{
+					ID:                 gid,
+					Name:               info.Name,
+					Platform:           info.Platform,
+					SupportedPlatforms: append([]string(nil), info.SupportedPlatforms...),
+					SubscriptionType:   info.SubscriptionType,
+					Status:             info.Status,
+					RateMultiplier:     info.RateMultiplier,
+					PeakRateEnabled:    info.PeakRateEnabled,
+					PeakStart:          info.PeakStart,
+					PeakEnd:            info.PeakEnd,
+					PeakRateMultiplier: info.PeakRateMultiplier,
+					ModelScopes:        append([]string(nil), info.ModelScopes...),
+				})
+			}
+		}
 		item := AdminSubscriptionPlanResult{
-			ID:                int64(p.ID),
-			GroupID:           p.GroupID,
-			GroupPlatform:     gi.Platform,
-			GroupName:         gi.Name,
-			RateMultiplier:    gi.RateMultiplier,
-			DailyLimitUSD:     gi.DailyLimitUSD,
-			WeeklyLimitUSD:    gi.WeeklyLimitUSD,
-			MonthlyLimitUSD:   gi.MonthlyLimitUSD,
-			HourlyLimitUSD:    gi.HourlyLimitUSD,
-			HourlyWindowHours: gi.HourlyWindowHours,
-			ModelScopes:       gi.ModelScopes,
-			Name:              p.Name,
-			Description:       p.Description,
-			Price:             p.Price,
-			OriginalPrice:     p.OriginalPrice,
-			Currency:          p.Currency,
-			ValidityDays:      p.ValidityDays,
-			ValidityUnit:      p.ValidityUnit,
-			Features:          p.Features,
-			ProductName:       p.ProductName,
-			ForSale:           p.ForSale,
-			SortOrder:         p.SortOrder,
-			CreatedAt:         p.CreatedAt,
-			UpdatedAt:         p.UpdatedAt,
+			ID:                    int64(p.ID),
+			GroupID:               primaryGID,
+			GroupIDs:              gids,
+			Groups:                summaries,
+			GroupPlatform:         gi.Platform,
+			GroupName:             gi.Name,
+			GroupSubscriptionType: gi.SubscriptionType,
+			GroupStatus:           gi.Status,
+			RateMultiplier:        gi.RateMultiplier,
+			DailyLimitUSD:         gi.DailyLimitUSD,
+			WeeklyLimitUSD:        gi.WeeklyLimitUSD,
+			MonthlyLimitUSD:       gi.MonthlyLimitUSD,
+			HourlyLimitUSD:        gi.HourlyLimitUSD,
+			HourlyWindowHours:     gi.HourlyWindowHours,
+			ModelScopes:           gi.ModelScopes,
+			Name:                  p.Name,
+			Description:           p.Description,
+			Price:                 p.Price,
+			OriginalPrice:         p.OriginalPrice,
+			Currency:              p.Currency,
+			ValidityDays:          p.ValidityDays,
+			ValidityUnit:          p.ValidityUnit,
+			Features:              p.Features,
+			ProductName:           p.ProductName,
+			ForSale:               p.ForSale,
+			SortOrder:             p.SortOrder,
+			CreatedAt:             p.CreatedAt,
+			UpdatedAt:             p.UpdatedAt,
 		}
 		if tpl, ok := planTemplates[p.ID]; ok {
 			tid := tpl.TemplateID

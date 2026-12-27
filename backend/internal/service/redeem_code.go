@@ -26,8 +26,10 @@ type RedeemCode struct {
 	TemplateName string
 	RedeemMode   string
 
-	User  *User
-	Group *Group
+	User     *User
+	Group    *Group
+	GroupIDs []int64
+	Groups   []*Group
 }
 
 func (r *RedeemCode) IsUsed() bool {

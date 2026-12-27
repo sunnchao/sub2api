@@ -837,7 +837,7 @@ export default {
         descriptionPlaceholder: '可选，用于说明此套餐档位的适用场景',
         boundGroup: '绑定分组',
         selectGroup: '选择目标分组（支持标准余额分组或订阅分组）',
-        boundGroupHint: '支持绑定「标准」或「订阅」分组，用户的 API Key 绑定该分组即可使用此模板额度',
+        boundGroupHint: '支持多选「标准」或「订阅」活跃分组（允许跨平台混绑），用户的 API Key 绑定其中任意分组均可共享此模板额度池',
         limits: '周期限额',
         defaultValidityDays: '默认有效期（天）',
         sortOrder: '排序权重',
@@ -858,10 +858,12 @@ export default {
       },
       editLimits: {
         action: '调整限额',
-        title: '调整单条订阅限额',
+        title: '调整单条订阅限额与绑定分组',
+        groupsHint: '可调整该条订阅绑定的活跃分组（共享同一额度池），保存后自动失效新旧分组缓存。',
         hint: '留空表示该周期无限制（不再回退分组默认限额），保存后立即生效。',
         saved: '订阅限额已更新'
       },
+      multiGroupHint: '支持多选活跃分组（单选须为订阅分组；多选允许跨平台及混绑标准/订阅分组，共享同一额度池）',
       assignSubscription: '分配订阅',
       adjustSubscription: '调整订阅',
       revokeSubscription: '撤销订阅',

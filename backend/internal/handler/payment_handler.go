@@ -51,47 +51,62 @@ func (h *PaymentHandler) GetPlans(c *gin.Context) {
 	}
 	// Enrich plans with group platform for frontend color coding
 	type planWithPlatform struct {
-		ID                 int64    `json:"id"`
-		GroupID            int64    `json:"group_id"`
-		TemplateID         *int64   `json:"template_id,omitempty"`
-		TemplateName       string   `json:"template_name,omitempty"`
-		GroupPlatform      string   `json:"group_platform"`
-		GroupName          string   `json:"group_name"`
-		RateMultiplier     float64  `json:"rate_multiplier"`
-		PeakRateEnabled    bool     `json:"peak_rate_enabled"`
-		PeakStart          string   `json:"peak_start"`
-		PeakEnd            string   `json:"peak_end"`
-		PeakRateMultiplier float64  `json:"peak_rate_multiplier"`
-		DailyLimitUSD      *float64 `json:"daily_limit_usd,omitempty"`
-		WeeklyLimitUSD     *float64 `json:"weekly_limit_usd,omitempty"`
-		MonthlyLimitUSD    *float64 `json:"monthly_limit_usd,omitempty"`
-		HourlyLimitUSD     *float64 `json:"hourly_limit_usd,omitempty"`
-		HourlyWindowHours  int      `json:"hourly_window_hours,omitempty"`
-		Name               string   `json:"name"`
-		Description        string   `json:"description"`
-		Price              float64  `json:"price"`
-		OriginalPrice      *float64 `json:"original_price,omitempty"`
-		Currency           string   `json:"currency,omitempty"`
-		ValidityDays       int      `json:"validity_days"`
-		ValidityUnit       string   `json:"validity_unit"`
-		Features           string   `json:"features"`
-		ProductName        string   `json:"product_name"`
-		ForSale            bool     `json:"for_sale"`
-		SortOrder          int      `json:"sort_order"`
+		ID                    int64              `json:"id"`
+		GroupID               int64              `json:"group_id"`
+		GroupIDs              []int64            `json:"group_ids,omitempty"`
+		Groups                []planGroupSummary `json:"groups,omitempty"`
+		TemplateID            *int64             `json:"template_id,omitempty"`
+		TemplateName          string             `json:"template_name,omitempty"`
+		GroupPlatform         string             `json:"group_platform"`
+		GroupName             string             `json:"group_name"`
+		GroupSubscriptionType string             `json:"group_subscription_type,omitempty"`
+		GroupStatus           string             `json:"group_status,omitempty"`
+		RateMultiplier        float64            `json:"rate_multiplier"`
+		PeakRateEnabled       bool               `json:"peak_rate_enabled"`
+		PeakStart             string             `json:"peak_start"`
+		PeakEnd               string             `json:"peak_end"`
+		PeakRateMultiplier    float64            `json:"peak_rate_multiplier"`
+		DailyLimitUSD         *float64           `json:"daily_limit_usd,omitempty"`
+		WeeklyLimitUSD        *float64           `json:"weekly_limit_usd,omitempty"`
+		MonthlyLimitUSD       *float64           `json:"monthly_limit_usd,omitempty"`
+		HourlyLimitUSD        *float64           `json:"hourly_limit_usd,omitempty"`
+		HourlyWindowHours     int                `json:"hourly_window_hours,omitempty"`
+		ModelScopes           []string           `json:"supported_model_scopes,omitempty"`
+		Name                  string             `json:"name"`
+		Description           string             `json:"description"`
+		Price                 float64            `json:"price"`
+		OriginalPrice         *float64           `json:"original_price,omitempty"`
+		Currency              string             `json:"currency,omitempty"`
+		ValidityDays          int                `json:"validity_days"`
+		ValidityUnit          string             `json:"validity_unit"`
+		Features              string             `json:"features"`
+		ProductName           string             `json:"product_name"`
+		ForSale               bool               `json:"for_sale"`
+		SortOrder             int                `json:"sort_order"`
 	}
-	groupInfo := h.configService.GetGroupInfoMap(c.Request.Context(), plans)
+	acceptLanguage := c.GetHeader("Accept-Language")
 	planTemplates := h.configService.GetPlanTemplateMap(c.Request.Context(), plans)
+	planGroupIDsMap := h.configService.GetPlanGroupIDsMap(c.Request.Context(), plans, planTemplates)
+	groupInfo := h.configService.GetGroupInfoMapWithTemplates(c.Request.Context(), plans, planTemplates)
 	result := make([]planWithPlatform, 0, len(plans))
 	for _, p := range plans {
-		gi := groupInfo[p.GroupID]
+		gids := planGroupIDsMap[p.ID]
+		primaryGID := p.GroupID
+		if len(gids) > 0 {
+			primaryGID = gids[0]
+		}
+		gi := groupInfo[primaryGID]
+		summaries := buildPlanGroupSummaries(gids, groupInfo, acceptLanguage)
 		item := planWithPlatform{
-			ID: int64(p.ID), GroupID: p.GroupID,
-			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(c.GetHeader("Accept-Language"), gi.Name),
+			ID: int64(p.ID), GroupID: primaryGID, GroupIDs: gids, Groups: summaries,
+			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(acceptLanguage, gi.Name),
+			GroupSubscriptionType: gi.SubscriptionType, GroupStatus: gi.Status,
 			RateMultiplier: gi.RateMultiplier, PeakRateEnabled: gi.PeakRateEnabled,
 			PeakStart: gi.PeakStart, PeakEnd: gi.PeakEnd, PeakRateMultiplier: gi.PeakRateMultiplier,
 			DailyLimitUSD: gi.DailyLimitUSD, WeeklyLimitUSD: gi.WeeklyLimitUSD, MonthlyLimitUSD: gi.MonthlyLimitUSD,
 			HourlyLimitUSD: gi.HourlyLimitUSD, HourlyWindowHours: gi.HourlyWindowHours,
-			Name: p.Name, Description: p.Description, Price: p.Price, OriginalPrice: p.OriginalPrice,
+			ModelScopes: gi.ModelScopes,
+			Name:        p.Name, Description: p.Description, Price: p.Price, OriginalPrice: p.OriginalPrice,
 			Currency:     p.Currency,
 			ValidityDays: p.ValidityDays, ValidityUnit: p.ValidityUnit, Features: p.Features,
 			ProductName: p.ProductName, ForSale: p.ForSale, SortOrder: p.SortOrder,
@@ -140,15 +155,24 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 	}
 
 	// Fetch plans with group info and optional template overrides
+	acceptLanguage := c.GetHeader("Accept-Language")
 	plans, _ := h.configService.ListPlansForSale(ctx)
-	groupInfo := h.configService.GetGroupInfoMap(ctx, plans)
 	planTemplates := h.configService.GetPlanTemplateMap(ctx, plans)
+	planGroupIDsMap := h.configService.GetPlanGroupIDsMap(ctx, plans, planTemplates)
+	groupInfo := h.configService.GetGroupInfoMapWithTemplates(ctx, plans, planTemplates)
 	planList := make([]checkoutPlan, 0, len(plans))
 	for _, p := range plans {
-		gi := groupInfo[p.GroupID]
+		gids := planGroupIDsMap[p.ID]
+		primaryGID := p.GroupID
+		if len(gids) > 0 {
+			primaryGID = gids[0]
+		}
+		gi := groupInfo[primaryGID]
+		summaries := buildPlanGroupSummaries(gids, groupInfo, acceptLanguage)
 		cp := checkoutPlan{
-			ID: int64(p.ID), GroupID: p.GroupID,
-			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(c.GetHeader("Accept-Language"), gi.Name),
+			ID: int64(p.ID), GroupID: primaryGID, GroupIDs: gids, Groups: summaries,
+			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(acceptLanguage, gi.Name),
+			GroupSubscriptionType: gi.SubscriptionType, GroupStatus: gi.Status,
 			RateMultiplier:  gi.RateMultiplier,
 			PeakRateEnabled: gi.PeakRateEnabled, PeakStart: gi.PeakStart,
 			PeakEnd: gi.PeakEnd, PeakRateMultiplier: gi.PeakRateMultiplier,
@@ -259,33 +283,81 @@ func (h *PaymentHandler) ConfirmPaymentTerms(c *gin.Context) {
 	})
 }
 
-type checkoutPlan struct {
+// planGroupSummary exposes only public-safe group display fields to regular users.
+type planGroupSummary struct {
 	ID                 int64    `json:"id"`
-	GroupID            int64    `json:"group_id"`
-	TemplateID         *int64   `json:"template_id,omitempty"`
-	TemplateName       string   `json:"template_name,omitempty"`
-	GroupPlatform      string   `json:"group_platform"`
-	GroupName          string   `json:"group_name"`
+	Name               string   `json:"name"`
+	Platform           string   `json:"platform"`
+	SupportedPlatforms []string `json:"supported_platforms,omitempty"`
+	SubscriptionType   string   `json:"subscription_type,omitempty"`
+	Status             string   `json:"status,omitempty"`
 	RateMultiplier     float64  `json:"rate_multiplier"`
 	PeakRateEnabled    bool     `json:"peak_rate_enabled"`
 	PeakStart          string   `json:"peak_start"`
 	PeakEnd            string   `json:"peak_end"`
 	PeakRateMultiplier float64  `json:"peak_rate_multiplier"`
-	DailyLimitUSD      *float64 `json:"daily_limit_usd"`
-	WeeklyLimitUSD     *float64 `json:"weekly_limit_usd"`
-	MonthlyLimitUSD    *float64 `json:"monthly_limit_usd"`
-	HourlyLimitUSD     *float64 `json:"hourly_limit_usd"`
-	HourlyWindowHours  int      `json:"hourly_window_hours"`
-	ModelScopes        []string `json:"supported_model_scopes"`
-	Name               string   `json:"name"`
-	Description        string   `json:"description"`
-	Price              float64  `json:"price"`
-	OriginalPrice      *float64 `json:"original_price,omitempty"`
-	Currency           string   `json:"currency,omitempty"`
-	ValidityDays       int      `json:"validity_days"`
-	ValidityUnit       string   `json:"validity_unit"`
-	Features           []string `json:"features"`
-	ProductName        string   `json:"product_name"`
+	ModelScopes        []string `json:"supported_model_scopes,omitempty"`
+}
+
+func buildPlanGroupSummaries(groupIDs []int64, groupInfo map[int64]service.PlanGroupInfo, acceptLanguage string) []planGroupSummary {
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	out := make([]planGroupSummary, 0, len(groupIDs))
+	for _, gid := range groupIDs {
+		gi, ok := groupInfo[gid]
+		if !ok {
+			continue
+		}
+		out = append(out, planGroupSummary{
+			ID:                 gid,
+			Name:               gi.I18n.LocalizeName(acceptLanguage, gi.Name),
+			Platform:           gi.Platform,
+			SupportedPlatforms: append([]string(nil), gi.SupportedPlatforms...),
+			SubscriptionType:   gi.SubscriptionType,
+			Status:             gi.Status,
+			RateMultiplier:     gi.RateMultiplier,
+			PeakRateEnabled:    gi.PeakRateEnabled,
+			PeakStart:          gi.PeakStart,
+			PeakEnd:            gi.PeakEnd,
+			PeakRateMultiplier: gi.PeakRateMultiplier,
+			ModelScopes:        append([]string(nil), gi.ModelScopes...),
+		})
+	}
+	return out
+}
+
+type checkoutPlan struct {
+	ID                    int64              `json:"id"`
+	GroupID               int64              `json:"group_id"`
+	GroupIDs              []int64            `json:"group_ids,omitempty"`
+	Groups                []planGroupSummary `json:"groups,omitempty"`
+	TemplateID            *int64             `json:"template_id,omitempty"`
+	TemplateName          string             `json:"template_name,omitempty"`
+	GroupPlatform         string             `json:"group_platform"`
+	GroupName             string             `json:"group_name"`
+	GroupSubscriptionType string             `json:"group_subscription_type,omitempty"`
+	GroupStatus           string             `json:"group_status,omitempty"`
+	RateMultiplier        float64            `json:"rate_multiplier"`
+	PeakRateEnabled       bool               `json:"peak_rate_enabled"`
+	PeakStart             string             `json:"peak_start"`
+	PeakEnd               string             `json:"peak_end"`
+	PeakRateMultiplier    float64            `json:"peak_rate_multiplier"`
+	DailyLimitUSD         *float64           `json:"daily_limit_usd"`
+	WeeklyLimitUSD        *float64           `json:"weekly_limit_usd"`
+	MonthlyLimitUSD       *float64           `json:"monthly_limit_usd"`
+	HourlyLimitUSD        *float64           `json:"hourly_limit_usd"`
+	HourlyWindowHours     int                `json:"hourly_window_hours"`
+	ModelScopes           []string           `json:"supported_model_scopes"`
+	Name                  string             `json:"name"`
+	Description           string             `json:"description"`
+	Price                 float64            `json:"price"`
+	OriginalPrice         *float64           `json:"original_price,omitempty"`
+	Currency              string             `json:"currency,omitempty"`
+	ValidityDays          int                `json:"validity_days"`
+	ValidityUnit          string             `json:"validity_unit"`
+	Features              []string           `json:"features"`
+	ProductName           string             `json:"product_name"`
 }
 
 // parseFeatures splits a newline-separated features string into a string slice.

@@ -51,6 +51,8 @@ type UserSubscription struct {
 
 	User           *User
 	Group          *Group
+	GroupIDs       []int64
+	Groups         []*Group
 	AssignedByUser *User
 }
 

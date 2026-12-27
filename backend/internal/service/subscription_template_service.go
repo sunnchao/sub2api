@@ -22,6 +22,7 @@ type CreateSubscriptionTemplateInput struct {
 	Name                string
 	Description         string
 	GroupID             int64
+	GroupIDs            []int64
 	DailyLimitUSD       *float64
 	WeeklyLimitUSD      *float64
 	MonthlyLimitUSD     *float64
@@ -38,6 +39,7 @@ type UpdateSubscriptionTemplateInput struct {
 	Name                *string
 	Description         *string
 	GroupID             *int64
+	GroupIDs            []int64
 	DailyLimitUSD       OptionalFloat64Patch
 	WeeklyLimitUSD      OptionalFloat64Patch
 	MonthlyLimitUSD     OptionalFloat64Patch
@@ -103,6 +105,8 @@ func cloneUserSubscriptionSlice(in []UserSubscription) []UserSubscription {
 	for i := range in {
 		out[i] = in[i]
 		out[i].TemplateID = cloneTemplateInt64Ptr(in[i].TemplateID)
+		out[i].GroupIDs = cloneInt64Slice(in[i].GroupIDs)
+		out[i].Groups = cloneGroupPtrSlice(in[i].Groups)
 		out[i].DailyLimitUSD = cloneFloat64Ptr(in[i].DailyLimitUSD)
 		out[i].WeeklyLimitUSD = cloneFloat64Ptr(in[i].WeeklyLimitUSD)
 		out[i].MonthlyLimitUSD = cloneFloat64Ptr(in[i].MonthlyLimitUSD)
@@ -192,17 +196,16 @@ func (s *SubscriptionService) CreateTemplate(ctx context.Context, input *CreateS
 	if name == "" || len([]rune(name)) > 120 {
 		return nil, infraerrors.BadRequest("SUBSCRIPTION_TEMPLATE_NAME_INVALID", "template name is required and must be <= 120 characters")
 	}
-	if input.GroupID <= 0 {
+	groupIDs := normalizeOrderedGroupIDs(input.GroupID, input.GroupIDs)
+	if len(groupIDs) == 0 {
 		return nil, infraerrors.BadRequest("SUBSCRIPTION_TEMPLATE_GROUP_REQUIRED", "group_id is required")
 	}
 
-	group, err := s.groupRepo.GetByID(ctx, input.GroupID)
+	boundGroups, err := validateActiveGroups(ctx, s.groupRepo, groupIDs, false)
 	if err != nil {
-		return nil, fmt.Errorf("group not found: %w", err)
+		return nil, err
 	}
-	if !group.IsActive() {
-		return nil, infraerrors.BadRequest("GROUP_INACTIVE", "target group is not active")
-	}
+	group := boundGroups[0]
 
 	exists, err := repo.ExistsActiveByName(ctx, name, 0)
 	if err != nil {
@@ -236,7 +239,8 @@ func (s *SubscriptionService) CreateTemplate(ctx context.Context, input *CreateS
 	tpl := &SubscriptionTemplate{
 		Name:                name,
 		Description:         strings.TrimSpace(input.Description),
-		GroupID:             input.GroupID,
+		GroupID:             groupIDs[0],
+		GroupIDs:            groupIDs,
 		DailyLimitUSD:       limits.DailyLimitUSD,
 		WeeklyLimitUSD:      limits.WeeklyLimitUSD,
 		MonthlyLimitUSD:     limits.MonthlyLimitUSD,
@@ -246,12 +250,15 @@ func (s *SubscriptionService) CreateTemplate(ctx context.Context, input *CreateS
 		Status:              status,
 		SortOrder:           input.SortOrder,
 		Group:               group,
+		Groups:              boundGroups,
 	}
 
 	if err := repo.Create(ctx, tpl); err != nil {
 		return nil, err
 	}
 	tpl.Group = group
+	tpl.GroupIDs = groupIDs
+	tpl.Groups = boundGroups
 	return tpl, nil
 }
 
@@ -308,7 +315,21 @@ func (s *SubscriptionService) UpdateTemplate(ctx context.Context, id int64, inpu
 	}
 
 	boundGroup := tpl.Group
-	if input.GroupID != nil && *input.GroupID != tpl.GroupID {
+	boundGroups := tpl.BoundGroups()
+	if input.GroupIDs != nil {
+		nextIDs := normalizeOrderedGroupIDs(0, input.GroupIDs)
+		if len(nextIDs) == 0 {
+			return nil, infraerrors.BadRequest("SUBSCRIPTION_TEMPLATE_GROUP_REQUIRED", "at least one group_id is required")
+		}
+		validatedGroups, err := validateActiveGroups(ctx, s.groupRepo, nextIDs, false)
+		if err != nil {
+			return nil, err
+		}
+		tpl.GroupID = nextIDs[0]
+		tpl.GroupIDs = nextIDs
+		boundGroup = validatedGroups[0]
+		boundGroups = validatedGroups
+	} else if input.GroupID != nil && *input.GroupID != tpl.GroupID {
 		if *input.GroupID <= 0 {
 			return nil, infraerrors.BadRequest("SUBSCRIPTION_TEMPLATE_GROUP_REQUIRED", "group_id is required")
 		}
@@ -320,7 +341,9 @@ func (s *SubscriptionService) UpdateTemplate(ctx context.Context, id int64, inpu
 			return nil, infraerrors.BadRequest("GROUP_INACTIVE", "target group is not active")
 		}
 		tpl.GroupID = *input.GroupID
+		tpl.GroupIDs = []int64{*input.GroupID}
 		boundGroup = g
+		boundGroups = []*Group{g}
 	}
 
 	candidateLimits := SubscriptionLimits{
@@ -384,6 +407,10 @@ func (s *SubscriptionService) UpdateTemplate(ctx context.Context, id int64, inpu
 		}
 	}
 	tpl.Group = boundGroup
+	tpl.GroupIDs = tpl.BoundGroupIDs()
+	if len(boundGroups) > 0 {
+		tpl.Groups = boundGroups
+	}
 	return tpl, nil
 }
 
@@ -490,13 +517,15 @@ func (s *SubscriptionService) AssignByTemplate(ctx context.Context, input *Assig
 		return nil, false, ErrSubscriptionTemplateInactive
 	}
 
-	group, err := s.groupRepo.GetByID(ctx, tpl.GroupID)
+	boundGroupIDs := tpl.BoundGroupIDs()
+	if len(boundGroupIDs) == 0 {
+		return nil, false, infraerrors.BadRequest("SUBSCRIPTION_TEMPLATE_GROUP_REQUIRED", "group_id is required")
+	}
+	boundGroups, err := validateActiveGroups(ctx, s.groupRepo, boundGroupIDs, false)
 	if err != nil {
-		return nil, false, fmt.Errorf("group not found: %w", err)
+		return nil, false, err
 	}
-	if !group.IsActive() {
-		return nil, false, infraerrors.BadRequest("GROUP_INACTIVE", "target group is not active")
-	}
+	_ = boundGroups[0]
 
 	validityDays := input.ValidityDays
 	if validityDays <= 0 {
@@ -514,7 +543,8 @@ func (s *SubscriptionService) AssignByTemplate(ctx context.Context, input *Assig
 			if err := s.updateExistingSubscriptionTerm(ctx, existing.ID, validityDays, input.Notes, false); err != nil {
 				return nil, false, err
 			}
-			s.maybeInvalidateInstanceCaches(input.UserID, tpl.GroupID, existing.ID, input.DeferCacheInvalidation)
+			// Snapshot semantics: extend preserves the existing subscription's bound groups.
+			s.maybeInvalidateSubscriptionGroupsCaches(input.UserID, existing.BoundGroupIDs(), existing.ID, input.DeferCacheInvalidation)
 			refreshed, getErr := s.userSubRepo.GetByID(ctx, existing.ID)
 			return refreshed, true, getErr
 		}
@@ -543,7 +573,8 @@ func (s *SubscriptionService) AssignByTemplate(ctx context.Context, input *Assig
 
 		sub := &UserSubscription{
 			UserID:     input.UserID,
-			GroupID:    tpl.GroupID,
+			GroupID:    boundGroupIDs[0],
+			GroupIDs:   boundGroupIDs,
 			StartsAt:   now,
 			ExpiresAt:  expiresAt,
 			Status:     SubscriptionStatusActive,
@@ -568,13 +599,18 @@ func (s *SubscriptionService) AssignByTemplate(ctx context.Context, input *Assig
 				return err
 			}
 		}
+		if groupsRepo := s.subGroupsRepository(); groupsRepo != nil {
+			if err := groupsRepo.SetSubscriptionGroups(txCtx, sub.ID, boundGroupIDs); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, false, err
 	}
 
-	s.maybeInvalidateInstanceCaches(input.UserID, tpl.GroupID, createdID, input.DeferCacheInvalidation)
+	s.maybeInvalidateSubscriptionGroupsCaches(input.UserID, boundGroupIDs, createdID, input.DeferCacheInvalidation)
 	created, err := s.userSubRepo.GetByID(ctx, createdID)
 	if err != nil {
 		return nil, false, err
@@ -601,7 +637,7 @@ func (s *SubscriptionService) RenewSpecificSubscription(
 	if err != nil {
 		return nil, err
 	}
-	s.maybeInvalidateInstanceCaches(sub.UserID, sub.GroupID, sub.ID, deferCacheInvalidation)
+	s.maybeInvalidateSubscriptionGroupsCaches(sub.UserID, sub.BoundGroupIDs(), sub.ID, deferCacheInvalidation)
 	return sub, nil
 }
 
@@ -640,7 +676,7 @@ func (s *SubscriptionService) AdminUpdateSubscriptionLimits(ctx context.Context,
 		return nil, err
 	}
 
-	if err := s.invalidateSubscriptionInstanceCaches(sub.UserID, sub.GroupID, sub.ID); err != nil {
+	if err := s.invalidateSubscriptionGroupsCaches(sub.UserID, sub.BoundGroupIDs(), sub.ID); err != nil {
 		return nil, err
 	}
 

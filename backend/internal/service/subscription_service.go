@@ -200,6 +200,7 @@ func (s *SubscriptionService) invalidateSubscriptionCaches(userID, groupID int64
 type AssignSubscriptionInput struct {
 	UserID       int64
 	GroupID      int64
+	GroupIDs     []int64
 	TemplateID   *int64
 	Mode         string
 	ValidityDays int
@@ -238,20 +239,33 @@ func (s *SubscriptionService) AssignOrExtendSubscription(ctx context.Context, in
 }
 
 func (s *SubscriptionService) assignOrExtendSubscription(ctx context.Context, input *AssignSubscriptionInput, deferCacheInvalidation bool) (*UserSubscription, bool, error) {
-	// 检查分组是否存在且为订阅类型
-	group, err := s.groupRepo.GetByID(ctx, input.GroupID)
-	if err != nil {
-		return nil, false, fmt.Errorf("group not found: %w", err)
+	groupIDs := normalizeOrderedGroupIDs(input.GroupID, input.GroupIDs)
+	if len(groupIDs) == 0 {
+		return nil, false, infraerrors.BadRequest("SUBSCRIPTION_GROUP_REQUIRED", "at least one group_id is required")
 	}
-	if !group.IsSubscriptionType() {
-		return nil, false, ErrGroupNotSubscriptionType
+	input.GroupID = groupIDs[0]
+	input.GroupIDs = groupIDs
+
+	// 单分组直绑保持旧语义（必须 subscription 类型）；多分组允许混绑 active 的 standard/subscription 分组。
+	if _, err := validateActiveGroups(ctx, s.groupRepo, groupIDs, len(groupIDs) == 1); err != nil {
+		return nil, false, err
 	}
 
-	// 查询是否已有订阅
-	existingSub, err := s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
-	if err != nil {
-		// 不存在记录是正常情况，其他错误需要返回
-		existingSub = nil
+	// 查询是否已有完全相同分组集合的订阅
+	var existingSub *UserSubscription
+	if len(groupIDs) == 1 {
+		sub, err := s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, groupIDs[0])
+		if err == nil && sub != nil {
+			if sameGroupIDSet(sub.BoundGroupIDs(), groupIDs) {
+				existingSub = sub
+			} else if subs, listErr := s.userSubRepo.ListByUserID(ctx, input.UserID); listErr == nil {
+				existingSub = pickLatestMatchingSubscription(subs, groupIDs)
+			}
+		}
+	} else {
+		if subs, err := s.userSubRepo.ListByUserID(ctx, input.UserID); err == nil {
+			existingSub = pickLatestMatchingSubscription(subs, groupIDs)
+		}
 	}
 
 	validityDays := input.ValidityDays
@@ -268,8 +282,8 @@ func (s *SubscriptionService) assignOrExtendSubscription(ctx context.Context, in
 			return nil, false, err
 		}
 
-		// 失效订阅缓存
-		s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, deferCacheInvalidation)
+		// 失效所有绑定分组缓存
+		s.maybeInvalidateSubscriptionGroupsCaches(input.UserID, existingSub.BoundGroupIDs(), existingSub.ID, deferCacheInvalidation)
 
 		// 返回更新后的订阅
 		sub, err := s.userSubRepo.GetByID(ctx, existingSub.ID)
@@ -282,8 +296,8 @@ func (s *SubscriptionService) assignOrExtendSubscription(ctx context.Context, in
 		return nil, false, err
 	}
 
-	// 失效订阅缓存
-	s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, deferCacheInvalidation)
+	// 失效所有绑定分组缓存
+	s.maybeInvalidateSubscriptionGroupsCaches(input.UserID, sub.BoundGroupIDs(), sub.ID, deferCacheInvalidation)
 
 	return sub, false, nil // false 表示是新建
 }
@@ -444,9 +458,11 @@ func (s *SubscriptionService) createSubscription(ctx context.Context, input *Ass
 		expiresAt = MaxExpiresAt
 	}
 
+	groupIDs := normalizeOrderedGroupIDs(input.GroupID, input.GroupIDs)
 	sub := &UserSubscription{
 		UserID:     input.UserID,
-		GroupID:    input.GroupID,
+		GroupID:    groupIDs[0],
+		GroupIDs:   groupIDs,
 		StartsAt:   now,
 		ExpiresAt:  expiresAt,
 		Status:     SubscriptionStatusActive,
@@ -463,6 +479,11 @@ func (s *SubscriptionService) createSubscription(ctx context.Context, input *Ass
 	if err := s.userSubRepo.Create(ctx, sub); err != nil {
 		return nil, err
 	}
+	if groupsRepo := s.subGroupsRepository(); groupsRepo != nil {
+		if err := groupsRepo.SetSubscriptionGroups(ctx, sub.ID, groupIDs); err != nil {
+			return nil, err
+		}
+	}
 
 	// 重新获取完整订阅信息（包含关联）
 	return s.userSubRepo.GetByID(ctx, sub.ID)
@@ -472,6 +493,7 @@ func (s *SubscriptionService) createSubscription(ctx context.Context, input *Ass
 type BulkAssignSubscriptionInput struct {
 	UserIDs      []int64
 	GroupID      int64
+	GroupIDs     []int64
 	TemplateID   *int64
 	Mode         string
 	ValidityDays int
@@ -517,6 +539,7 @@ func (s *SubscriptionService) BulkAssignSubscription(ctx context.Context, input 
 			sub, reused, err = s.assignSubscriptionWithReuse(ctx, &AssignSubscriptionInput{
 				UserID:       userID,
 				GroupID:      input.GroupID,
+				GroupIDs:     input.GroupIDs,
 				ValidityDays: input.ValidityDays,
 				AssignedBy:   input.AssignedBy,
 				Notes:        input.Notes,
@@ -543,25 +566,45 @@ func (s *SubscriptionService) BulkAssignSubscription(ctx context.Context, input 
 }
 
 func (s *SubscriptionService) assignSubscriptionWithReuse(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, bool, error) {
-	// 检查分组是否存在且为订阅类型
-	group, err := s.groupRepo.GetByID(ctx, input.GroupID)
-	if err != nil {
-		return nil, false, fmt.Errorf("group not found: %w", err)
+	groupIDs := normalizeOrderedGroupIDs(input.GroupID, input.GroupIDs)
+	if len(groupIDs) == 0 {
+		return nil, false, infraerrors.BadRequest("SUBSCRIPTION_GROUP_REQUIRED", "at least one group_id is required")
 	}
-	if !group.IsSubscriptionType() {
-		return nil, false, ErrGroupNotSubscriptionType
-	}
+	input.GroupID = groupIDs[0]
+	input.GroupIDs = groupIDs
 
-	// 检查是否已存在订阅；若已存在，则按幂等成功返回现有订阅
-	exists, err := s.userSubRepo.ExistsByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
-	if err != nil {
+	// 单分组直绑保持旧语义（必须 subscription 类型）；多分组允许混绑 active 的 standard/subscription 分组。
+	if _, err := validateActiveGroups(ctx, s.groupRepo, groupIDs, len(groupIDs) == 1); err != nil {
 		return nil, false, err
 	}
-	if exists {
-		sub, getErr := s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
-		if getErr != nil {
-			return nil, false, getErr
+
+	// 检查是否已存在完全相同分组集合的订阅；若已存在，则按幂等成功返回现有订阅
+	var sub *UserSubscription
+	if len(groupIDs) == 1 {
+		exists, err := s.userSubRepo.ExistsByUserIDAndGroupID(ctx, input.UserID, groupIDs[0])
+		if err != nil {
+			return nil, false, err
 		}
+		if exists {
+			candidate, getErr := s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, groupIDs[0])
+			if getErr != nil {
+				return nil, false, getErr
+			}
+			if sameGroupIDSet(candidate.BoundGroupIDs(), groupIDs) {
+				sub = candidate
+			} else if subs, listErr := s.userSubRepo.ListByUserID(ctx, input.UserID); listErr == nil {
+				sub = pickLatestMatchingSubscription(subs, groupIDs)
+			}
+		}
+	} else {
+		subs, err := s.userSubRepo.ListByUserID(ctx, input.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+		sub = pickLatestMatchingSubscription(subs, groupIDs)
+	}
+
+	if sub != nil {
 		now := time.Now()
 		if sub.Status == SubscriptionStatusExpired ||
 			(sub.Status != SubscriptionStatusSuspended && !sub.ExpiresAt.After(now)) {
@@ -569,7 +612,7 @@ func (s *SubscriptionService) assignSubscriptionWithReuse(ctx context.Context, i
 			if err := s.updateExistingSubscriptionTerm(ctx, sub.ID, validityDays, input.Notes, true); err != nil {
 				return nil, false, err
 			}
-			s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, false)
+			s.maybeInvalidateSubscriptionGroupsCaches(input.UserID, sub.BoundGroupIDs(), sub.ID, false)
 			renewed, getErr := s.userSubRepo.GetByID(ctx, sub.ID)
 			return renewed, true, getErr
 		}
@@ -581,23 +624,15 @@ func (s *SubscriptionService) assignSubscriptionWithReuse(ctx context.Context, i
 		return sub, true, nil
 	}
 
-	sub, err := s.createSubscription(ctx, input)
+	created, err := s.createSubscription(ctx, input)
 	if err != nil {
 		return nil, false, err
 	}
 
-	// 失效订阅缓存
-	s.InvalidateSubCache(input.UserID, input.GroupID)
-	if s.billingCacheService != nil {
-		userID, groupID := input.UserID, input.GroupID
-		go func() {
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = s.billingCacheService.InvalidateSubscription(cacheCtx, userID, groupID)
-		}()
-	}
+	// 失效所有绑定分组缓存
+	s.maybeInvalidateSubscriptionGroupsCaches(input.UserID, created.BoundGroupIDs(), created.ID, false)
 
-	return sub, false, nil
+	return created, false, nil
 }
 
 func detectAssignSemanticConflict(existing *UserSubscription, input *AssignSubscriptionInput) (string, bool) {
@@ -647,7 +682,7 @@ func (s *SubscriptionService) RevokeSubscription(ctx context.Context, subscripti
 		return err
 	}
 
-	if err := s.invalidateSubscriptionInstanceCaches(sub.UserID, sub.GroupID, sub.ID); err != nil {
+	if err := s.invalidateSubscriptionGroupsCaches(sub.UserID, sub.BoundGroupIDs(), sub.ID); err != nil {
 		return err
 	}
 
@@ -684,7 +719,7 @@ func (s *SubscriptionService) RestoreSubscription(ctx context.Context, subscript
 		return nil, err
 	}
 
-	if err := s.invalidateSubscriptionInstanceCaches(restored.UserID, restored.GroupID, restored.ID); err != nil {
+	if err := s.invalidateSubscriptionGroupsCaches(restored.UserID, restored.BoundGroupIDs(), restored.ID); err != nil {
 		return nil, err
 	}
 	return restored, nil
@@ -760,17 +795,8 @@ func (s *SubscriptionService) ExtendSubscription(ctx context.Context, subscripti
 		return nil, err
 	}
 
-	// 失效订阅缓存
-	s.InvalidateSubCache(sub.UserID, sub.GroupID)
-	if s.billingCacheService != nil {
-		userID, groupID, subID := sub.UserID, sub.GroupID, sub.ID
-		go func() {
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = s.billingCacheService.InvalidateSubscription(cacheCtx, userID, groupID)
-			_ = s.billingCacheService.InvalidateSubscriptionInstance(cacheCtx, subID)
-		}()
-	}
+	// 失效所有绑定分组缓存
+	s.maybeInvalidateSubscriptionGroupsCaches(sub.UserID, sub.BoundGroupIDs(), sub.ID, false)
 
 	return sub, nil
 }
@@ -949,14 +975,8 @@ func (s *SubscriptionService) AdminResetQuota(ctx context.Context, subscriptionI
 	if err := s.userSubRepo.ResetUsageWindows(ctx, sub.ID, resetDaily, resetWeekly, resetMonthly, timezone.StartOfDay(now), now); err != nil {
 		return nil, err
 	}
-	// Invalidate L1 ristretto cache. Ristretto's Del() is asynchronous by design,
-	// so call Wait() immediately after to flush pending operations and guarantee
-	// the deleted key is not returned on the very next Get() call.
-	s.InvalidateSubCacheSync(sub.UserID, sub.GroupID)
-	if s.billingCacheService != nil {
-		_ = s.billingCacheService.InvalidateSubscription(ctx, sub.UserID, sub.GroupID)
-		_ = s.billingCacheService.InvalidateSubscriptionInstance(ctx, sub.ID)
-	}
+	// Invalidate L1 ristretto cache, legacy Redis, pubsub, and instance cache across all bound groups.
+	_ = s.invalidateSubscriptionGroupsCaches(sub.UserID, sub.BoundGroupIDs(), sub.ID)
 	// Return the refreshed subscription from DB
 	return s.userSubRepo.GetByID(ctx, subscriptionID)
 }
@@ -1016,11 +1036,15 @@ func (s *SubscriptionService) CheckAndResetWindows(ctx context.Context, sub *Use
 		}
 	}
 
-	// 如果有窗口被重置，失效缓存以保持一致性
+	// 如果有窗口被重置，失效所有绑定分组的缓存以保持一致性
 	if needsInvalidateCache {
-		s.InvalidateSubCache(sub.UserID, sub.GroupID)
+		for _, gid := range sub.BoundGroupIDs() {
+			s.InvalidateSubCache(sub.UserID, gid)
+			if s.billingCacheService != nil {
+				_ = s.billingCacheService.InvalidateSubscription(ctx, sub.UserID, gid)
+			}
+		}
 		if s.billingCacheService != nil {
-			_ = s.billingCacheService.InvalidateSubscription(ctx, sub.UserID, sub.GroupID)
 			_ = s.billingCacheService.InvalidateSubscriptionInstance(ctx, sub.ID)
 		}
 	}
@@ -1050,7 +1074,9 @@ func (s *SubscriptionService) EnsureWindowMaintenance(ctx context.Context, sub *
 	if err != nil {
 		return nil, err
 	}
-	s.InvalidateSubCacheSync(sub.UserID, sub.GroupID)
+	for _, gid := range sub.BoundGroupIDs() {
+		s.InvalidateSubCacheSync(sub.UserID, gid)
+	}
 	return refreshed, nil
 }
 
@@ -1173,7 +1199,9 @@ func (s *SubscriptionService) doWindowMaintenance(sub *UserSubscription) {
 	}
 
 	// 失效 L1 缓存，确保后续请求拿到更新后的数据
-	s.InvalidateSubCache(sub.UserID, sub.GroupID)
+	for _, gid := range sub.BoundGroupIDs() {
+		s.InvalidateSubCache(sub.UserID, gid)
+	}
 }
 
 // RecordUsage 记录使用量到订阅
@@ -1225,6 +1253,11 @@ func (s *SubscriptionService) ProgressForSubscription(ctx context.Context, sub *
 		return nil, ErrSubscriptionNotFound
 	}
 	group := sub.Group
+	if group == nil {
+		if bound := sub.BoundGroups(); len(bound) > 0 {
+			group = bound[0]
+		}
+	}
 	if group == nil {
 		var err error
 		group, err = s.groupRepo.GetByID(ctx, sub.GroupID)

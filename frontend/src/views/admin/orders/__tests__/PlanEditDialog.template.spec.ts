@@ -6,20 +6,25 @@ import { adminPaymentAPI } from '@/api/admin/payment'
 import type { AdminGroup } from '@/types'
 import type { SubscriptionTemplate } from '@/api/admin/subscriptionTemplates'
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (k: string) => k })
-}))
+vi.mock('vue-i18n', async () => {
+  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+  return {
+    ...actual,
+    useI18n: () => ({ t: (k: string) => k })
+  }
+})
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() })
 }))
 
-vi.mock('@/api/admin/payment', () => ({
-  adminPaymentAPI: {
+vi.mock('@/api/admin/payment', () => {
+  const api = {
     createPlan: vi.fn().mockResolvedValue({ data: { id: 1 } }),
     updatePlan: vi.fn().mockResolvedValue({ data: { id: 1 } })
   }
-}))
+  return { default: api, adminPaymentAPI: api }
+})
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -86,7 +91,14 @@ describe('PlanEditDialog subscription template binding', () => {
         templates: [templateFixture]
       },
       global: {
-        stubs: { BaseDialog: BaseDialogStub, Select: SelectStub, GroupBadge: true, Icon: true }
+        stubs: {
+          BaseDialog: BaseDialogStub,
+          Select: SelectStub,
+          GroupBadge: true,
+          GroupSelector: true,
+          SubscriptionGroupsBadges: { props: ['items'], template: '<div data-testid="inherited-groups"><span v-for="i in items" :key="i.id">{{ i.name }}</span></div>' },
+          Icon: true
+        }
       }
     })
 

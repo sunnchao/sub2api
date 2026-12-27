@@ -29,6 +29,9 @@ func (k *APIKey) Localized(acceptLanguage string) *APIKey {
 func (r *RedeemCode) Localized(acceptLanguage string) *RedeemCode {
 	if r != nil {
 		r.Group.Localized(acceptLanguage)
+		for i := range r.Groups {
+			r.Groups[i].Localized(acceptLanguage)
+		}
 	}
 	return r
 }
@@ -47,6 +50,9 @@ func (l *UsageLog) Localized(acceptLanguage string) *UsageLog {
 func (s *UserSubscription) Localized(acceptLanguage string) *UserSubscription {
 	if s != nil {
 		s.Group.Localized(acceptLanguage)
+		for i := range s.Groups {
+			s.Groups[i].Localized(acceptLanguage)
+		}
 	}
 	return s
 }

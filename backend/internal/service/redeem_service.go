@@ -503,6 +503,8 @@ func (s *RedeemService) redeem(ctx context.Context, userID int64, code string, r
 	}
 
 	// 执行兑换逻辑（兑换码已被锁定，此时可安全操作）
+	var affectedGroupIDs []int64
+	var affectedSubID int64
 	switch redeemCode.Type {
 	case RedeemTypeBalance:
 		amount := redeemCode.Value
@@ -534,8 +536,13 @@ func (s *RedeemService) redeem(ctx context.Context, userID int64, code string, r
 		validityDays := redeemCode.ValidityDays
 		if redeemCode.TemplateID != nil && *redeemCode.TemplateID > 0 {
 			if validityDays < 0 {
-				if err := s.reduceOrCancelTemplateSubscription(txCtx, userID, *redeemCode.TemplateID, redeemCode.GroupID, -validityDays, redeemCode.Code); err != nil {
-					return nil, fmt.Errorf("reduce or cancel template subscription: %w", err)
+				sub, redErr := s.reduceOrCancelTemplateSubscription(txCtx, userID, *redeemCode.TemplateID, redeemCode.GroupID, -validityDays, redeemCode.Code)
+				if redErr != nil {
+					return nil, fmt.Errorf("reduce or cancel template subscription: %w", redErr)
+				}
+				if sub != nil {
+					affectedSubID = sub.ID
+					affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
 				}
 			} else {
 				sub, _, err := s.subscriptionService.AssignByTemplate(txCtx, &AssignTemplateSubscriptionInput{
@@ -550,21 +557,30 @@ func (s *RedeemService) redeem(ctx context.Context, userID int64, code string, r
 				if err != nil {
 					return nil, fmt.Errorf("assign template subscription: %w", err)
 				}
-				if sub != nil && redeemCode.GroupID == nil {
-					gid := sub.GroupID
-					redeemCode.GroupID = &gid
+				if sub != nil {
+					affectedSubID = sub.ID
+					affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
+					if redeemCode.GroupID == nil {
+						gid := sub.GroupID
+						redeemCode.GroupID = &gid
+					}
 				}
 			}
 		} else if validityDays < 0 {
 			// 负数天数：缩短订阅，减到 0 则取消订阅
-			if err := s.reduceOrCancelSubscription(txCtx, userID, *redeemCode.GroupID, -validityDays, redeemCode.Code); err != nil {
-				return nil, fmt.Errorf("reduce or cancel subscription: %w", err)
+			sub, redErr := s.reduceOrCancelSubscription(txCtx, userID, *redeemCode.GroupID, -validityDays, redeemCode.Code)
+			if redErr != nil {
+				return nil, fmt.Errorf("reduce or cancel subscription: %w", redErr)
+			}
+			if sub != nil {
+				affectedSubID = sub.ID
+				affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
 			}
 		} else {
 			if validityDays == 0 {
 				validityDays = 30
 			}
-			_, _, err := s.subscriptionService.AssignOrExtendSubscription(txCtx, &AssignSubscriptionInput{
+			sub, _, err := s.subscriptionService.AssignOrExtendSubscription(txCtx, &AssignSubscriptionInput{
 				UserID:       userID,
 				GroupID:      *redeemCode.GroupID,
 				ValidityDays: validityDays,
@@ -573,6 +589,10 @@ func (s *RedeemService) redeem(ctx context.Context, userID int64, code string, r
 			})
 			if err != nil {
 				return nil, fmt.Errorf("assign or extend subscription: %w", err)
+			}
+			if sub != nil {
+				affectedSubID = sub.ID
+				affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
 			}
 		}
 
@@ -585,8 +605,8 @@ func (s *RedeemService) redeem(ctx context.Context, userID int64, code string, r
 		return nil, fmt.Errorf("commit transaction: %w", err)
 	}
 
-	// 事务提交成功后失效缓存
-	s.invalidateRedeemCaches(ctx, userID, redeemCode)
+	// 事务提交成功后失效缓存（覆盖全部绑定分组及实例级计费缓存）
+	s.invalidateRedeemCachesWithGroups(ctx, userID, redeemCode, affectedGroupIDs, affectedSubID)
 
 	// 余额类正数兑换码触发邀请返利（best-effort，失败不影响兑换结果）
 	if redeemCode.Type == RedeemTypeBalance && redeemCode.Value > 0 {
@@ -602,8 +622,13 @@ func (s *RedeemService) redeem(ctx context.Context, userID int64, code string, r
 	return redeemCode, nil
 }
 
-// invalidateRedeemCaches 失效兑换相关的缓存
+// invalidateRedeemCaches 失效兑换相关的缓存（兼容旧调用签名）
 func (s *RedeemService) invalidateRedeemCaches(ctx context.Context, userID int64, redeemCode *RedeemCode) {
+	s.invalidateRedeemCachesWithGroups(ctx, userID, redeemCode, nil, 0)
+}
+
+// invalidateRedeemCachesWithGroups 失效兑换相关的缓存（覆盖全部绑定分组与实例计费缓存）
+func (s *RedeemService) invalidateRedeemCachesWithGroups(ctx context.Context, userID int64, redeemCode *RedeemCode, affectedGroupIDs []int64, affectedSubID int64) {
 	switch redeemCode.Type {
 	case RedeemTypeBalance:
 		if s.authCacheInvalidator != nil {
@@ -628,20 +653,30 @@ func (s *RedeemService) invalidateRedeemCaches(ctx context.Context, userID int64
 		if s.authCacheInvalidator != nil {
 			s.authCacheInvalidator.InvalidateAuthCacheByUserID(ctx, userID)
 		}
-		if redeemCode.GroupID != nil && s.subscriptionService != nil {
-			s.subscriptionService.InvalidateSubCacheSync(userID, *redeemCode.GroupID)
+		var primaryGID int64
+		if redeemCode.GroupID != nil {
+			primaryGID = *redeemCode.GroupID
+		}
+		groupIDs := unionGroupIDs(unionGroupIDs([]int64{primaryGID}, redeemCode.GroupIDs), affectedGroupIDs)
+		if s.subscriptionService != nil {
+			for _, gid := range groupIDs {
+				s.subscriptionService.InvalidateSubCacheSync(userID, gid)
+			}
 		}
 		if s.billingCacheService == nil {
 			return
 		}
-		if redeemCode.GroupID != nil {
-			groupID := *redeemCode.GroupID
-			go func() {
-				cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				_ = s.billingCacheService.InvalidateSubscription(cacheCtx, userID, groupID)
-			}()
-		}
+		go func() {
+			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			for _, gid := range groupIDs {
+				_ = s.billingCacheService.InvalidateSubscription(cacheCtx, userID, gid)
+				_ = s.billingCacheService.PublishSubscriptionCacheInvalidation(cacheCtx, subCacheKey(userID, gid))
+			}
+			if affectedSubID > 0 {
+				_ = s.billingCacheService.InvalidateSubscriptionInstance(cacheCtx, affectedSubID)
+			}
+		}()
 	}
 }
 
@@ -739,26 +774,29 @@ func (s *RedeemService) GetUserHistory(ctx context.Context, userID int64, limit 
 
 // reduceOrCancelTemplateSubscription shortens or expires the latest subscription originating
 // from a template (falling back to group lookup if snapshot lineage is absent).
-func (s *RedeemService) reduceOrCancelTemplateSubscription(ctx context.Context, userID, templateID int64, groupID *int64, reduceDays int, code string) error {
+func (s *RedeemService) reduceOrCancelTemplateSubscription(ctx context.Context, userID, templateID int64, groupID *int64, reduceDays int, code string) (*UserSubscription, error) {
 	sub, err := s.subscriptionService.FindLatestSubscriptionByTemplateID(ctx, userID, templateID)
 	if err != nil || sub == nil {
 		if groupID != nil && *groupID > 0 {
 			return s.reduceOrCancelSubscription(ctx, userID, *groupID, reduceDays, code)
 		}
-		return ErrSubscriptionNotFound
+		return nil, ErrSubscriptionNotFound
 	}
 	sub, err = s.subscriptionService.userSubRepo.GetByIDForUpdate(ctx, sub.ID)
 	if err != nil {
-		return fmt.Errorf("lock subscription for reduction: %w", err)
+		return nil, fmt.Errorf("lock subscription for reduction: %w", err)
 	}
-	return s.applySubscriptionReduction(ctx, sub, reduceDays, code)
+	if err := s.applySubscriptionReduction(ctx, sub, reduceDays, code); err != nil {
+		return nil, err
+	}
+	return sub, nil
 }
 
 // reduceOrCancelSubscription 缩短订阅天数，剩余天数 <= 0 时取消订阅
-func (s *RedeemService) reduceOrCancelSubscription(ctx context.Context, userID, groupID int64, reduceDays int, code string) error {
+func (s *RedeemService) reduceOrCancelSubscription(ctx context.Context, userID, groupID int64, reduceDays int, code string) (*UserSubscription, error) {
 	sub, err := s.subscriptionService.userSubRepo.GetByUserIDAndGroupID(ctx, userID, groupID)
 	if err != nil {
-		return ErrSubscriptionNotFound
+		return nil, ErrSubscriptionNotFound
 	}
 
 	// Redemption already owns a transaction. Lock and reread the subscription
@@ -766,9 +804,12 @@ func (s *RedeemService) reduceOrCancelSubscription(ctx context.Context, userID, 
 	// codes (or an administrator renewal) targeting the same subscription.
 	sub, err = s.subscriptionService.userSubRepo.GetByIDForUpdate(ctx, sub.ID)
 	if err != nil {
-		return fmt.Errorf("lock subscription for reduction: %w", err)
+		return nil, fmt.Errorf("lock subscription for reduction: %w", err)
 	}
-	return s.applySubscriptionReduction(ctx, sub, reduceDays, code)
+	if err := s.applySubscriptionReduction(ctx, sub, reduceDays, code); err != nil {
+		return nil, err
+	}
+	return sub, nil
 }
 
 func (s *RedeemService) applySubscriptionReduction(ctx context.Context, sub *UserSubscription, reduceDays int, code string) error {
@@ -807,8 +848,10 @@ func (s *RedeemService) applySubscriptionReduction(ctx context.Context, sub *Use
 		return fmt.Errorf("update subscription notes: %w", err)
 	}
 
-	// 失效缓存
-	s.subscriptionService.InvalidateSubCache(sub.UserID, sub.GroupID)
+	// 失效全部绑定分组缓存
+	for _, gid := range sub.BoundGroupIDs() {
+		s.subscriptionService.InvalidateSubCache(sub.UserID, gid)
+	}
 	if s.billingCacheService != nil {
 		_ = s.billingCacheService.InvalidateSubscriptionInstance(ctx, sub.ID)
 	}

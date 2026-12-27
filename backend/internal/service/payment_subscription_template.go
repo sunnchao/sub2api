@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/ent/group"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
@@ -14,6 +15,7 @@ import (
 type PlanTemplateInfo struct {
 	TemplateID        int64
 	TemplateName      string
+	GroupIDs          []int64
 	DailyLimitUSD     *float64
 	WeeklyLimitUSD    *float64
 	MonthlyLimitUSD   *float64
@@ -62,6 +64,7 @@ func (s *PaymentConfigService) GetPlanTemplateMap(ctx context.Context, plans []*
 		out[planID] = PlanTemplateInfo{
 			TemplateID:        tpl.ID,
 			TemplateName:      tpl.Name,
+			GroupIDs:          tpl.BoundGroupIDs(),
 			DailyLimitUSD:     cloneFloat64Ptr(tpl.DailyLimitUSD),
 			WeeklyLimitUSD:    cloneFloat64Ptr(tpl.WeeklyLimitUSD),
 			MonthlyLimitUSD:   cloneFloat64Ptr(tpl.MonthlyLimitUSD),
@@ -111,14 +114,63 @@ func (s *PaymentConfigService) getPlanTemplateID(ctx context.Context, planID int
 	return extStore.GetPlanTemplateID(ctx, planID)
 }
 
-// validateSubOrderGroupAndTarget validates a subscription order's group, optional template,
-// and optional renewal target_subscription_id.
-func (s *PaymentService) validateSubOrderGroupAndTarget(ctx context.Context, req CreateOrderRequest, plan *dbent.SubscriptionPlan) error {
-	group, err := s.groupRepo.GetByID(ctx, plan.GroupID)
-	if err != nil || group.Status != payment.EntityStatusActive {
-		return infraerrors.NotFound("GROUP_NOT_FOUND", "subscription group is no longer available")
+func (s *PaymentConfigService) setPlanGroupsBinding(ctx context.Context, planID int64, groupIDs []int64) error {
+	repo, ok := newEntSubscriptionExtStore(s.entClient).(PlanGroupsRepository)
+	if !ok || repo == nil {
+		return nil
 	}
+	return repo.SetPlanGroups(ctx, planID, groupIDs)
+}
 
+func (s *PaymentConfigService) clearPlanGroupsBinding(ctx context.Context, planID int64) error {
+	repo, ok := newEntSubscriptionExtStore(s.entClient).(PlanGroupsRepository)
+	if !ok || repo == nil {
+		return nil
+	}
+	return repo.ClearPlanGroups(ctx, planID)
+}
+
+func (s *PaymentConfigService) getPlanGroupIDs(ctx context.Context, plan *dbent.SubscriptionPlan) []int64 {
+	if plan == nil {
+		return nil
+	}
+	if repo, ok := newEntSubscriptionExtStore(s.entClient).(PlanGroupsRepository); ok && repo != nil {
+		if m, err := repo.GetPlanGroupIDs(ctx, []int64{plan.ID}); err == nil {
+			if ids := normalizeOrderedGroupIDs(plan.GroupID, m[plan.ID]); len(ids) > 0 {
+				return ids
+			}
+		}
+	}
+	return normalizeOrderedGroupIDs(plan.GroupID, nil)
+}
+
+func (s *PaymentConfigService) validateDirectPlanGroups(ctx context.Context, groupIDs []int64) error {
+	if len(groupIDs) == 0 {
+		return infraerrors.BadRequest("PLAN_GROUP_REQUIRED", "group is required")
+	}
+	groups, err := s.entClient.Group.Query().Where(group.IDIn(groupIDs...)).All(ctx)
+	if err != nil {
+		return err
+	}
+	byID := make(map[int64]*dbent.Group, len(groups))
+	for _, g := range groups {
+		byID[int64(g.ID)] = g
+	}
+	for _, gid := range groupIDs {
+		g := byID[gid]
+		if g == nil {
+			return infraerrors.NotFound("GROUP_NOT_FOUND", "subscription group not found")
+		}
+		if g.Status != payment.EntityStatusActive {
+			return infraerrors.BadRequest("GROUP_INACTIVE", "target group is not active")
+		}
+	}
+	return nil
+}
+
+// validateSubOrderGroupAndTarget validates a subscription order's bound groups, optional template,
+// and optional renewal target_subscription_id (exact group set equality for direct plans).
+func (s *PaymentService) validateSubOrderGroupAndTarget(ctx context.Context, req CreateOrderRequest, plan *dbent.SubscriptionPlan) error {
 	var planTemplateID *int64
 	if s.configService != nil {
 		tid, err := s.configService.getPlanTemplateID(ctx, plan.ID)
@@ -128,6 +180,7 @@ func (s *PaymentService) validateSubOrderGroupAndTarget(ctx context.Context, req
 		planTemplateID = tid
 	}
 
+	var planGroupIDs []int64
 	if planTemplateID != nil && *planTemplateID > 0 {
 		tplStore := newEntSubscriptionTemplateStore(s.entClient)
 		if tplStore == nil {
@@ -140,12 +193,35 @@ func (s *PaymentService) validateSubOrderGroupAndTarget(ctx context.Context, req
 		if !tpl.IsActive() {
 			return ErrSubscriptionTemplateInactive
 		}
-		if tpl.GroupID != plan.GroupID {
+		planGroupIDs = tpl.BoundGroupIDs()
+		if len(planGroupIDs) == 0 {
 			return ErrSubscriptionTemplateInvalid
 		}
-		// Templates are allowed to bind either standard or subscription active groups.
-	} else if !group.IsSubscriptionType() {
-		return infraerrors.BadRequest("GROUP_TYPE_MISMATCH", "group is not a subscription type")
+		for _, gid := range planGroupIDs {
+			g, err := s.groupRepo.GetByID(ctx, gid)
+			if err != nil || g.Status != payment.EntityStatusActive {
+				return infraerrors.NotFound("GROUP_NOT_FOUND", "subscription group is no longer available")
+			}
+		}
+	} else {
+		if s.configService != nil {
+			planGroupIDs = s.configService.getPlanGroupIDs(ctx, plan)
+		} else {
+			planGroupIDs = normalizeOrderedGroupIDs(plan.GroupID, nil)
+		}
+		if len(planGroupIDs) == 0 {
+			return infraerrors.NotFound("GROUP_NOT_FOUND", "subscription group is no longer available")
+		}
+		for _, gid := range planGroupIDs {
+			g, err := s.groupRepo.GetByID(ctx, gid)
+			if err != nil || g.Status != payment.EntityStatusActive {
+				return infraerrors.NotFound("GROUP_NOT_FOUND", "subscription group is no longer available")
+			}
+			// Keep legacy single direct-bound subscription-type guard; multi-group direct plans may mix types.
+			if len(planGroupIDs) == 1 && !g.IsSubscriptionType() {
+				return infraerrors.BadRequest("GROUP_TYPE_MISMATCH", "group is not a subscription type")
+			}
+		}
 	}
 
 	if req.TargetSubscriptionID != nil && *req.TargetSubscriptionID > 0 {
@@ -156,13 +232,15 @@ func (s *PaymentService) validateSubOrderGroupAndTarget(ctx context.Context, req
 		if err != nil || targetSub == nil {
 			return ErrInvalidTargetSubscription
 		}
-		if targetSub.UserID != req.UserID || targetSub.GroupID != plan.GroupID {
+		if targetSub.UserID != req.UserID {
 			return ErrInvalidTargetSubscription
 		}
 		if planTemplateID != nil && *planTemplateID > 0 {
 			if targetSub.TemplateID == nil || *targetSub.TemplateID != *planTemplateID {
 				return ErrInvalidTargetSubscription
 			}
+		} else if !sameGroupIDSet(targetSub.BoundGroupIDs(), planGroupIDs) {
+			return ErrInvalidTargetSubscription
 		}
 	}
 

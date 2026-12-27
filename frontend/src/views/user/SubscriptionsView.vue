@@ -29,41 +29,43 @@
           v-for="subscription in subscriptions"
           :key="subscription.id"
           class="overflow-hidden rounded-2xl border bg-white dark:bg-dark-800"
-          :class="platformBorderClass(subscription.group?.platform || '')"
+          :class="subTheme(subscription).border"
         >
           <!-- Header -->
           <div
-            class="flex items-center justify-between border-b border-gray-100 p-4 dark:border-dark-700"
+            class="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 p-4 dark:border-dark-700"
           >
-            <div class="flex items-center gap-3">
-              <div :class="['h-1.5 w-1.5 shrink-0 rounded-full', platformAccentDotClass(subscription.group?.platform || '')]" />
-              <div>
+            <div class="flex min-w-0 flex-1 items-start gap-3">
+              <div :class="['mt-2 h-2 w-2 shrink-0 rounded-full', subTheme(subscription).accentDot]" />
+              <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
-                  <h3 class="font-semibold text-gray-900 dark:text-white">
-                    {{ subscription.template_name || subscription.group?.name || `Group #${subscription.group_id}` }}
+                  <h3 v-if="subscription.template_name" class="font-semibold text-gray-900 dark:text-white">
+                    {{ subscription.template_name }}
                   </h3>
+                  <SubscriptionGroupsBadges
+                    :items="subscriptionGroupItems(subscription)"
+                    :max-visible="2"
+                    :show-rate="false"
+                  />
                   <span
-                    v-if="subscription.template_name && subscription.group?.name"
-                    class="rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                    v-if="subTheme(subscription).isMultiPlatform"
+                    :class="['rounded-md border px-2 py-0.5 text-[11px] font-medium', subTheme(subscription).badge]"
                   >
-                    {{ subscription.group.name }}
-                  </span>
-                  <span :class="['rounded-md border px-2 py-0.5 text-[11px] font-medium', platformBadgeClass(subscription.group?.platform || '')]">
-                    {{ platformLabel(subscription.group?.platform || '') }}
+                    {{ t('payment.multiPlatform') }}
                   </span>
                 </div>
                 <p v-if="subscription.group?.description" class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
                   {{ subscription.group.description }}
                 </p>
                 <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-400 dark:text-gray-500">
-                  <span>{{ t('payment.planCard.rate') }}: ×{{ subscription.group?.rate_multiplier ?? 1 }}</span>
-                  <span v-if="subscriptionHasPeakRate(subscription)" class="text-amber-700 dark:text-amber-300">
+                  <span>{{ t('payment.planCard.rate') }}: {{ subRateSummary(subscription).text }}</span>
+                  <span v-if="subscriptionPeakRateLabel(subscription)" class="text-amber-700 dark:text-amber-300">
                     {{ t('payment.planCard.peakRate') }}: {{ subscriptionPeakRateLabel(subscription) }}
                   </span>
                 </div>
               </div>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex shrink-0 items-center gap-2">
               <span
                 :class="[
                   'rounded-full px-2 py-0.5 text-xs font-medium',
@@ -92,7 +94,7 @@
               </button>
               <button
                 v-if="subscription.status === 'active'"
-                :class="['rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors', platformButtonClass(subscription.group?.platform || '')]"
+                :class="['rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors', subTheme(subscription).button]"
                 @click="router.push({
                   path: '/purchase',
                   query: {
@@ -334,8 +336,14 @@ import type { UserSubscription } from '@/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { formatDateTimeToMinute } from '@/utils/format'
-import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
-import { platformBorderClass, platformBadgeClass, platformButtonClass, platformLabel } from '@/utils/platformColors'
+import { serverTimezoneLabel } from '@/utils/peak-rate'
+import SubscriptionGroupsBadges from '@/components/common/SubscriptionGroupsBadges.vue'
+import {
+  formatGroupRateSummary,
+  resolvedGroupTheme,
+  subscriptionGroupItems,
+  summarizeGroupPeakRates
+} from '@/utils/subscriptionGroups'
 import {
   getExpirationDateRelation,
   getRemainingDurationParts,
@@ -362,14 +370,12 @@ function effectiveLimits(sub: UserSubscription) {
   }
 }
 
-function platformAccentDotClass(p: string): string {
-  switch (p) {
-    case 'anthropic': return 'bg-orange-500'
-    case 'openai': return 'bg-emerald-500'
-    case 'antigravity': return 'bg-purple-500'
-    case 'gemini': return 'bg-blue-500'
-    default: return 'bg-gray-400'
-  }
+function subTheme(subscription: UserSubscription) {
+  return resolvedGroupTheme(subscriptionGroupItems(subscription), subscription.group?.platform || '')
+}
+
+function subRateSummary(subscription: UserSubscription) {
+  return formatGroupRateSummary(subscriptionGroupItems(subscription), subscription.group?.rate_multiplier ?? 1)
 }
 
 const { t } = useI18n()
@@ -379,12 +385,12 @@ const appStore = useAppStore()
 const subscriptions = ref<UserSubscription[]>([])
 const loading = ref(true)
 
-function subscriptionHasPeakRate(subscription: UserSubscription): boolean {
-  return hasPeakRate(subscription.group)
-}
-
-function subscriptionPeakRateLabel(subscription: UserSubscription): string {
-  return formatPeakRateWindow(subscription.group, serverTimezoneLabel(appStore.cachedPublicSettings?.server_utc_offset))
+function subscriptionPeakRateLabel(subscription: UserSubscription): string | null {
+  return summarizeGroupPeakRates(
+    subscriptionGroupItems(subscription),
+    serverTimezoneLabel(appStore.cachedPublicSettings?.server_utc_offset),
+    t
+  )
 }
 
 async function loadSubscriptions() {

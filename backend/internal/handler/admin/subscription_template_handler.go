@@ -35,7 +35,8 @@ func (f *nullableFloat64Field) UnmarshalJSON(data []byte) error {
 type CreateSubscriptionTemplateRequest struct {
 	Name                string   `json:"name" binding:"required"`
 	Description         string   `json:"description"`
-	GroupID             int64    `json:"group_id" binding:"required,gt=0"`
+	GroupID             int64    `json:"group_id"`
+	GroupIDs            []int64  `json:"group_ids"`
 	DailyLimitUSD       *float64 `json:"daily_limit_usd"`
 	WeeklyLimitUSD      *float64 `json:"weekly_limit_usd"`
 	MonthlyLimitUSD     *float64 `json:"monthly_limit_usd"`
@@ -51,6 +52,7 @@ type UpdateSubscriptionTemplateRequest struct {
 	Name                *string              `json:"name"`
 	Description         *string              `json:"description"`
 	GroupID             *int64               `json:"group_id"`
+	GroupIDs            []int64              `json:"group_ids"`
 	DailyLimitUSD       nullableFloat64Field `json:"daily_limit_usd"`
 	WeeklyLimitUSD      nullableFloat64Field `json:"weekly_limit_usd"`
 	MonthlyLimitUSD     nullableFloat64Field `json:"monthly_limit_usd"`
@@ -59,6 +61,11 @@ type UpdateSubscriptionTemplateRequest struct {
 	DefaultValidityDays *int                 `json:"default_validity_days"`
 	Status              *string              `json:"status"`
 	SortOrder           *int                 `json:"sort_order"`
+}
+
+// UpdateSubscriptionGroupsRequest replaces the bound groups of an issued user subscription.
+type UpdateSubscriptionGroupsRequest struct {
+	GroupIDs []int64 `json:"group_ids" binding:"required,min=1,dive,gt=0"`
 }
 
 // UpdateSubscriptionLimitsRequest adjusts snapshotted quota limits on a single user subscription.
@@ -116,10 +123,15 @@ func (h *SubscriptionHandler) CreateTemplate(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	if req.GroupID <= 0 && len(req.GroupIDs) == 0 {
+		response.BadRequest(c, "At least one group_id is required")
+		return
+	}
 	tpl, err := h.subscriptionService.CreateTemplate(c.Request.Context(), &service.CreateSubscriptionTemplateInput{
 		Name:                req.Name,
 		Description:         req.Description,
 		GroupID:             req.GroupID,
+		GroupIDs:            req.GroupIDs,
 		DailyLimitUSD:       req.DailyLimitUSD,
 		WeeklyLimitUSD:      req.WeeklyLimitUSD,
 		MonthlyLimitUSD:     req.MonthlyLimitUSD,
@@ -152,6 +164,7 @@ func (h *SubscriptionHandler) UpdateTemplate(c *gin.Context) {
 		Name:        req.Name,
 		Description: req.Description,
 		GroupID:     req.GroupID,
+		GroupIDs:    req.GroupIDs,
 		DailyLimitUSD: service.OptionalFloat64Patch{
 			Set:   req.DailyLimitUSD.Set,
 			Value: req.DailyLimitUSD.Value,
@@ -213,6 +226,26 @@ func (h *SubscriptionHandler) UpdateLimits(c *gin.Context) {
 		HourlyLimitUSD:    req.HourlyLimitUSD,
 		HourlyWindowHours: req.HourlyWindowHours,
 	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, adminSubscriptionResponse(c, dto.UserSubscriptionFromServiceAdmin(updated)))
+}
+
+// UpdateGroups handles PUT /api/v1/admin/subscriptions/:id/groups.
+func (h *SubscriptionHandler) UpdateGroups(c *gin.Context) {
+	subscriptionID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || subscriptionID <= 0 {
+		response.BadRequest(c, "Invalid subscription ID")
+		return
+	}
+	var req UpdateSubscriptionGroupsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	updated, err := h.subscriptionService.AdminUpdateSubscriptionGroups(c.Request.Context(), subscriptionID, req.GroupIDs)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

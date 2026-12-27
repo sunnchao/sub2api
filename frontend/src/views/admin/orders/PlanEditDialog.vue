@@ -17,37 +17,46 @@
         </p>
       </div>
 
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="input-label">{{ t('payment.admin.planName') }} <span class="text-red-500">*</span></label>
-          <input v-model="planForm.name" type="text" class="input" required />
+      <div>
+        <label class="input-label">{{ t('payment.admin.planName') }} <span class="text-red-500">*</span></label>
+        <input v-model="planForm.name" type="text" class="input" required />
+      </div>
+
+      <div>
+        <div v-if="selectedTemplate" class="space-y-1.5">
+          <label class="input-label">{{ t('payment.admin.group') }}</label>
+          <div class="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-dark-600 dark:bg-dark-800">
+            <SubscriptionGroupsBadges
+              :items="selectedGroupItems"
+              show-all
+              show-rate
+            />
+            <span class="badge badge-primary text-xs">{{ selectedTemplate.name }}</span>
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('payment.admin.templateGroupsReadonlyHint') }}
+          </p>
         </div>
-        <div>
-          <label class="input-label">{{ t('payment.admin.group') }} <span class="text-red-500">*</span></label>
-          <Select
-            v-model="planForm.group_id"
-            :options="groupOptions"
-            :disabled="Boolean(selectedTemplate)"
-            :placeholder="t('payment.admin.selectGroup')"
-            class="w-full"
-          >
-            <template #selected="{ option }">
-              <span v-if="option?.platform" :class="platformTextClass(String(option.platform))">{{ option.label }}</span>
-              <span v-else>{{ option?.label || t('payment.admin.selectGroup') }}</span>
-            </template>
-            <template #option="{ option, selected }">
-              <span class="flex-1 truncate text-left" :class="option.platform ? platformTextClass(String(option.platform)) : ''">{{ option.label }}</span>
-              <Icon v-if="selected" name="check" size="sm" class="text-primary-500" :stroke-width="2" />
-            </template>
-          </Select>
+        <div v-else>
+          <GroupSelector
+            v-model="planForm.group_ids"
+            :groups="activeGroups"
+            data-testid="plan-group-selector"
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {{ t('payment.admin.directGroupsHint') }}
+          </p>
         </div>
       </div>
 
       <!-- Group / Template Info Preview -->
-      <div v-if="selectedGroupInfo" class="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-dark-600 dark:bg-dark-800">
-        <div class="mb-2 flex flex-wrap items-center gap-2">
-          <GroupBadge :name="selectedGroupInfo.name" :platform="selectedGroupInfo.platform" :rate-multiplier="selectedGroupInfo.rate_multiplier" />
-          <span v-if="selectedTemplate" class="badge badge-primary text-xs">{{ selectedTemplate.name }}</span>
+      <div v-if="selectedGroupItems.length > 0" class="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-dark-600 dark:bg-dark-800">
+        <div v-if="!selectedTemplate" class="mb-2 flex flex-wrap items-center gap-2">
+          <SubscriptionGroupsBadges
+            :items="selectedGroupItems"
+            show-all
+            show-rate
+          />
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs">
           <div><span class="text-gray-500">{{ t('payment.admin.dailyLimit') }}:</span> <span class="ml-1 font-medium text-gray-700 dark:text-gray-300">{{ previewLimits.daily_limit_usd != null ? '$' + previewLimits.daily_limit_usd : t('payment.admin.unlimited') }}</span></div>
@@ -127,9 +136,9 @@ import type { AdminGroup } from '@/types'
 import type { SubscriptionTemplate } from '@/api/admin/subscriptionTemplates'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
-import Icon from '@/components/icons/Icon.vue'
-import GroupBadge from '@/components/common/GroupBadge.vue'
-import { platformTextClass } from '@/utils/platformColors'
+import GroupSelector from '@/components/common/GroupSelector.vue'
+import SubscriptionGroupsBadges from '@/components/common/SubscriptionGroupsBadges.vue'
+import { formatGroupNamesCompact, normalizeGroupDisplayItems } from '@/utils/subscriptionGroups'
 
 const props = defineProps<{
   show: boolean
@@ -148,7 +157,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const saving = ref(false)
-const planForm = reactive({ name: '', group_id: null as number | null, template_id: null as number | null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true })
+const planForm = reactive({ name: '', group_ids: [] as number[], template_id: null as number | null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true })
 const planFeaturesText = ref('')
 
 const validityUnitOptions = computed(() => [
@@ -163,10 +172,19 @@ const activeTemplates = computed(() =>
 
 const templateOptions = computed(() => [
   { value: null as number | null, label: t('payment.admin.selectTemplateOptional') },
-  ...activeTemplates.value.map(tpl => ({
-    value: tpl.id,
-    label: tpl.group ? `${tpl.name} (${tpl.group.name})` : tpl.name,
-  })),
+  ...activeTemplates.value.map(tpl => {
+    const items = normalizeGroupDisplayItems({
+      groups: tpl.groups,
+      groupIds: tpl.group_ids,
+      fallbackGroup: tpl.group,
+      fallbackGroupId: tpl.group_id
+    })
+    const summary = formatGroupNamesCompact(items, t)
+    return {
+      value: tpl.id,
+      label: summary ? `${tpl.name} (${summary})` : tpl.name,
+    }
+  }),
 ])
 
 const selectedTemplate = computed(() => {
@@ -174,19 +192,32 @@ const selectedTemplate = computed(() => {
   return (props.templates || []).find(tpl => tpl.id === planForm.template_id) || null
 })
 
-const groupOptions = computed(() =>
-  props.groups
-    .filter(g => selectedTemplate.value ? g.id === selectedTemplate.value.group_id : g.subscription_type === 'subscription')
-    .map(g => ({
-      value: g.id,
-      label: `${g.name} — ${g.platform} (${g.rate_multiplier}x)`,
-      platform: g.platform,
-    })),
+const activeGroups = computed(() =>
+  props.groups.filter(g => g.status === 'active'),
 )
 
+const selectedGroupItems = computed(() => {
+  if (selectedTemplate.value) {
+    return normalizeGroupDisplayItems({
+      groups: selectedTemplate.value.groups,
+      groupIds: selectedTemplate.value.group_ids,
+      fallbackGroup: selectedTemplate.value.group,
+      fallbackGroupId: selectedTemplate.value.group_id
+    })
+  }
+  const byId = new Map(props.groups.map(g => [g.id, g]))
+  return normalizeGroupDisplayItems({
+    groups: planForm.group_ids.map(id => byId.get(id)).filter((g): g is AdminGroup => Boolean(g)),
+    groupIds: planForm.group_ids
+  })
+})
+
 const selectedGroupInfo = computed(() => {
-  if (!planForm.group_id) return null
-  return props.groups.find(g => g.id === planForm.group_id) || null
+  const firstId = selectedTemplate.value
+    ? (selectedTemplate.value.group_ids?.[0] ?? selectedTemplate.value.group_id)
+    : planForm.group_ids[0]
+  if (!firstId) return null
+  return props.groups.find(g => g.id === firstId) || null
 })
 
 const previewLimits = computed(() => {
@@ -210,13 +241,18 @@ const previewLimits = computed(() => {
 
 function handleTemplateChange() {
   if (selectedTemplate.value) {
-    planForm.group_id = selectedTemplate.value.group_id
+    planForm.group_ids = selectedTemplate.value.group_ids?.length
+      ? [...selectedTemplate.value.group_ids]
+      : (selectedTemplate.value.group_id ? [selectedTemplate.value.group_id] : [])
     if (!props.plan && selectedTemplate.value.default_validity_days > 0) {
       planForm.validity_days = selectedTemplate.value.default_validity_days
       planForm.validity_unit = 'days'
     }
-  } else if (selectedGroupInfo.value && selectedGroupInfo.value.subscription_type !== 'subscription') {
-    planForm.group_id = null
+  } else if (planForm.group_ids.length === 1) {
+    const onlyGroup = props.groups.find(g => g.id === planForm.group_ids[0])
+    if (onlyGroup && onlyGroup.subscription_type !== 'subscription') {
+      planForm.group_ids = []
+    }
   }
 }
 
@@ -249,10 +285,13 @@ const subscriptionCnyPreview = computed(() => {
 watch(() => props.show, (visible) => {
   if (!visible) return
   if (props.plan) {
-    Object.assign(planForm, { name: props.plan.name, group_id: props.plan.group_id, template_id: props.plan.template_id ?? null, description: props.plan.description, price: props.plan.price, original_price: props.plan.original_price || 0, currency: props.plan.currency || '', validity_days: props.plan.validity_days, validity_unit: props.plan.validity_unit || 'days', sort_order: props.plan.sort_order || 0, for_sale: props.plan.for_sale })
+    const initialIds = props.plan.group_ids?.length
+      ? [...props.plan.group_ids]
+      : (props.plan.group_id ? [props.plan.group_id] : [])
+    Object.assign(planForm, { name: props.plan.name, group_ids: initialIds, template_id: props.plan.template_id ?? null, description: props.plan.description, price: props.plan.price, original_price: props.plan.original_price || 0, currency: props.plan.currency || '', validity_days: props.plan.validity_days, validity_unit: props.plan.validity_unit || 'days', sort_order: props.plan.sort_order || 0, for_sale: props.plan.for_sale })
     planFeaturesText.value = (props.plan.features || []).join('\n')
   } else {
-    Object.assign(planForm, { name: '', group_id: null, template_id: null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true })
+    Object.assign(planForm, { name: '', group_ids: [], template_id: null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true })
     planFeaturesText.value = ''
   }
 })
@@ -260,9 +299,12 @@ watch(() => props.show, (visible) => {
 /** Build request payload with snake_case keys matching backend JSON tags */
 function buildPlanPayload() {
   const features = planFeaturesText.value.split('\n').map(f => f.trim()).filter(Boolean).join('\n')
+  const effectiveIds = selectedTemplate.value
+    ? (selectedTemplate.value.group_ids?.length ? [...selectedTemplate.value.group_ids] : [selectedTemplate.value.group_id])
+    : [...planForm.group_ids]
   const payload: Record<string, unknown> = {
     name: planForm.name,
-    group_id: planForm.group_id,
+    group_id: effectiveIds[0] ?? null,
     description: planForm.description,
     price: planForm.price,
     original_price: planForm.original_price || 0,
@@ -275,14 +317,17 @@ function buildPlanPayload() {
   }
   if (planForm.template_id) {
     payload.template_id = planForm.template_id
-  } else if (props.plan?.template_id) {
-    payload.clear_template = true
+  } else {
+    payload.group_ids = effectiveIds
+    if (props.plan?.template_id) {
+      payload.clear_template = true
+    }
   }
   return payload
 }
 
 async function handleSavePlan() {
-  if (!planForm.group_id) {
+  if (!selectedTemplate.value && planForm.group_ids.length === 0) {
     appStore.showError(t('payment.admin.groupRequired'))
     return
   }

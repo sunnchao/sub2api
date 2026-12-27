@@ -837,7 +837,7 @@ export default {
         descriptionPlaceholder: 'Optional notes for this tier',
         boundGroup: 'Bound Group',
         selectGroup: 'Select target group (standard or subscription)',
-        boundGroupHint: 'Supports both standard and subscription groups; API keys bound to this group deduct from this template.',
+        boundGroupHint: 'Select one or more active standard or subscription groups (cross-platform supported); API keys on any bound group share this template quota pool.',
         limits: 'Quota Limits',
         defaultValidityDays: 'Default Validity (Days)',
         sortOrder: 'Sort Order',
@@ -858,10 +858,12 @@ export default {
       },
       editLimits: {
         action: 'Edit Limits',
-        title: 'Adjust Subscription Limits',
+        title: 'Adjust Subscription Limits & Groups',
+        groupsHint: 'Update bound active groups for this subscription instance (shared quota pool). Saving invalidates caches for both old and new groups.',
         hint: 'Leave blank for unlimited (will not fall back to group defaults). Takes effect immediately.',
         saved: 'Subscription limits updated'
       },
+      multiGroupHint: 'Select one or more active groups (single group must be subscription type; multiple groups may mix platforms and standard/subscription types in a shared quota pool).',
       assignSubscription: 'Assign Subscription',
       adjustSubscription: 'Adjust Subscription',
       revokeSubscription: 'Revoke Subscription',

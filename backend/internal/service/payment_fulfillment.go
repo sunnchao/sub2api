@@ -604,11 +604,22 @@ func (s *PaymentService) ExecuteSubscriptionFulfillment(ctx context.Context, oid
 func (s *PaymentService) doSub(ctx context.Context, o *dbent.PaymentOrder, lease *paymentFulfillmentLease) error {
 	gid := *o.SubscriptionGroupID
 	days := *o.SubscriptionDays
-	g, err := s.groupRepo.GetByID(ctx, gid)
-	if err != nil || g.Status != payment.EntityStatusActive {
-		return fmt.Errorf("group %d no longer exists or inactive", gid)
+	planGroupIDs := []int64{gid}
+	if o.PlanID != nil && *o.PlanID > 0 && s.configService != nil {
+		if plan, err := s.configService.GetPlan(ctx, *o.PlanID); err == nil && plan != nil {
+			tplMap := s.configService.GetPlanTemplateMap(ctx, []*dbent.SubscriptionPlan{plan})
+			if ids := s.configService.GetPlanGroupIDsMap(ctx, []*dbent.SubscriptionPlan{plan}, tplMap)[plan.ID]; len(ids) > 0 {
+				planGroupIDs = ids
+			}
+		}
 	}
-	if err := s.ensurePaymentSubscriptionAssigned(ctx, o, gid, days); err != nil {
+	for _, groupID := range planGroupIDs {
+		g, err := s.groupRepo.GetByID(ctx, groupID)
+		if err != nil || g.Status != payment.EntityStatusActive {
+			return fmt.Errorf("group %d no longer exists or inactive", groupID)
+		}
+	}
+	if err := s.ensurePaymentSubscriptionAssigned(ctx, o, gid, planGroupIDs, days); err != nil {
 		return err
 	}
 	if err := s.applyAffiliateRebateForOrder(ctx, o); err != nil {
@@ -617,7 +628,7 @@ func (s *PaymentService) doSub(ctx context.Context, o *dbent.PaymentOrder, lease
 	return s.markCompleted(ctx, o, lease, "SUBSCRIPTION_SUCCESS")
 }
 
-func (s *PaymentService) ensurePaymentSubscriptionAssigned(ctx context.Context, o *dbent.PaymentOrder, groupID int64, days int) error {
+func (s *PaymentService) ensurePaymentSubscriptionAssigned(ctx context.Context, o *dbent.PaymentOrder, groupID int64, planGroupIDs []int64, days int) error {
 	if s.subscriptionSvc == nil {
 		return errors.New("subscription service is unavailable")
 	}
@@ -635,8 +646,11 @@ func (s *PaymentService) ensurePaymentSubscriptionAssigned(ctx context.Context, 
 		return fmt.Errorf("check subscription assignment audit: %w", err)
 	}
 
+	normalizedPlanGroupIDs := normalizeOrderedGroupIDs(groupID, planGroupIDs)
 	recoveredFromNote := false
 	var fulfilledSubID int64
+	var affectedGroupIDs []int64
+	affectedGroupIDs = append(affectedGroupIDs, normalizedPlanGroupIDs...)
 	if !alreadyAssigned {
 		orderNote := paymentSubscriptionOrderNote(o.ID)
 		metaSubID, handled, metaErr := s.fulfillOrderSubscriptionWithMeta(txCtx, o, days, orderNote)
@@ -645,18 +659,20 @@ func (s *PaymentService) ensurePaymentSubscriptionAssigned(ctx context.Context, 
 		}
 		if handled {
 			fulfilledSubID = metaSubID
-		} else {
+		} else if len(normalizedPlanGroupIDs) == 1 {
 			existing, lookupErr := s.subscriptionSvc.userSubRepo.GetByUserIDAndGroupID(txCtx, o.UserID, groupID)
 			switch {
-			case lookupErr == nil && existing != nil && hasPaymentSubscriptionOrderNote(existing.Notes, orderNote):
+			case lookupErr == nil && existing != nil && sameGroupIDSet(existing.BoundGroupIDs(), normalizedPlanGroupIDs) && hasPaymentSubscriptionOrderNote(existing.Notes, orderNote):
 				recoveredFromNote = true
 				fulfilledSubID = existing.ID
+				affectedGroupIDs = unionGroupIDs(affectedGroupIDs, existing.BoundGroupIDs())
 			case lookupErr != nil && !errors.Is(lookupErr, ErrSubscriptionNotFound):
 				return fmt.Errorf("check existing subscription assignment: %w", lookupErr)
 			default:
 				sub, _, err := s.subscriptionSvc.assignOrExtendSubscription(txCtx, &AssignSubscriptionInput{
 					UserID:       o.UserID,
-					GroupID:      groupID,
+					GroupID:      normalizedPlanGroupIDs[0],
+					GroupIDs:     normalizedPlanGroupIDs,
 					ValidityDays: days,
 					AssignedBy:   0,
 					Notes:        orderNote,
@@ -666,13 +682,32 @@ func (s *PaymentService) ensurePaymentSubscriptionAssigned(ctx context.Context, 
 				}
 				if sub != nil {
 					fulfilledSubID = sub.ID
+					affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
 				}
+			}
+			s.recordLegacyFulfilledSubscriptionID(txCtx, o.ID, fulfilledSubID)
+		} else {
+			sub, _, err := s.subscriptionSvc.assignOrExtendSubscription(txCtx, &AssignSubscriptionInput{
+				UserID:       o.UserID,
+				GroupID:      normalizedPlanGroupIDs[0],
+				GroupIDs:     normalizedPlanGroupIDs,
+				ValidityDays: days,
+				AssignedBy:   0,
+				Notes:        orderNote,
+			}, true)
+			if err != nil {
+				return fmt.Errorf("assign subscription: %w", err)
+			}
+			if sub != nil {
+				fulfilledSubID = sub.ID
+				affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
 			}
 			s.recordLegacyFulfilledSubscriptionID(txCtx, o.ID, fulfilledSubID)
 		}
 
 		detail, _ := json.Marshal(map[string]any{
 			"groupID":           groupID,
+			"groupIDs":          normalizedPlanGroupIDs,
 			"validityDays":      days,
 			"subscriptionID":    fulfilledSubID,
 			"recoveredFromNote": recoveredFromNote,
@@ -687,7 +722,12 @@ func (s *PaymentService) ensurePaymentSubscriptionAssigned(ctx context.Context, 
 				_ = tx.Rollback()
 				claimed, checkErr := hasPaymentSubscriptionAssignmentAudit(ctx, s.entClient, o.ID)
 				if checkErr == nil && claimed {
-					return s.subscriptionSvc.invalidateSubscriptionInstanceCaches(o.UserID, groupID, fulfilledSubID)
+					if fulfilledSubID > 0 {
+						if sub, getErr := s.subscriptionSvc.GetByID(ctx, fulfilledSubID); getErr == nil && sub != nil {
+							affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
+						}
+					}
+					return s.subscriptionSvc.invalidateSubscriptionGroupsCaches(o.UserID, affectedGroupIDs, fulfilledSubID)
 				}
 			}
 			return fmt.Errorf("record subscription assignment audit: %w", err)
@@ -699,9 +739,14 @@ func (s *PaymentService) ensurePaymentSubscriptionAssigned(ctx context.Context, 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit subscription fulfillment tx: %w", err)
 	}
+	if fulfilledSubID > 0 {
+		if sub, getErr := s.subscriptionSvc.GetByID(ctx, fulfilledSubID); getErr == nil && sub != nil {
+			affectedGroupIDs = unionGroupIDs(affectedGroupIDs, sub.BoundGroupIDs())
+		}
+	}
 	// Assignment cache invalidation is deferred while this transaction is open,
-	// then performed synchronously against the committed subscription.
-	if err := s.subscriptionSvc.invalidateSubscriptionInstanceCaches(o.UserID, groupID, fulfilledSubID); err != nil {
+	// then performed synchronously against the committed subscription across all bound groups.
+	if err := s.subscriptionSvc.invalidateSubscriptionGroupsCaches(o.UserID, affectedGroupIDs, fulfilledSubID); err != nil {
 		return fmt.Errorf("invalidate subscription cache after fulfillment: %w", err)
 	}
 	return nil

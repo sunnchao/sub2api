@@ -42,18 +42,20 @@ func NewSubscriptionHandler(subscriptionService *service.SubscriptionService) *S
 
 // AssignSubscriptionRequest represents assign subscription request
 type AssignSubscriptionRequest struct {
-	UserID       int64  `json:"user_id" binding:"required"`
-	GroupID      int64  `json:"group_id"`
-	TemplateID   *int64 `json:"template_id"`
-	Mode         string `json:"mode"`
-	ValidityDays int    `json:"validity_days" binding:"omitempty,max=36500"` // max 100 years
-	Notes        string `json:"notes"`
+	UserID       int64   `json:"user_id" binding:"required"`
+	GroupID      int64   `json:"group_id"`
+	GroupIDs     []int64 `json:"group_ids"`
+	TemplateID   *int64  `json:"template_id"`
+	Mode         string  `json:"mode"`
+	ValidityDays int     `json:"validity_days" binding:"omitempty,max=36500"` // max 100 years
+	Notes        string  `json:"notes"`
 }
 
 // BulkAssignSubscriptionRequest represents bulk assign subscription request
 type BulkAssignSubscriptionRequest struct {
 	UserIDs      []int64 `json:"user_ids" binding:"required,min=1,max=100,dive,gt=0"`
 	GroupID      int64   `json:"group_id"`
+	GroupIDs     []int64 `json:"group_ids"`
 	TemplateID   *int64  `json:"template_id"`
 	Mode         string  `json:"mode"`
 	ValidityDays int     `json:"validity_days" binding:"omitempty,max=36500"` // max 100 years
@@ -146,8 +148,8 @@ func (h *SubscriptionHandler) Assign(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
-	if req.GroupID <= 0 && (req.TemplateID == nil || *req.TemplateID <= 0) {
-		response.BadRequest(c, "Either group_id or template_id is required")
+	if req.GroupID <= 0 && len(req.GroupIDs) == 0 && (req.TemplateID == nil || *req.TemplateID <= 0) {
+		response.BadRequest(c, "Either group_id, group_ids, or template_id is required")
 		return
 	}
 
@@ -157,6 +159,7 @@ func (h *SubscriptionHandler) Assign(c *gin.Context) {
 		subscription, execErr := h.subscriptionService.AssignSubscription(ctx, &service.AssignSubscriptionInput{
 			UserID:       req.UserID,
 			GroupID:      req.GroupID,
+			GroupIDs:     req.GroupIDs,
 			TemplateID:   req.TemplateID,
 			Mode:         req.Mode,
 			ValidityDays: req.ValidityDays,
@@ -192,8 +195,8 @@ func (h *SubscriptionHandler) BulkAssign(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
-	if req.GroupID <= 0 && (req.TemplateID == nil || *req.TemplateID <= 0) {
-		response.BadRequest(c, "Either group_id or template_id is required")
+	if req.GroupID <= 0 && len(req.GroupIDs) == 0 && (req.TemplateID == nil || *req.TemplateID <= 0) {
+		response.BadRequest(c, "Either group_id, group_ids, or template_id is required")
 		return
 	}
 
@@ -203,6 +206,7 @@ func (h *SubscriptionHandler) BulkAssign(c *gin.Context) {
 		result, execErr := h.subscriptionService.BulkAssignSubscription(ctx, &service.BulkAssignSubscriptionInput{
 			UserIDs:      req.UserIDs,
 			GroupID:      req.GroupID,
+			GroupIDs:     req.GroupIDs,
 			TemplateID:   req.TemplateID,
 			Mode:         req.Mode,
 			ValidityDays: req.ValidityDays,

@@ -36,37 +36,11 @@
       </div>
 
       <div>
-        <label class="input-label">
-          {{ t('admin.subscriptions.templates.boundGroup') }} <span class="text-red-500">*</span>
-        </label>
-        <Select
-          v-model="form.group_id"
-          :disabled="saving"
-          :options="groupOptions"
-          :placeholder="t('admin.subscriptions.templates.selectGroup')"
-          data-testid="template-group-select"
-        >
-          <template #selected="{ option }">
-            <GroupBadge
-              v-if="option"
-              :name="(option as unknown as GroupOption).label"
-              :platform="(option as unknown as GroupOption).platform"
-              :subscription-type="(option as unknown as GroupOption).subscriptionType"
-              :rate-multiplier="(option as unknown as GroupOption).rate"
-            />
-            <span v-else class="text-gray-400">{{ t('admin.subscriptions.templates.selectGroup') }}</span>
-          </template>
-          <template #option="{ option, selected }">
-            <GroupOptionItem
-              :name="(option as unknown as GroupOption).label"
-              :platform="(option as unknown as GroupOption).platform"
-              :subscription-type="(option as unknown as GroupOption).subscriptionType"
-              :rate-multiplier="(option as unknown as GroupOption).rate"
-              :description="(option as unknown as GroupOption).description"
-              :selected="selected"
-            />
-          </template>
-        </Select>
+        <GroupSelector
+          v-model="form.group_ids"
+          :groups="activeGroups"
+          data-testid="template-group-selector"
+        />
         <p class="input-hint">{{ t('admin.subscriptions.templates.boundGroupHint') }}</p>
       </div>
 
@@ -144,22 +118,11 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { subscriptionTemplatesAPI, type SubscriptionTemplate } from '@/api/admin/subscriptionTemplates'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import type { Group, GroupPlatform, SubscriptionType } from '@/types'
+import type { Group } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
-import GroupBadge from '@/components/common/GroupBadge.vue'
-import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
+import GroupSelector from '@/components/common/GroupSelector.vue'
 import SubscriptionQuotaFields from './SubscriptionQuotaFields.vue'
-
-interface GroupOption {
-  [key: string]: unknown
-  value: number
-  label: string
-  description: string | null
-  platform: GroupPlatform
-  subscriptionType: SubscriptionType
-  rate: number
-}
 
 const props = defineProps<{
   show: boolean
@@ -179,7 +142,7 @@ const saving = ref(false)
 const form = reactive({
   name: '',
   description: '',
-  group_id: null as number | null,
+  group_ids: [] as number[],
   daily_limit_usd: null as number | null,
   weekly_limit_usd: null as number | null,
   monthly_limit_usd: null as number | null,
@@ -190,17 +153,8 @@ const form = reactive({
   sort_order: 0
 })
 
-const groupOptions = computed<GroupOption[]>(() =>
-  props.groups
-    .filter((g) => g.status === 'active')
-    .map((g) => ({
-      value: g.id,
-      label: g.name,
-      description: g.description ?? null,
-      platform: g.platform,
-      subscriptionType: g.subscription_type,
-      rate: g.rate_multiplier
-    }))
+const activeGroups = computed(() =>
+  props.groups.filter((g) => g.status === 'active')
 )
 
 const statusOptions = computed(() => [
@@ -215,7 +169,9 @@ watch(
     if (props.template) {
       form.name = props.template.name
       form.description = props.template.description || ''
-      form.group_id = props.template.group_id
+      form.group_ids = props.template.group_ids?.length
+        ? [...props.template.group_ids]
+        : (props.template.group_id ? [props.template.group_id] : [])
       form.daily_limit_usd = props.template.daily_limit_usd ?? null
       form.weekly_limit_usd = props.template.weekly_limit_usd ?? null
       form.monthly_limit_usd = props.template.monthly_limit_usd ?? null
@@ -227,7 +183,7 @@ watch(
     } else {
       form.name = ''
       form.description = ''
-      form.group_id = null
+      form.group_ids = []
       form.daily_limit_usd = null
       form.weekly_limit_usd = null
       form.monthly_limit_usd = null
@@ -251,7 +207,7 @@ async function handleSubmit() {
     appStore.showError(t('admin.subscriptions.templates.nameRequired'))
     return
   }
-  if (!form.group_id) {
+  if (form.group_ids.length === 0) {
     appStore.showError(t('admin.subscriptions.pleaseSelectGroup'))
     return
   }
@@ -260,7 +216,8 @@ async function handleSubmit() {
     const payload = {
       name: trimmedName,
       description: form.description.trim(),
-      group_id: form.group_id,
+      group_id: form.group_ids[0],
+      group_ids: [...form.group_ids],
       daily_limit_usd: normalizeLimit(form.daily_limit_usd),
       weekly_limit_usd: normalizeLimit(form.weekly_limit_usd),
       monthly_limit_usd: normalizeLimit(form.monthly_limit_usd),

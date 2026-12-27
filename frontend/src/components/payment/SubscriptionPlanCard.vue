@@ -51,13 +51,23 @@
         </div>
       </div>
 
+      <!-- Bound group(s) -->
+      <div v-if="groupItems.length > 0" class="mb-2.5 flex flex-wrap items-center gap-1.5" data-testid="plan-bound-groups">
+        <span class="shrink-0 text-[11px] text-gray-400 dark:text-dark-500">{{ t('payment.boundGroups') }}</span>
+        <SubscriptionGroupsBadges
+          :items="groupItems"
+          :max-visible="2"
+          :show-rate="false"
+        />
+      </div>
+
       <!-- Group quota info (compact) -->
       <div class="mb-3 grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-gray-50 px-3 py-2 text-xs dark:bg-dark-700/50">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-1">
           <span class="text-gray-400 dark:text-dark-500">{{ t('payment.planCard.rate') }}</span>
-          <span class="font-medium text-gray-700 dark:text-gray-300">{{ rateDisplay }}</span>
+          <span class="text-right font-medium text-gray-700 dark:text-gray-300" :title="rateSummary.isRange ? t('payment.rateVariesByGroup') : undefined">{{ rateDisplay }}</span>
         </div>
-        <div v-if="hasPeakRate" class="col-span-2 flex items-center justify-between gap-2">
+        <div v-if="peakRateDisplay" class="col-span-2 flex items-center justify-between gap-2">
           <span class="text-gray-400 dark:text-dark-500">{{ t('payment.planCard.peakRate') }}</span>
           <span class="text-right font-medium text-amber-700 dark:text-amber-300">{{ peakRateDisplay }}</span>
         </div>
@@ -128,42 +138,45 @@ import { useI18n } from 'vue-i18n'
 import type { SubscriptionPlan } from '@/types/payment'
 import type { UserSubscription } from '@/types'
 import { useAppStore } from '@/stores/app'
-import { hasPeakRate as groupHasPeakRate, formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
+import { serverTimezoneLabel } from '@/utils/peak-rate'
 import { planValiditySuffix } from './validity'
 import { currencySymbol } from '@/components/payment/currency'
+import SubscriptionGroupsBadges from '@/components/common/SubscriptionGroupsBadges.vue'
 import {
-  platformAccentBarClass,
-  platformBadgeLightClass,
-  platformBorderClass,
-  platformTextClass,
-  platformIconClass,
-  platformButtonClass,
-  platformDiscountClass,
-  platformLabel,
-} from '@/utils/platformColors'
+  formatGroupRateSummary,
+  groupModelScopeLabels,
+  planGroupItems,
+  resolvedGroupTheme,
+  summarizeGroupPeakRates
+} from '@/utils/subscriptionGroups'
 
 const props = defineProps<{ plan: SubscriptionPlan; activeSubscriptions?: UserSubscription[] }>()
 const emit = defineEmits<{ select: [plan: SubscriptionPlan] }>()
 const { t } = useI18n()
 
 const platform = computed(() => props.plan.group_platform || '')
+const groupItems = computed(() => planGroupItems(props.plan))
+const theme = computed(() => resolvedGroupTheme(groupItems.value, platform.value))
+
 const hasOwnedMatchingSub = computed(() =>
   props.activeSubscriptions?.some(s => {
     if (s.status !== 'active') return false
     if (props.plan.template_id) return s.template_id === props.plan.template_id
-    return s.group_id === props.plan.group_id
+    const subIds = [...new Set((s.group_ids?.length ? s.group_ids : [s.group_id]).filter(id => id > 0))].sort((a, b) => a - b)
+    const planIds = [...new Set((props.plan.group_ids?.length ? props.plan.group_ids : [props.plan.group_id]).filter(id => id > 0))].sort((a, b) => a - b)
+    return subIds.length === planIds.length && subIds.every((id, idx) => id === planIds[idx])
   }) ?? false
 )
 
-// Derived color classes from central config
-const accentClass = computed(() => platformAccentBarClass(platform.value))
-const borderClass = computed(() => platformBorderClass(platform.value))
-const badgeLightClass = computed(() => platformBadgeLightClass(platform.value))
-const textClass = computed(() => platformTextClass(platform.value))
-const iconClass = computed(() => platformIconClass(platform.value))
-const btnClass = computed(() => platformButtonClass(platform.value))
-const discountClass = computed(() => platformDiscountClass(platform.value))
-const pLabel = computed(() => platformLabel(platform.value))
+// Derived color classes (multi-platform uses a neutral gradient/primary theme)
+const accentClass = computed(() => theme.value.accentBar)
+const borderClass = computed(() => theme.value.border)
+const badgeLightClass = computed(() => theme.value.badgeLight)
+const textClass = computed(() => theme.value.text)
+const iconClass = computed(() => theme.value.icon)
+const btnClass = computed(() => theme.value.button)
+const discountClass = computed(() => theme.value.discount)
+const pLabel = computed(() => theme.value.label(t))
 
 const discountText = computed(() => {
   if (!props.plan.original_price || props.plan.original_price <= 0) return ''
@@ -171,31 +184,34 @@ const discountText = computed(() => {
   return pct > 0 ? `-${pct}%` : ''
 })
 
-const rateDisplay = computed(() => {
-  const rate = props.plan.rate_multiplier ?? 1
-  return `×${Number(rate.toPrecision(10))}`
-})
+const rateSummary = computed(() => formatGroupRateSummary(groupItems.value, props.plan.rate_multiplier ?? 1))
+const rateDisplay = computed(() => rateSummary.value.text)
 
 const appStore = useAppStore()
 const planCurrencySymbol = computed(() => currencySymbol(props.plan.currency || 'USD'))
 
-const hasPeakRate = computed(() => groupHasPeakRate(props.plan))
-
-const peakRateDisplay = computed(() => {
-  return formatPeakRateWindow(props.plan, serverTimezoneLabel(appStore.cachedPublicSettings?.server_utc_offset))
-})
-
-const MODEL_SCOPE_LABELS: Record<string, string> = {
-  claude: 'Claude',
-  gemini_text: 'Gemini',
-  gemini_image: 'Imagen',
-}
+const peakRateDisplay = computed(() =>
+  summarizeGroupPeakRates(
+    groupItems.value,
+    serverTimezoneLabel(appStore.cachedPublicSettings?.server_utc_offset),
+    t
+  )
+)
 
 const modelScopeLabels = computed(() => {
-  if (platform.value !== 'antigravity') return []
-  const scopes = props.plan.supported_model_scopes
-  if (!scopes || scopes.length === 0) return []
-  return scopes.map(s => MODEL_SCOPE_LABELS[s] || s)
+  // For multi-platform plans, show scopes inside the per-group popover to avoid misleading labels.
+  if (theme.value.isMultiPlatform) return []
+  const scopes = new Set<string>()
+  for (const item of groupItems.value) {
+    if (item.missing) continue
+    for (const label of groupModelScopeLabels(item)) scopes.add(label)
+  }
+  if (scopes.size === 0 && platform.value === 'antigravity') {
+    const fallbackScopes = props.plan.supported_model_scopes || []
+    const labels: Record<string, string> = { claude: 'Claude', gemini_text: 'Gemini', gemini_image: 'Imagen' }
+    for (const s of fallbackScopes) scopes.add(labels[s] || s)
+  }
+  return Array.from(scopes)
 })
 
 const validitySuffix = computed(() => planValiditySuffix(props.plan, t))

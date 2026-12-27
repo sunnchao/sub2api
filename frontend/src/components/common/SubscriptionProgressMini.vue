@@ -44,13 +44,23 @@
             :key="subscription.id"
             class="border-b border-gray-50 p-3 last:border-b-0 dark:border-dark-700/50"
           >
-            <div class="mb-2 flex items-center justify-between">
-              <span class="text-sm font-medium text-gray-900 dark:text-white">
-                {{ subscription.template_name || subscription.group?.name || `Group #${subscription.group_id}` }}
-              </span>
+            <div class="mb-2 flex items-start justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-sm font-medium text-gray-900 dark:text-white">
+                  {{ subscriptionTitle(subscription) }}
+                </div>
+                <div
+                  v-if="subscriptionGroupSummary(subscription)"
+                  class="truncate text-[11px] text-gray-500 dark:text-dark-400"
+                  :title="subscriptionGroupSummary(subscription)"
+                  data-testid="subscription-progress-groups"
+                >
+                  {{ subscriptionGroupSummary(subscription) }}
+                </div>
+              </div>
               <span
                 v-if="subscription.expires_at"
-                class="text-xs"
+                class="shrink-0 text-xs"
                 :class="getDaysRemainingClass(subscription.expires_at)"
               >
                 {{ formatDaysRemaining(subscription.expires_at) }}
@@ -213,6 +223,20 @@ import { useSubscriptionStore } from '@/stores'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import type { UserSubscription } from '@/types'
 import { getExpirationDateRelation } from '@/utils/subscriptionQuota'
+import { formatGroupNamesCompact, subscriptionGroupItems } from '@/utils/subscriptionGroups'
+
+function subscriptionTitle(sub: UserSubscription): string {
+  if (sub.template_name) return sub.template_name
+  const items = subscriptionGroupItems(sub)
+  const summary = formatGroupNamesCompact(items, t, 1)
+  return summary || t('payment.groupFallback', { id: sub.group_id })
+}
+
+function subscriptionGroupSummary(sub: UserSubscription): string {
+  const items = subscriptionGroupItems(sub)
+  if (!sub.template_name && items.length <= 1) return ''
+  return formatGroupNamesCompact(items, t, 1)
+}
 
 const { t } = useI18n()
 

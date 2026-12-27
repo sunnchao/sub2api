@@ -53,4 +53,26 @@ describe('subscription expiry calendar labels', () => {
     expect(weeklyIdx).toBeGreaterThan(dailyIdx)
     expect(monthlyIdx).toBeGreaterThan(weeklyIdx)
   })
+
+  it('renders compact multi-group summary beside template_name', async () => {
+    const expires = new Date(2026, 8, 25, 12)
+    store.activeSubscriptions = [{
+      id: 3,
+      group_id: 1,
+      group_ids: [1, 2, 3],
+      template_name: 'Combo Pro',
+      groups: [
+        { id: 1, name: 'Claude Sub', platform: 'anthropic' },
+        { id: 2, name: 'OpenAI Std', platform: 'openai' },
+        { id: 3, name: 'Gemini Std', platform: 'gemini' },
+      ],
+      expires_at: expires.toISOString(),
+    }]
+    const w = mount(SubscriptionProgressMini, { global: { stubs: { Icon: true, RouterLink: true } } })
+    await w.get('button').trigger('click')
+    const text = w.text()
+    expect(text).toContain('Combo Pro')
+    expect(text).toContain('Claude Sub')
+    expect(text).toContain('+2')
+  })
 })

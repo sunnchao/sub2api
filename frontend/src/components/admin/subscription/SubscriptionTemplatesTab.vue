@@ -64,14 +64,16 @@
       </template>
 
       <template #cell-group="{ row }">
-        <GroupBadge
-          v-if="row.group"
-          :name="row.group.name"
-          :platform="row.group.platform"
-          :subscription-type="row.group.subscription_type"
-          :rate-multiplier="row.group.rate_multiplier"
+        <SubscriptionGroupsBadges
+          :items="normalizeGroupDisplayItems({
+            groups: row.groups,
+            groupIds: row.group_ids,
+            fallbackGroup: row.group,
+            fallbackGroupId: row.group_id
+          })"
+          :max-visible="2"
+          :show-rate="false"
         />
-        <span v-else class="text-sm text-gray-400">#{{ row.group_id }}</span>
       </template>
 
       <template #cell-limits="{ row }">
@@ -169,7 +171,8 @@ import type { Column } from '@/components/common/types'
 import DataTable from '@/components/common/DataTable.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
-import GroupBadge from '@/components/common/GroupBadge.vue'
+import SubscriptionGroupsBadges from '@/components/common/SubscriptionGroupsBadges.vue'
+import { normalizeGroupDisplayItems } from '@/utils/subscriptionGroups'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import SubscriptionTemplateDialog from './SubscriptionTemplateDialog.vue'
 

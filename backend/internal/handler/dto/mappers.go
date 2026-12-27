@@ -681,6 +681,15 @@ func redeemCodeFromServiceBase(rc *service.RedeemCode) RedeemCode {
 		RedeemMode:   rc.RedeemMode,
 		User:         UserFromServiceShallow(rc.User),
 		Group:        GroupFromServiceShallow(rc.Group),
+		GroupIDs:     append([]int64(nil), rc.GroupIDs...),
+	}
+	if len(rc.Groups) > 0 {
+		out.Groups = make([]Group, 0, len(rc.Groups))
+		for _, g := range rc.Groups {
+			if mapped := GroupFromServiceShallow(g); mapped != nil {
+				out.Groups = append(out.Groups, *mapped)
+			}
+		}
 	}
 	if rc.IsExpired() {
 		out.Status = service.StatusExpired
@@ -947,7 +956,7 @@ func UserSubscriptionFromServiceAdmin(sub *service.UserSubscription) *AdminUserS
 }
 
 func userSubscriptionFromServiceBase(sub *service.UserSubscription) UserSubscription {
-	return UserSubscription{
+	out := UserSubscription{
 		ID:                 sub.ID,
 		UserID:             sub.UserID,
 		GroupID:            sub.GroupID,
@@ -975,7 +984,17 @@ func userSubscriptionFromServiceBase(sub *service.UserSubscription) UserSubscrip
 		RevokedAt:          sub.DeletedAt,
 		User:               UserFromServiceShallow(sub.User),
 		Group:              GroupFromServiceShallow(sub.Group),
+		GroupIDs:           sub.BoundGroupIDs(),
 	}
+	if boundGroups := sub.BoundGroups(); len(boundGroups) > 0 {
+		out.Groups = make([]Group, 0, len(boundGroups))
+		for _, g := range boundGroups {
+			if mapped := GroupFromServiceShallow(g); mapped != nil {
+				out.Groups = append(out.Groups, *mapped)
+			}
+		}
+	}
+	return out
 }
 
 func BulkAssignResultFromService(r *service.BulkAssignResult) *BulkAssignResult {
