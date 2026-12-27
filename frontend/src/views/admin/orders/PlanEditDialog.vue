@@ -20,7 +20,7 @@
       <div class="grid grid-cols-2 gap-4">
         <div>
           <label class="input-label">{{ t('payment.admin.planName') }} <span class="text-red-500">*</span></label>
-          <input v-model="planForm.name" type="text" class="input" required />
+          <input v-model="planForm.name" type="text" class="input" data-testid="plan-name-input" required />
         </div>
         <div>
           <label class="input-label">{{ t('payment.admin.group') }} <span class="text-red-500">*</span></label>
@@ -57,7 +57,7 @@
         </div>
       </div>
 
-      <div><label class="input-label">{{ t('payment.admin.planDescription') }} <span class="text-red-500">*</span></label><textarea v-model="planForm.description" rows="2" class="input" required></textarea></div>
+      <div><label class="input-label">{{ t('payment.admin.planDescription') }} <span class="text-red-500">*</span></label><textarea v-model="planForm.description" rows="2" class="input" data-testid="plan-description-input" required></textarea></div>
       <div class="grid grid-cols-2 gap-4">
         <div>
           <label class="input-label">{{ t('payment.admin.price') }} <span class="text-red-500">*</span></label>
@@ -150,6 +150,18 @@ const appStore = useAppStore()
 const saving = ref(false)
 const planForm = reactive({ name: '', group_id: null as number | null, template_id: null as number | null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true })
 const planFeaturesText = ref('')
+const autoFilledFromTemplate = reactive<{
+  name: string | null
+  description: string | null
+}>({
+  name: null,
+  description: null,
+})
+
+function resetAutoFilledFromTemplate() {
+  autoFilledFromTemplate.name = null
+  autoFilledFromTemplate.description = null
+}
 
 const validityUnitOptions = computed(() => [
   { value: 'days', label: t('payment.admin.days') },
@@ -211,12 +223,51 @@ const previewLimits = computed(() => {
 function handleTemplateChange() {
   if (selectedTemplate.value) {
     planForm.group_id = selectedTemplate.value.group_id
-    if (!props.plan && selectedTemplate.value.default_validity_days > 0) {
-      planForm.validity_days = selectedTemplate.value.default_validity_days
-      planForm.validity_unit = 'days'
+    if (!props.plan) {
+      if (selectedTemplate.value.default_validity_days > 0) {
+        planForm.validity_days = selectedTemplate.value.default_validity_days
+        planForm.validity_unit = 'days'
+      }
+
+      const nextName = selectedTemplate.value.name ?? ''
+      const nextDescription = selectedTemplate.value.description ?? ''
+
+      if (
+        planForm.name.trim() === '' ||
+        (autoFilledFromTemplate.name !== null && planForm.name === autoFilledFromTemplate.name)
+      ) {
+        planForm.name = nextName
+        autoFilledFromTemplate.name = nextName
+      } else {
+        autoFilledFromTemplate.name = null
+      }
+
+      if (
+        planForm.description.trim() === '' ||
+        (autoFilledFromTemplate.description !== null && planForm.description === autoFilledFromTemplate.description)
+      ) {
+        planForm.description = nextDescription
+        autoFilledFromTemplate.description = nextDescription
+      } else {
+        autoFilledFromTemplate.description = null
+      }
     }
-  } else if (selectedGroupInfo.value && selectedGroupInfo.value.subscription_type !== 'subscription') {
-    planForm.group_id = null
+  } else {
+    if (selectedGroupInfo.value && selectedGroupInfo.value.subscription_type !== 'subscription') {
+      planForm.group_id = null
+    }
+    if (!props.plan) {
+      if (autoFilledFromTemplate.name !== null && planForm.name === autoFilledFromTemplate.name) {
+        planForm.name = ''
+      }
+      if (
+        autoFilledFromTemplate.description !== null &&
+        planForm.description === autoFilledFromTemplate.description
+      ) {
+        planForm.description = ''
+      }
+      resetAutoFilledFromTemplate()
+    }
   }
 }
 
@@ -246,8 +297,9 @@ const subscriptionCnyPreview = computed(() => {
 })
 
 // Reset form when dialog opens
-watch(() => props.show, (visible) => {
+watch([() => props.show, () => props.plan], ([visible]) => {
   if (!visible) return
+  resetAutoFilledFromTemplate()
   if (props.plan) {
     Object.assign(planForm, { name: props.plan.name, group_id: props.plan.group_id, template_id: props.plan.template_id ?? null, description: props.plan.description, price: props.plan.price, original_price: props.plan.original_price || 0, currency: props.plan.currency || '', validity_days: props.plan.validity_days, validity_unit: props.plan.validity_unit || 'days', sort_order: props.plan.sort_order || 0, for_sale: props.plan.for_sale })
     planFeaturesText.value = (props.plan.features || []).join('\n')
@@ -255,7 +307,7 @@ watch(() => props.show, (visible) => {
     Object.assign(planForm, { name: '', group_id: null, template_id: null, description: '', price: 0, original_price: 0, currency: '', validity_days: 30, validity_unit: 'days', sort_order: 0, for_sale: true })
     planFeaturesText.value = ''
   }
-})
+}, { immediate: true })
 
 /** Build request payload with snake_case keys matching backend JSON tags */
 function buildPlanPayload() {
