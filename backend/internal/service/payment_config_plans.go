@@ -229,6 +229,13 @@ func (s *PaymentConfigService) CreatePlan(ctx context.Context, req CreatePlanReq
 	if err != nil {
 		return nil, err
 	}
+	var resolvedDisplayGroupIDs []int64
+	if len(req.DisplayGroupIDs) > 0 || len(req.DisplayGroupNames) > 0 {
+		resolvedDisplayGroupIDs, err = s.resolveAndValidatePlanDisplayGroups(ctx, req.DisplayGroupIDs, req.DisplayGroupNames)
+		if err != nil {
+			return nil, err
+		}
+	}
 	b := s.entClient.SubscriptionPlan.Create().
 		SetGroupID(req.GroupID).SetName(req.Name).SetDescription(req.Description).
 		SetPrice(req.Price).SetCurrency(currency).SetValidityDays(req.ValidityDays).SetValidityUnit(req.ValidityUnit).
@@ -248,6 +255,11 @@ func (s *PaymentConfigService) CreatePlan(ctx context.Context, req CreatePlanReq
 		_ = s.clearPlanGroupsBinding(ctx, plan.ID)
 	} else if len(directGroupIDs) > 0 {
 		if bindErr := s.setPlanGroupsBinding(ctx, plan.ID, directGroupIDs); bindErr != nil {
+			return nil, bindErr
+		}
+	}
+	if len(resolvedDisplayGroupIDs) > 0 {
+		if bindErr := s.setPlanDisplayGroupsBinding(ctx, plan.ID, resolvedDisplayGroupIDs); bindErr != nil {
 			return nil, bindErr
 		}
 	}
@@ -326,6 +338,23 @@ func (s *PaymentConfigService) UpdatePlan(ctx context.Context, id int64, req Upd
 	if req.SortOrder != nil {
 		u.SetSortOrder(*req.SortOrder)
 	}
+	updateDisplayGroups := req.DisplayGroupIDs != nil || req.DisplayGroupNames != nil
+	var resolvedDisplayGroupIDs []int64
+	if updateDisplayGroups {
+		var rawIDs []int64
+		var rawNames []string
+		if req.DisplayGroupIDs != nil {
+			rawIDs = *req.DisplayGroupIDs
+		}
+		if req.DisplayGroupNames != nil {
+			rawNames = *req.DisplayGroupNames
+		}
+		var dgErr error
+		resolvedDisplayGroupIDs, dgErr = s.resolveAndValidatePlanDisplayGroups(ctx, rawIDs, rawNames)
+		if dgErr != nil {
+			return nil, dgErr
+		}
+	}
 	plan, err := u.Save(ctx)
 	if err != nil {
 		return nil, err
@@ -353,6 +382,11 @@ func (s *PaymentConfigService) UpdatePlan(ctx context.Context, id int64, req Upd
 			return nil, bindErr
 		}
 	}
+	if updateDisplayGroups {
+		if bindErr := s.setPlanDisplayGroupsBinding(ctx, plan.ID, resolvedDisplayGroupIDs); bindErr != nil {
+			return nil, bindErr
+		}
+	}
 	return plan, nil
 }
 
@@ -365,7 +399,11 @@ func (s *PaymentConfigService) DeletePlan(ctx context.Context, id int64) error {
 		return infraerrors.Conflict("PENDING_ORDERS",
 			fmt.Sprintf("this plan has %d in-progress orders and cannot be deleted — wait for orders to complete first", count))
 	}
-	return s.entClient.SubscriptionPlan.DeleteOneID(id).Exec(ctx)
+	if err := s.entClient.SubscriptionPlan.DeleteOneID(id).Exec(ctx); err != nil {
+		return err
+	}
+	_ = s.clearPlanDisplayGroupsBinding(ctx, id)
+	return nil
 }
 
 // GetPlan returns a subscription plan by ID.

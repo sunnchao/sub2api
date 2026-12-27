@@ -46,7 +46,9 @@ func isMissingExtTableErr(err error, dialectName string) bool {
 		strings.Contains(msg, "no such table: payment_order_subscriptions") ||
 		strings.Contains(msg, "no such table: redeem_code_templates") ||
 		strings.Contains(msg, "no such table: subscription_template_groups") ||
-		strings.Contains(msg, "no such table: subscription_plan_groups")
+		strings.Contains(msg, "no such table: subscription_plan_groups") ||
+		strings.Contains(msg, "no such table: subscription_plan_display_groups") ||
+		strings.Contains(msg, "no such table: subscription_plan_display_group_bindings")
 }
 
 func nullableFloat64Ptr(v sql.NullFloat64) *float64 {

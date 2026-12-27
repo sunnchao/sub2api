@@ -288,7 +288,8 @@ func (h *PaymentHandler) ListPlans(c *gin.Context) {
 	planTemplates := h.configService.GetPlanTemplateMap(c.Request.Context(), plans)
 	planGroupIDsMap := h.configService.GetPlanGroupIDsMap(c.Request.Context(), plans, planTemplates)
 	groupInfo := h.configService.GetGroupInfoMapWithTemplates(c.Request.Context(), plans, planTemplates)
-	response.Success(c, adminSubscriptionPlansForResponseWithGroups(plans, groupInfo, planTemplates, planGroupIDsMap))
+	displayGroupsMap := h.configService.GetPlanDisplayGroupsMap(c.Request.Context(), plans)
+	response.Success(c, adminSubscriptionPlansForResponseAll(plans, groupInfo, planTemplates, planGroupIDsMap, displayGroupsMap))
 }
 
 type AdminPlanGroupSummary struct {
@@ -309,9 +310,11 @@ type AdminPlanGroupSummary struct {
 type AdminSubscriptionPlanResult struct {
 	ID                    int64                   `json:"id"`
 	GroupID               int64                   `json:"group_id"`
-	GroupIDs              []int64                 `json:"group_ids,omitempty"`
-	Groups                []AdminPlanGroupSummary `json:"groups,omitempty"`
-	TemplateID            *int64                  `json:"template_id,omitempty"`
+	GroupIDs              []int64                           `json:"group_ids,omitempty"`
+	Groups                []AdminPlanGroupSummary           `json:"groups,omitempty"`
+	DisplayGroupIDs       []int64                           `json:"display_group_ids"`
+	DisplayGroups         []service.PlanDisplayGroupSummary `json:"display_groups"`
+	TemplateID            *int64                            `json:"template_id,omitempty"`
 	TemplateName          string                  `json:"template_name,omitempty"`
 	GroupPlatform         string                  `json:"group_platform,omitempty"`
 	GroupName             string                  `json:"group_name,omitempty"`
@@ -357,6 +360,16 @@ func adminSubscriptionPlansForResponseWithGroups(
 	planTemplates map[int64]service.PlanTemplateInfo,
 	planGroupIDsMap map[int64][]int64,
 ) []AdminSubscriptionPlanResult {
+	return adminSubscriptionPlansForResponseAll(plans, groupInfo, planTemplates, planGroupIDsMap, nil)
+}
+
+func adminSubscriptionPlansForResponseAll(
+	plans []*dbent.SubscriptionPlan,
+	groupInfo map[int64]service.PlanGroupInfo,
+	planTemplates map[int64]service.PlanTemplateInfo,
+	planGroupIDsMap map[int64][]int64,
+	planDisplayGroupsMap map[int64][]service.PlanDisplayGroupSummary,
+) []AdminSubscriptionPlanResult {
 	result := make([]AdminSubscriptionPlanResult, 0, len(plans))
 	for _, p := range plans {
 		if p == nil {
@@ -395,11 +408,18 @@ func adminSubscriptionPlansForResponseWithGroups(
 				})
 			}
 		}
+		displayGroups := planDisplayGroupsMap[p.ID]
+		if displayGroups == nil {
+			displayGroups = []service.PlanDisplayGroupSummary{}
+		}
+		displayGroupIDs := service.ExtractDisplayGroupIDs(displayGroups)
 		item := AdminSubscriptionPlanResult{
 			ID:                    int64(p.ID),
 			GroupID:               primaryGID,
 			GroupIDs:              gids,
 			Groups:                summaries,
+			DisplayGroupIDs:       displayGroupIDs,
+			DisplayGroups:         displayGroups,
 			GroupPlatform:         gi.Platform,
 			GroupName:             gi.Name,
 			GroupSubscriptionType: gi.SubscriptionType,
@@ -484,6 +504,85 @@ func (h *PaymentHandler) DeletePlan(c *gin.Context) {
 		return
 	}
 	if err := h.configService.DeletePlan(c.Request.Context(), id); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"message": "deleted"})
+}
+
+// --- Subscription Plan Display Groups ---
+
+// ListPlanDisplayGroups returns all storefront display groups ordered by (sort_order ASC, id ASC).
+// GET /api/v1/admin/payment/plan-display-groups
+func (h *PaymentHandler) ListPlanDisplayGroups(c *gin.Context) {
+	groups, err := h.configService.ListPlanDisplayGroups(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, groups)
+}
+
+// CreatePlanDisplayGroup creates a new storefront display group (or returns the existing one when get_or_create is true).
+// POST /api/v1/admin/payment/plan-display-groups
+func (h *PaymentHandler) CreatePlanDisplayGroup(c *gin.Context) {
+	var req service.CreatePlanDisplayGroupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	group, err := h.configService.CreatePlanDisplayGroup(c.Request.Context(), req)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Created(c, group)
+}
+
+// UpdatePlanDisplayGroup updates a storefront display group's name and/or sort order.
+// PUT /api/v1/admin/payment/plan-display-groups/:id
+func (h *PaymentHandler) UpdatePlanDisplayGroup(c *gin.Context) {
+	id, ok := parseIDParam(c, "id")
+	if !ok {
+		return
+	}
+	var req service.UpdatePlanDisplayGroupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	group, err := h.configService.UpdatePlanDisplayGroup(c.Request.Context(), id, req)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, group)
+}
+
+// ReorderPlanDisplayGroups updates sort_order for all display groups according to ordered_ids.
+// PUT /api/v1/admin/payment/plan-display-groups/reorder
+func (h *PaymentHandler) ReorderPlanDisplayGroups(c *gin.Context) {
+	var req service.ReorderPlanDisplayGroupsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	groups, err := h.configService.ReorderPlanDisplayGroups(c.Request.Context(), req.OrderedIDs)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, groups)
+}
+
+// DeletePlanDisplayGroup deletes a storefront display group and unbinds all associated plans.
+// DELETE /api/v1/admin/payment/plan-display-groups/:id
+func (h *PaymentHandler) DeletePlanDisplayGroup(c *gin.Context) {
+	id, ok := parseIDParam(c, "id")
+	if !ok {
+		return
+	}
+	if err := h.configService.DeletePlanDisplayGroup(c.Request.Context(), id); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}

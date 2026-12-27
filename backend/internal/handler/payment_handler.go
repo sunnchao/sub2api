@@ -53,9 +53,11 @@ func (h *PaymentHandler) GetPlans(c *gin.Context) {
 	type planWithPlatform struct {
 		ID                    int64              `json:"id"`
 		GroupID               int64              `json:"group_id"`
-		GroupIDs              []int64            `json:"group_ids,omitempty"`
-		Groups                []planGroupSummary `json:"groups,omitempty"`
-		TemplateID            *int64             `json:"template_id,omitempty"`
+		GroupIDs              []int64                           `json:"group_ids,omitempty"`
+		Groups                []planGroupSummary                `json:"groups,omitempty"`
+		DisplayGroupIDs       []int64                           `json:"display_group_ids"`
+		DisplayGroups         []service.PlanDisplayGroupSummary `json:"display_groups"`
+		TemplateID            *int64                            `json:"template_id,omitempty"`
 		TemplateName          string             `json:"template_name,omitempty"`
 		GroupPlatform         string             `json:"group_platform"`
 		GroupName             string             `json:"group_name"`
@@ -88,6 +90,7 @@ func (h *PaymentHandler) GetPlans(c *gin.Context) {
 	planTemplates := h.configService.GetPlanTemplateMap(c.Request.Context(), plans)
 	planGroupIDsMap := h.configService.GetPlanGroupIDsMap(c.Request.Context(), plans, planTemplates)
 	groupInfo := h.configService.GetGroupInfoMapWithTemplates(c.Request.Context(), plans, planTemplates)
+	displayGroupsMap := h.configService.GetPlanDisplayGroupsMap(c.Request.Context(), plans)
 	result := make([]planWithPlatform, 0, len(plans))
 	for _, p := range plans {
 		gids := planGroupIDsMap[p.ID]
@@ -97,8 +100,14 @@ func (h *PaymentHandler) GetPlans(c *gin.Context) {
 		}
 		gi := groupInfo[primaryGID]
 		summaries := buildPlanGroupSummaries(gids, groupInfo, acceptLanguage)
+		displayGroups := displayGroupsMap[p.ID]
+		if displayGroups == nil {
+			displayGroups = []service.PlanDisplayGroupSummary{}
+		}
+		displayGroupIDs := service.ExtractDisplayGroupIDs(displayGroups)
 		item := planWithPlatform{
 			ID: int64(p.ID), GroupID: primaryGID, GroupIDs: gids, Groups: summaries,
+			DisplayGroupIDs: displayGroupIDs, DisplayGroups: displayGroups,
 			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(acceptLanguage, gi.Name),
 			GroupSubscriptionType: gi.SubscriptionType, GroupStatus: gi.Status,
 			RateMultiplier: gi.RateMultiplier, PeakRateEnabled: gi.PeakRateEnabled,
@@ -160,6 +169,8 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 	planTemplates := h.configService.GetPlanTemplateMap(ctx, plans)
 	planGroupIDsMap := h.configService.GetPlanGroupIDsMap(ctx, plans, planTemplates)
 	groupInfo := h.configService.GetGroupInfoMapWithTemplates(ctx, plans, planTemplates)
+	displayGroupsMap := h.configService.GetPlanDisplayGroupsMap(ctx, plans)
+	planDisplayGroups := service.CollectOrderedPlanDisplayGroups(displayGroupsMap, plans)
 	planList := make([]checkoutPlan, 0, len(plans))
 	for _, p := range plans {
 		gids := planGroupIDsMap[p.ID]
@@ -169,8 +180,14 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		}
 		gi := groupInfo[primaryGID]
 		summaries := buildPlanGroupSummaries(gids, groupInfo, acceptLanguage)
+		displayGroups := displayGroupsMap[p.ID]
+		if displayGroups == nil {
+			displayGroups = []service.PlanDisplayGroupSummary{}
+		}
+		displayGroupIDs := service.ExtractDisplayGroupIDs(displayGroups)
 		cp := checkoutPlan{
 			ID: int64(p.ID), GroupID: primaryGID, GroupIDs: gids, Groups: summaries,
+			DisplayGroupIDs: displayGroupIDs, DisplayGroups: displayGroups,
 			GroupPlatform: gi.Platform, GroupName: gi.I18n.LocalizeName(acceptLanguage, gi.Name),
 			GroupSubscriptionType: gi.SubscriptionType, GroupStatus: gi.Status,
 			RateMultiplier:  gi.RateMultiplier,
@@ -217,6 +234,7 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		GlobalMin:                     limitsResp.GlobalMin,
 		GlobalMax:                     limitsResp.GlobalMax,
 		Plans:                         planList,
+		PlanDisplayGroups:             planDisplayGroups,
 		BalanceDisabled:               cfg.BalanceDisabled,
 		BalanceRechargeMultiplier:     cfg.BalanceRechargeMultiplier,
 		SubscriptionUSDToCNYRate:      cfg.SubscriptionUSDToCNYRate,
@@ -237,9 +255,10 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 type checkoutInfoResponse struct {
 	Methods                       map[string]service.MethodLimits `json:"methods"`
 	GlobalMin                     float64                         `json:"global_min"`
-	GlobalMax                     float64                         `json:"global_max"`
-	Plans                         []checkoutPlan                  `json:"plans"`
-	BalanceDisabled               bool                            `json:"balance_disabled"`
+	GlobalMax                     float64                           `json:"global_max"`
+	Plans                         []checkoutPlan                    `json:"plans"`
+	PlanDisplayGroups             []service.PlanDisplayGroupSummary `json:"plan_display_groups"`
+	BalanceDisabled               bool                              `json:"balance_disabled"`
 	BalanceRechargeMultiplier     float64                         `json:"balance_recharge_multiplier"`
 	SubscriptionUSDToCNYRate      float64                         `json:"subscription_usd_to_cny_rate"`
 	RechargeFeeRate               float64                         `json:"recharge_fee_rate"`
@@ -330,9 +349,11 @@ func buildPlanGroupSummaries(groupIDs []int64, groupInfo map[int64]service.PlanG
 type checkoutPlan struct {
 	ID                    int64              `json:"id"`
 	GroupID               int64              `json:"group_id"`
-	GroupIDs              []int64            `json:"group_ids,omitempty"`
-	Groups                []planGroupSummary `json:"groups,omitempty"`
-	TemplateID            *int64             `json:"template_id,omitempty"`
+	GroupIDs              []int64                           `json:"group_ids,omitempty"`
+	Groups                []planGroupSummary                `json:"groups,omitempty"`
+	DisplayGroupIDs       []int64                           `json:"display_group_ids"`
+	DisplayGroups         []service.PlanDisplayGroupSummary `json:"display_groups"`
+	TemplateID            *int64                            `json:"template_id,omitempty"`
 	TemplateName          string             `json:"template_name,omitempty"`
 	GroupPlatform         string             `json:"group_platform"`
 	GroupName             string             `json:"group_name"`

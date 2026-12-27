@@ -123,6 +123,16 @@ func RegisterPaymentRoutes(
 			plans.DELETE("/:id", adminPaymentHandler.DeletePlan)
 		}
 
+		// Subscription Plan Display Groups (storefront checkout filter tabs)
+		planDisplayGroups := adminGroup.Group("/plan-display-groups")
+		{
+			planDisplayGroups.GET("", adminPaymentHandler.ListPlanDisplayGroups)
+			planDisplayGroups.POST("", adminPaymentHandler.CreatePlanDisplayGroup)
+			planDisplayGroups.PUT("/reorder", adminPaymentHandler.ReorderPlanDisplayGroups)
+			planDisplayGroups.PUT("/:id", adminPaymentHandler.UpdatePlanDisplayGroup)
+			planDisplayGroups.DELETE("/:id", adminPaymentHandler.DeletePlanDisplayGroup)
+		}
+
 		// Provider Instances
 		providers := adminGroup.Group("/providers")
 		{

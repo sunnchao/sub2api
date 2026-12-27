@@ -533,9 +533,45 @@
                 <Icon name="gift" size="xl" class="mx-auto mb-3 text-gray-300 dark:text-dark-600" />
                 <p class="text-gray-500 dark:text-gray-400">{{ t('payment.noPlans') }}</p>
               </div>
-              <div v-else :class="planGridClass">
-                <SubscriptionPlanCard v-for="plan in checkout.plans" :key="plan.id" :plan="plan" :active-subscriptions="activeSubscriptions" @select="selectPlan" />
-              </div>
+              <template v-else>
+                <!-- Secondary display group pill tabs -->
+                <div
+                  v-if="planDisplayTabs.length > 0"
+                  data-testid="plan-display-group-tabs"
+                  class="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap"
+                >
+                  <button
+                    v-for="tab in planDisplayTabs"
+                    :key="tab.key"
+                    type="button"
+                    data-testid="plan-display-group-tab"
+                    :data-tab-key="tab.key"
+                    :aria-pressed="activePlanTab === tab.key"
+                    :class="[
+                      'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-all',
+                      activePlanTab === tab.key
+                        ? 'border-primary-500 bg-primary-500 text-white shadow-sm dark:border-primary-400 dark:bg-primary-500'
+                        : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:border-dark-500 dark:hover:text-white'
+                    ]"
+                    @click="activePlanTab = tab.key"
+                  >
+                    <span>{{ tab.label }}</span>
+                    <span
+                      :class="[
+                        'rounded-full px-1.5 py-0.5 text-[11px] leading-none',
+                        activePlanTab === tab.key
+                          ? 'bg-white/20 text-white'
+                          : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
+                      ]"
+                    >
+                      {{ tab.count }}
+                    </span>
+                  </button>
+                </div>
+                <div :class="planGridClass">
+                  <SubscriptionPlanCard v-for="plan in filteredPlans" :key="plan.id" :plan="plan" :active-subscriptions="activeSubscriptions" @select="selectPlan" />
+                </div>
+              </template>
               <!-- Active subscriptions (compact, below plan list) -->
               <div v-if="activeSubscriptions.length > 0" data-testid="active-subscriptions-section">
                 <p class="mb-2 text-xs font-medium text-gray-400 dark:text-gray-500">{{ t('payment.activeSubscription') }}</p>
@@ -683,7 +719,7 @@ import { paymentAPI } from '@/api/payment'
 import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
 import { serverTimezoneLabel } from '@/utils/peak-rate'
-import type { SubscriptionPlan, CheckoutInfoResponse, CreateOrderResult, OrderType } from '@/types/payment'
+import type { SubscriptionPlan, PlanDisplayGroup, CheckoutInfoResponse, CreateOrderResult, OrderType } from '@/types/payment'
 import type { UserSubscription } from '@/types'
 import { formatBalanceRechargeMultiplier, formatRechargeBonusNumber, normalizeRechargeBonusMode, normalizeRechargeBonusTiers, quoteRechargeBonus } from '@/utils/rechargeBonus'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -806,6 +842,7 @@ const submitting = ref(false)
 const errorMessage = ref('')
 const errorHintMessage = ref('')
 const activeTab = ref<'recharge' | 'subscription'>('recharge')
+const activePlanTab = ref<string>('all')
 const amount = ref<number | null>(null)
 const selectedMethod = ref('')
 const selectedPlan = ref<SubscriptionPlan | null>(null)
@@ -985,7 +1022,7 @@ function onPaymentSettled() {
 // All checkout data from single API call
 const checkout = ref<CheckoutInfoResponse>({
   methods: {}, global_min: 0, global_max: 0,
-  plans: [], balance_disabled: false, balance_recharge_multiplier: 1, subscription_usd_to_cny_rate: 0, recharge_fee_rate: 0, help_text: '', help_image_url: '', stripe_publishable_key: '',
+  plans: [], plan_display_groups: [], balance_disabled: false, balance_recharge_multiplier: 1, subscription_usd_to_cny_rate: 0, recharge_fee_rate: 0, help_text: '', help_image_url: '', stripe_publishable_key: '',
   recharge_bonus_tiers: [], recharge_bonus_mode: 'bonus', recharge_bonus_notice: '',
   recharge_terms_required: false, recharge_terms_confirmed_at: '',
 })
@@ -1076,9 +1113,109 @@ const subscriptionUsdToCnyRate = computed(() => {
 const rechargeBonusTiers = computed(() => normalizeRechargeBonusTiers(checkout.value.recharge_bonus_tiers))
 const rechargeBonusMode = computed(() => normalizeRechargeBonusMode(checkout.value.recharge_bonus_mode))
 
+// ==================== Plan Display Group Filter Tabs ====================
+
+function extractPlanDisplayGroupIds(plan: SubscriptionPlan): number[] {
+  const rawIds = [
+    ...(plan.display_group_ids || []),
+    ...(plan.display_groups || []).map(g => g.id),
+  ]
+  return Array.from(new Set(rawIds.filter(id => id > 0)))
+}
+
+const availablePlanDisplayGroups = computed<PlanDisplayGroup[]>(() => {
+  const metaMap = new Map<number, PlanDisplayGroup>()
+  for (const g of checkout.value.plan_display_groups || []) {
+    if (g?.id > 0) metaMap.set(g.id, g)
+  }
+  for (const plan of checkout.value.plans) {
+    for (const g of plan.display_groups || []) {
+      if (g?.id > 0 && !metaMap.has(g.id)) {
+        metaMap.set(g.id, g)
+      }
+    }
+  }
+  const activeIds = new Set<number>()
+  for (const plan of checkout.value.plans) {
+    for (const id of extractPlanDisplayGroupIds(plan)) {
+      if (metaMap.has(id)) activeIds.add(id)
+    }
+  }
+  return Array.from(activeIds)
+    .map(id => metaMap.get(id)!)
+    .sort((a, b) => {
+      if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order
+      return a.id - b.id
+    })
+})
+
+const planDisplayTabs = computed(() => {
+  const groups = availablePlanDisplayGroups.value
+  if (groups.length === 0) return []
+  const validIdSet = new Set(groups.map(g => g.id))
+  const counts = new Map<number, number>()
+  let ungroupedCount = 0
+  for (const plan of checkout.value.plans) {
+    const matchedIds = extractPlanDisplayGroupIds(plan).filter(id => validIdSet.has(id))
+    if (matchedIds.length === 0) {
+      ungroupedCount += 1
+      continue
+    }
+    for (const id of matchedIds) {
+      counts.set(id, (counts.get(id) || 0) + 1)
+    }
+  }
+  const result: Array<{ key: string; label: string; count: number }> = [
+    { key: 'all', label: t('payment.planTabs.all'), count: checkout.value.plans.length },
+    ...groups.map(g => ({
+      key: `group:${g.id}`,
+      label: g.name,
+      count: counts.get(g.id) || 0,
+    })),
+  ]
+  if (ungroupedCount > 0) {
+    result.push({
+      key: 'other',
+      label: t('payment.planTabs.other'),
+      count: ungroupedCount,
+    })
+  }
+  return result
+})
+
+watch(planDisplayTabs, (tabs) => {
+  if (tabs.length === 0) {
+    activePlanTab.value = 'all'
+    return
+  }
+  if (!tabs.some(tab => tab.key === activePlanTab.value)) {
+    activePlanTab.value = 'all'
+  }
+})
+
+const filteredPlans = computed(() => {
+  const groups = availablePlanDisplayGroups.value
+  if (groups.length === 0 || activePlanTab.value === 'all') {
+    return checkout.value.plans
+  }
+  const validIdSet = new Set(groups.map(g => g.id))
+  if (activePlanTab.value === 'other') {
+    return checkout.value.plans.filter(
+      plan => extractPlanDisplayGroupIds(plan).filter(id => validIdSet.has(id)).length === 0
+    )
+  }
+  if (activePlanTab.value.startsWith('group:')) {
+    const targetId = Number(activePlanTab.value.slice(6))
+    return checkout.value.plans.filter(
+      plan => extractPlanDisplayGroupIds(plan).includes(targetId)
+    )
+  }
+  return checkout.value.plans
+})
+
 // Adaptive grid: center single card, 2-col for 2 plans, 3-col for 3+
 const planGridClass = computed(() => {
-  const n = checkout.value.plans.length
+  const n = filteredPlans.value.length
   if (n <= 2) return 'grid grid-cols-1 gap-5 sm:grid-cols-2'
   return 'grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3'
 })

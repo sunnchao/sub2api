@@ -73,6 +73,7 @@ export interface CheckoutInfoResponse {
   global_min: number
   global_max: number
   plans: SubscriptionPlan[]
+  plan_display_groups?: PlanDisplayGroup[]
   balance_disabled: boolean
   balance_recharge_multiplier: number
   /** Subscription CNY conversion rate (1 USD = X CNY); 0 = disabled, plan price is charged as-is */
@@ -147,11 +148,22 @@ export interface PlanGroupSummary {
   supported_model_scopes?: string[]
 }
 
+export interface PlanDisplayGroup {
+  id: number
+  name: string
+  sort_order: number
+  plan_count?: number
+  created_at?: string
+  updated_at?: string
+}
+
 export interface SubscriptionPlan {
   id: number
   group_id: number
   group_ids?: number[]
   groups?: PlanGroupSummary[]
+  display_group_ids?: number[]
+  display_groups?: PlanDisplayGroup[]
   template_id?: number | null
   template_name?: string
   group_platform?: string

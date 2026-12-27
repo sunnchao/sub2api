@@ -8,6 +8,7 @@ import type {
   DashboardStats,
   PaymentOrder,
   PaymentChannel,
+  PlanDisplayGroup,
   SubscriptionPlan,
   ProviderInstance
 } from '@/types/payment'
@@ -169,6 +170,35 @@ export const adminPaymentAPI = {
   /** Delete a subscription plan */
   deletePlan(id: number) {
     return apiClient.delete(`/admin/payment/plans/${id}`)
+  },
+
+  // ==================== Plan Display Groups ====================
+
+  /** Get all subscription plan display groups ordered by sort_order ASC, id ASC */
+  getPlanDisplayGroups() {
+    return apiClient.get<PlanDisplayGroup[]>('/admin/payment/plan-display-groups')
+  },
+
+  /** Create a display group (or return existing match when get_or_create is true) */
+  createPlanDisplayGroup(data: { name: string; sort_order?: number; get_or_create?: boolean }) {
+    return apiClient.post<PlanDisplayGroup>('/admin/payment/plan-display-groups', data)
+  },
+
+  /** Update a display group name and/or sort order */
+  updatePlanDisplayGroup(id: number, data: { name?: string; sort_order?: number }) {
+    return apiClient.put<PlanDisplayGroup>(`/admin/payment/plan-display-groups/${id}`, data)
+  },
+
+  /** Reorder display groups by ordered ID list */
+  reorderPlanDisplayGroups(orderedIds: number[]) {
+    return apiClient.put<PlanDisplayGroup[]>('/admin/payment/plan-display-groups/reorder', {
+      ordered_ids: orderedIds
+    })
+  },
+
+  /** Delete a display group (unbinds plans without deleting them) */
+  deletePlanDisplayGroup(id: number) {
+    return apiClient.delete(`/admin/payment/plan-display-groups/${id}`)
   },
 
   // ==================== Provider Instances ====================
