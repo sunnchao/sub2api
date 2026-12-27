@@ -1942,7 +1942,18 @@ func openAICacheCreationTTLTokensFromUsage(value gjson.Result, aggregate int) (i
 	return 0, 0
 }
 
+type openAINonStreamingOptions struct {
+	convertGrokCompact bool
+	bridgeSSE          bool
+}
+
 func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {
+	return s.handleNonStreamingResponseWithOptions(ctx, resp, c, account, originalModel, mappedModel, openAINonStreamingOptions{
+		convertGrokCompact: account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c),
+	})
+}
+
+func (s *OpenAIGatewayService) handleNonStreamingResponseWithOptions(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string, opts openAINonStreamingOptions) (*openaiNonStreamingResult, error) {
 	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
 		return nil, err
@@ -1974,10 +1985,10 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		// usage; otherwise the SSE bridge records the request with zero usage
 		// (#9267).
 		if bodyLooksLikeSSE {
-			return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+			return s.handleSSEToJSONWithOptions(resp, c, account, body, originalModel, mappedModel, opts)
 		}
 		if _, usageOK := extractOpenAIUsageFromJSONBytes(body); !usageOK {
-			return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+			return s.handleSSEToJSONWithOptions(resp, c, account, body, originalModel, mappedModel, opts)
 		}
 	}
 
@@ -1987,9 +1998,9 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	// positives on JSON responses that coincidentally contain "data:" or
 	// "event:" in their text content.
 	if account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
-		return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		return s.handleSSEToJSONWithOptions(resp, c, account, body, originalModel, mappedModel, opts)
 	}
-	if account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c) {
+	if opts.convertGrokCompact && !bodyLooksLikeSSE {
 		body, err = convertGrokResponseToOpenAICompact(body)
 		if err != nil {
 			return nil, fmt.Errorf("convert Grok compact response: %w", err)
@@ -1999,7 +2010,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	usageValue, usageOK := extractOpenAIUsageFromJSONBytes(body)
 	if !usageOK {
 		if bodyLooksLikeSSE {
-			return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+			return s.handleSSEToJSONWithOptions(resp, c, account, body, originalModel, mappedModel, opts)
 		}
 		return nil, fmt.Errorf("parse response: invalid json response")
 	}
@@ -2046,7 +2057,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		c.Writer.Header().Set("Content-Type", contentType)
 	}
 
-	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
+	if !writeOpenAICompactSSEBridgeWithStream(c, resp.StatusCode, body, opts.bridgeSSE) {
 		c.Data(resp.StatusCode, contentType, body)
 	}
 
@@ -2082,6 +2093,12 @@ func bodyHasSSEFraming(body []byte) bool {
 }
 
 func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {
+	return s.handleSSEToJSONWithOptions(resp, c, account, body, originalModel, mappedModel, openAINonStreamingOptions{
+		convertGrokCompact: account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c),
+	})
+}
+
+func (s *OpenAIGatewayService) handleSSEToJSONWithOptions(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel, mappedModel string, opts openAINonStreamingOptions) (*openaiNonStreamingResult, error) {
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
@@ -2095,8 +2112,10 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		if msg == "" {
 			msg = "Upstream compact response failed"
 		}
-		if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
-			return nil, compactErr
+		if !opts.convertGrokCompact {
+			if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
+				return nil, compactErr
+			}
 		}
 		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
 			return nil, failoverErr
@@ -2108,7 +2127,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		if terminalType == "response.incomplete" {
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, terminalPayload, resp.Header.Get("x-request-id"))
 		}
-		finalResponse, ok = extractOpenAINonCompletedTerminalResponse(terminalType, terminalPayload)
+		if !opts.convertGrokCompact {
+			finalResponse, ok = extractOpenAINonCompletedTerminalResponse(terminalType, terminalPayload)
+		}
 	}
 
 	usage := s.parseSSEUsageFromBody(bodyText)
@@ -2125,6 +2146,13 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 					finalResponse = patched
 				}
 			}
+		}
+		if opts.convertGrokCompact {
+			converted, convertErr := convertGrokResponseToOpenAICompact(finalResponse)
+			if convertErr != nil {
+				return nil, fmt.Errorf("convert Grok compact response: %w", convertErr)
+			}
+			finalResponse = converted
 		}
 		finalResponse = supplementCompactionItemFromSSE(c, finalResponse, bodyText)
 		MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, finalResponse, resp.Header.Get("x-request-id"))
@@ -2150,6 +2178,12 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		restoredBody = restoreOpenAIResponsesInstructionsEchoInResponse(c, restoredBody)
 		body = ensureOpenAIResponseObjectCreatedAt(restoredBody)
 	} else {
+		if opts.convertGrokCompact {
+			if terminalOK && terminalType != "" {
+				return nil, fmt.Errorf("convert Grok compact response: terminal event %s", terminalType)
+			}
+			return nil, fmt.Errorf("convert Grok compact response: missing terminal response")
+		}
 		if originalModel != mappedModel {
 			bodyText = s.replaceModelInSSEBody(bodyText, mappedModel, originalModel)
 		}
@@ -2168,7 +2202,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 			contentType = "text/event-stream"
 		}
 	}
-	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
+	if !writeOpenAICompactSSEBridgeWithStream(c, resp.StatusCode, body, opts.bridgeSSE) {
 		// 上游的 Content-Type（text/event-stream）已复制到响应头，而 c.Data
 		// 不会覆盖已存在的 Content-Type，这里需显式设置为聚合后的类型。
 		c.Writer.Header().Set("Content-Type", contentType)
@@ -2410,7 +2444,8 @@ func (s *OpenAIGatewayService) writeOpenAINonStreamingProtocolError(resp *http.R
 		errType, code, param, clientMsg := openAINonStreamingClientErrorPayload(account, payload, message)
 		MarkOpsRequestScopedError(c, errType)
 		setOpsUpstreamError(c, http.StatusBadRequest, clientMsg, "")
-		if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
+		if isOpenAISSEStreamCommitted(c) {
+			MarkResponseCommitted(c)
 			sseCode := code
 			if sseCode == "" {
 				sseCode = errType
@@ -2443,7 +2478,7 @@ func (s *OpenAIGatewayService) writeOpenAINonStreamingProtocolError(resp *http.R
 	setOpsUpstreamError(c, http.StatusBadGateway, message, "")
 	// body-signal compact 心跳可能已把响应头提交为 200，此时只能以
 	// response.failed 终止事件回传错误，不能再写 JSON+状态码。
-	if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
+	if isOpenAISSEStreamCommitted(c) {
 		writeOpenAICompactSSEFailureMessage(c, http.StatusBadGateway, "upstream_error", message)
 		return fmt.Errorf("non-streaming openai protocol error: %s", message)
 	}
