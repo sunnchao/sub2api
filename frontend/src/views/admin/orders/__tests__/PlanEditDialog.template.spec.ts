@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import PlanEditDialog from '../PlanEditDialog.vue'
 import { adminPaymentAPI } from '@/api/admin/payment'
 import type { AdminGroup } from '@/types'
+import type { SubscriptionPlan } from '@/types/payment'
 import type { SubscriptionTemplate } from '@/api/admin/subscriptionTemplates'
 
 vi.mock('vue-i18n', async () => {
@@ -59,6 +60,18 @@ const stdGroup = {
   monthly_limit_usd: null
 } as unknown as AdminGroup
 
+const otherGroup = {
+  id: 11,
+  name: 'Standard OpenAI',
+  platform: 'openai',
+  rate_multiplier: 1.5,
+  status: 'active',
+  subscription_type: 'standard',
+  daily_limit_usd: null,
+  weekly_limit_usd: null,
+  monthly_limit_usd: null
+} as unknown as AdminGroup
+
 const templateFixture: SubscriptionTemplate = {
   id: 7,
   name: 'Claude Pro Template',
@@ -77,6 +90,59 @@ const templateFixture: SubscriptionTemplate = {
   group: stdGroup
 }
 
+const templateWithDescFixture: SubscriptionTemplate = {
+  ...templateFixture,
+  id: 8,
+  name: 'Claude Pro',
+  description: 'High quota plan',
+}
+
+const templateWithoutDescFixture: SubscriptionTemplate = {
+  ...templateFixture,
+  id: 9,
+  name: 'Claude Lite',
+  description: '',
+  group_id: 11,
+  group: otherGroup,
+}
+
+const templateOtherWithDescFixture: SubscriptionTemplate = {
+  ...templateFixture,
+  id: 12,
+  name: 'OpenAI Team',
+  description: 'Team shared quota',
+  group_id: 11,
+  group: otherGroup,
+}
+
+const existingPlanFixture: SubscriptionPlan = {
+  id: 42,
+  group_id: 10,
+  template_id: 8,
+  name: 'Existing Saved Plan',
+  description: 'Existing Saved Description',
+  price: 99,
+  original_price: 120,
+  currency: 'USD',
+  validity_days: 30,
+  validity_unit: 'days',
+  features: ['Feature A'],
+  for_sale: true,
+  sort_order: 1,
+}
+
+const dialogStubs = {
+  BaseDialog: BaseDialogStub,
+  Select: SelectStub,
+  GroupBadge: true,
+  GroupSelector: true,
+  SubscriptionGroupsBadges: {
+    props: ['items'],
+    template: '<div data-testid="inherited-groups"><span v-for="i in items" :key="i.id">{{ i.name }}</span></div>'
+  },
+  Icon: true
+}
+
 describe('PlanEditDialog subscription template binding', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -91,14 +157,7 @@ describe('PlanEditDialog subscription template binding', () => {
         templates: [templateFixture]
       },
       global: {
-        stubs: {
-          BaseDialog: BaseDialogStub,
-          Select: SelectStub,
-          GroupBadge: true,
-          GroupSelector: true,
-          SubscriptionGroupsBadges: { props: ['items'], template: '<div data-testid="inherited-groups"><span v-for="i in items" :key="i.id">{{ i.name }}</span></div>' },
-          Icon: true
-        }
+        stubs: dialogStubs
       }
     })
 
@@ -126,5 +185,229 @@ describe('PlanEditDialog subscription template binding', () => {
         price: 29.9
       })
     )
+  })
+
+  it('auto-fills name and description from selected template in create mode and submits them', async () => {
+    const wrapper = mount(PlanEditDialog, {
+      props: {
+        show: true,
+        plan: null,
+        groups: [stdGroup],
+        templates: [templateWithDescFixture]
+      },
+      global: {
+        stubs: dialogStubs
+      }
+    })
+
+    await wrapper.get('[data-testid="plan-template-select"]').setValue('8')
+
+    expect((wrapper.get('[data-testid="plan-name-input"]').element as HTMLInputElement).value).toBe('Claude Pro')
+    expect((wrapper.get('[data-testid="plan-description-input"]').element as HTMLTextAreaElement).value).toBe('High quota plan')
+
+    const numberInputs = wrapper.findAll('input[type="number"]')
+    await numberInputs[0].setValue('49.9')
+    await wrapper.get('#plan-form').trigger('submit')
+    await flushPromises()
+
+    expect(adminPaymentAPI.createPlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Claude Pro',
+        description: 'High quota plan',
+        group_id: 10,
+        template_id: 8,
+        price: 49.9
+      })
+    )
+  })
+
+  it('syncs name and clears description when switching from a described template to one without description', async () => {
+    const wrapper = mount(PlanEditDialog, {
+      props: {
+        show: true,
+        plan: null,
+        groups: [stdGroup, otherGroup],
+        templates: [templateWithDescFixture, templateWithoutDescFixture]
+      },
+      global: {
+        stubs: dialogStubs
+      }
+    })
+
+    const templateSelect = wrapper.get('[data-testid="plan-template-select"]')
+    const nameInput = wrapper.get('[data-testid="plan-name-input"]')
+    const descInput = wrapper.get('[data-testid="plan-description-input"]')
+
+    // Template A (with description)
+    await templateSelect.setValue('8')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Claude Pro')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('High quota plan')
+
+    // Switch to Template B (empty description) -> description must be cleared, not stale
+    await templateSelect.setValue('9')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Claude Lite')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('')
+
+    // Switch back to Template A -> both fields re-populate
+    await templateSelect.setValue('8')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Claude Pro')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('High quota plan')
+  })
+
+  it('preserves manually edited fields on template switch/clear and resets snapshot on dialog reopen', async () => {
+    const wrapper = mount(PlanEditDialog, {
+      props: {
+        show: true,
+        plan: null,
+        groups: [stdGroup, otherGroup],
+        templates: [templateWithDescFixture, templateOtherWithDescFixture]
+      },
+      global: {
+        stubs: dialogStubs
+      }
+    })
+
+    const templateSelect = wrapper.get('[data-testid="plan-template-select"]')
+    const nameInput = wrapper.get('[data-testid="plan-name-input"]')
+    const descInput = wrapper.get('[data-testid="plan-description-input"]')
+
+    // Select Template A, customize name only -> switching to Template B preserves name, updates description
+    await templateSelect.setValue('8')
+    await nameInput.setValue('Custom Plan Name')
+    await templateSelect.setValue('12')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Custom Plan Name')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('Team shared quota')
+
+    // Clearing template clears unedited auto-filled description, keeps custom name
+    await templateSelect.setValue('')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Custom Plan Name')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('')
+
+    // Customize description as well -> switching templates preserves both custom fields
+    await templateSelect.setValue('8')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Custom Plan Name')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('High quota plan')
+    await descInput.setValue('Custom Plan Desc')
+    await templateSelect.setValue('12')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Custom Plan Name')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('Custom Plan Desc')
+
+    // Clearing template preserves both manually customized fields
+    await templateSelect.setValue('')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Custom Plan Name')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('Custom Plan Desc')
+
+    // Reopening create dialog resets form and snapshot cleanly
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect((wrapper.get('[data-testid="plan-name-input"]').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.get('[data-testid="plan-description-input"]').element as HTMLTextAreaElement).value).toBe('')
+
+    await wrapper.get('[data-testid="plan-template-select"]').setValue('8')
+    expect((wrapper.get('[data-testid="plan-name-input"]').element as HTMLInputElement).value).toBe('Claude Pro')
+    expect((wrapper.get('[data-testid="plan-description-input"]').element as HTMLTextAreaElement).value).toBe('High quota plan')
+  })
+
+  it('does not overwrite saved name and description when opening or switching templates in edit mode', async () => {
+    // Case 1: direct mount with show=true and existing plan
+    const directWrapper = mount(PlanEditDialog, {
+      props: {
+        show: true,
+        plan: existingPlanFixture,
+        groups: [stdGroup, otherGroup],
+        templates: [templateWithDescFixture, templateOtherWithDescFixture]
+      },
+      global: {
+        stubs: dialogStubs
+      }
+    })
+
+    expect((directWrapper.get('[data-testid="plan-name-input"]').element as HTMLInputElement).value).toBe('Existing Saved Plan')
+    expect((directWrapper.get('[data-testid="plan-description-input"]').element as HTMLTextAreaElement).value).toBe('Existing Saved Description')
+
+    // Case 2: show false -> true transition in edit mode
+    const toggleWrapper = mount(PlanEditDialog, {
+      props: {
+        show: false,
+        plan: existingPlanFixture,
+        groups: [stdGroup, otherGroup],
+        templates: [templateWithDescFixture, templateOtherWithDescFixture]
+      },
+      global: {
+        stubs: dialogStubs
+      }
+    })
+
+    await toggleWrapper.setProps({ show: true })
+    expect((toggleWrapper.get('[data-testid="plan-name-input"]').element as HTMLInputElement).value).toBe('Existing Saved Plan')
+    expect((toggleWrapper.get('[data-testid="plan-description-input"]').element as HTMLTextAreaElement).value).toBe('Existing Saved Description')
+
+    // Switching template in edit mode updates group_id but preserves saved name & description
+    await toggleWrapper.get('[data-testid="plan-template-select"]').setValue('12')
+    expect((toggleWrapper.get('[data-testid="plan-name-input"]').element as HTMLInputElement).value).toBe('Existing Saved Plan')
+    expect((toggleWrapper.get('[data-testid="plan-description-input"]').element as HTMLTextAreaElement).value).toBe('Existing Saved Description')
+
+    await toggleWrapper.get('#plan-form').trigger('submit')
+    await flushPromises()
+
+    expect(adminPaymentAPI.updatePlan).toHaveBeenCalledWith(
+      42,
+      expect.objectContaining({
+        name: 'Existing Saved Plan',
+        description: 'Existing Saved Description',
+        group_id: 11,
+        template_id: 12,
+      })
+    )
+  })
+
+  it('renders inherited multi-groups and auto-fills name and description together when selecting a multi-group template', async () => {
+    const multiGroupTemplateFixture: SubscriptionTemplate = {
+      ...templateFixture,
+      id: 15,
+      name: 'Multi Bundle',
+      description: 'Claude + OpenAI bundle',
+      group_id: 10,
+      group_ids: [10, 11],
+      groups: [stdGroup, otherGroup],
+      group: stdGroup,
+    }
+
+    const wrapper = mount(PlanEditDialog, {
+      props: {
+        show: true,
+        plan: null,
+        groups: [stdGroup, otherGroup],
+        templates: [multiGroupTemplateFixture]
+      },
+      global: {
+        stubs: dialogStubs
+      }
+    })
+
+    const templateSelect = wrapper.get('[data-testid="plan-template-select"]')
+    const nameInput = wrapper.get('[data-testid="plan-name-input"]')
+    const descInput = wrapper.get('[data-testid="plan-description-input"]')
+
+    // Initially no template selected -> direct GroupSelector is shown, template readonly hint absent
+    expect(wrapper.find('[data-testid="plan-group-selector"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('payment.admin.templateGroupsReadonlyHint')
+
+    // Select multi-group template -> shows readonly inherited groups (hides direct selector) and auto-fills name + description
+    await templateSelect.setValue('15')
+    expect(wrapper.find('[data-testid="plan-group-selector"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('payment.admin.templateGroupsReadonlyHint')
+    const inheritedGroups = wrapper.get('[data-testid="inherited-groups"]')
+    expect(inheritedGroups.text()).toContain('Standard Claude')
+    expect(inheritedGroups.text()).toContain('Standard OpenAI')
+    expect((nameInput.element as HTMLInputElement).value).toBe('Multi Bundle')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('Claude + OpenAI bundle')
+
+    // Clear template -> switches back to direct GroupSelector (hiding readonly template hint) and clears unedited auto-filled fields
+    await templateSelect.setValue('')
+    expect(wrapper.find('[data-testid="plan-group-selector"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('payment.admin.templateGroupsReadonlyHint')
+    expect((nameInput.element as HTMLInputElement).value).toBe('')
+    expect((descInput.element as HTMLTextAreaElement).value).toBe('')
   })
 })
