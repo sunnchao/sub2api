@@ -829,18 +829,78 @@
             </span>
           </p>
         </div>
-        <div>
-          <label class="input-label">{{ t('admin.subscriptions.form.adjustDays') }}</label>
+        <template v-if="extendingSubscription.expires_at">
+          <div>
+            <label class="input-label">{{ t('admin.subscriptions.adjustMode.label') }}</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-test="adjust-mode-days"
+                :disabled="submitting"
+                :class="[
+                  'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
+                  extendForm.mode === 'days'
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                    : 'border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+                ]"
+                @click="extendForm.mode = 'days'"
+              >
+                {{ t('admin.subscriptions.adjustMode.days') }}
+              </button>
+              <button
+                type="button"
+                data-test="adjust-mode-unlimited"
+                :disabled="submitting"
+                :class="[
+                  'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
+                  extendForm.mode === 'unlimited'
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                    : 'border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+                ]"
+                @click="extendForm.mode = 'unlimited'"
+              >
+                {{ t('admin.subscriptions.adjustMode.unlimited') }}
+              </button>
+            </div>
+          </div>
+          <div v-if="extendForm.mode === 'days'">
+            <label class="input-label">{{ t('admin.subscriptions.form.adjustDays') }}</label>
+            <div class="flex items-center gap-2">
+              <input
+                v-model.number="extendForm.days"
+                data-test="adjust-days-input"
+                type="number"
+                required
+                class="input text-center"
+                :placeholder="t('admin.subscriptions.adjustDaysPlaceholder')"
+              />
+            </div>
+            <p class="input-hint">{{ t('admin.subscriptions.adjustHint') }}</p>
+          </div>
+          <div
+            v-else
+            data-test="adjust-unlimited-hint"
+            class="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300"
+          >
+            {{ t('admin.subscriptions.adjustUnlimitedHint') }}
+          </div>
+        </template>
+        <div v-else>
+          <label class="input-label">{{ t('admin.subscriptions.adjustMode.setFinite') }}</label>
           <div class="flex items-center gap-2">
             <input
               v-model.number="extendForm.days"
+              data-test="adjust-finite-days-input"
               type="number"
+              min="1"
+              max="36500"
+              step="1"
               required
               class="input text-center"
-              :placeholder="t('admin.subscriptions.adjustDaysPlaceholder')"
+              :placeholder="t('admin.subscriptions.setFiniteDaysPlaceholder')"
             />
           </div>
-          <p class="input-hint">{{ t('admin.subscriptions.adjustHint') }}</p>
+          <p class="input-hint">{{ t('admin.subscriptions.setFiniteHint') }}</p>
         </div>
       </form>
       <template #footer>
@@ -1295,6 +1355,7 @@ const onAssignTemplateChange = () => {
 }
 
 const extendForm = reactive({
+  mode: 'days' as 'days' | 'unlimited' | 'set_finite',
   days: 30
 })
 
@@ -1627,6 +1688,7 @@ const handleAssignSubscription = async () => {
 
 const handleExtend = (subscription: UserSubscription) => {
   extendingSubscription.value = subscription
+  extendForm.mode = subscription.expires_at ? 'days' : 'set_finite'
   extendForm.days = 30
   showExtendModal.value = true
 }
@@ -1638,22 +1700,43 @@ const closeExtendModal = () => {
 
 const handleExtendSubscription = async () => {
   if (!extendingSubscription.value) return
+  const target = extendingSubscription.value
 
-  // 前端验证：调整后的过期时间必须在未来
-  if (extendingSubscription.value.expires_at) {
-    const expiresAt = new Date(extendingSubscription.value.expires_at)
-    const newExpiresAt = new Date(expiresAt.getTime() + extendForm.days * 24 * 60 * 60 * 1000)
-    if (newExpiresAt <= new Date()) {
-      appStore.showError(t('admin.subscriptions.adjustWouldExpire'))
+  let payload: { days?: number; unlimited?: boolean }
+  if (target.expires_at && extendForm.mode === 'unlimited') {
+    payload = { unlimited: true }
+  } else if (!target.expires_at) {
+    if (!Number.isInteger(extendForm.days) || extendForm.days < 1 || extendForm.days > 36500) {
+      appStore.showError(t('admin.subscriptions.setFiniteInvalidDays'))
       return
     }
+    payload = { days: extendForm.days }
+  } else {
+    if (!Number.isInteger(extendForm.days) || extendForm.days === 0 || Math.abs(extendForm.days) > 36500) {
+      appStore.showError(t('admin.subscriptions.adjustOutOfRange'))
+      return
+    }
+    // 前端验证：已过期不可负向缩短；未过期缩短后的过期时间必须在未来
+    const now = new Date()
+    const expiresAt = new Date(target.expires_at)
+    if (expiresAt <= now) {
+      if (extendForm.days < 0) {
+        appStore.showError(t('admin.subscriptions.adjustWouldExpire'))
+        return
+      }
+    } else {
+      const newExpiresAt = new Date(expiresAt.getTime() + extendForm.days * 24 * 60 * 60 * 1000)
+      if (newExpiresAt <= now) {
+        appStore.showError(t('admin.subscriptions.adjustWouldExpire'))
+        return
+      }
+    }
+    payload = { days: extendForm.days }
   }
 
   submitting.value = true
   try {
-    await adminAPI.subscriptions.extend(extendingSubscription.value.id, {
-      days: extendForm.days
-    })
+    await adminAPI.subscriptions.extend(target.id, payload)
     appStore.showSuccess(t('admin.subscriptions.subscriptionAdjusted'))
     closeExtendModal()
     loadSubscriptions()
@@ -1729,7 +1812,8 @@ const confirmResetQuota = async () => {
 }
 
 // Helper functions
-const getDaysRemaining = (expiresAt: string): number | null => {
+const getDaysRemaining = (expiresAt: string | null | undefined): number | null => {
+  if (!expiresAt) return null
   const now = new Date()
   const expires = new Date(expiresAt)
   const diff = expires.getTime() - now.getTime()
@@ -1737,7 +1821,8 @@ const getDaysRemaining = (expiresAt: string): number | null => {
   return Math.ceil(diff / (1000 * 60 * 60 * 24))
 }
 
-const formatRemainingExpiry = (expiresAt: string): string | null => {
+const formatRemainingExpiry = (expiresAt: string | null | undefined): string | null => {
+  if (!expiresAt) return null
   const duration = getRemainingExpiryDuration(expiresAt)
   if (!duration) return null
   if (duration.unit === 'days') {
@@ -1752,7 +1837,7 @@ const formatRemainingExpiry = (expiresAt: string): string | null => {
   return t('admin.subscriptions.minutesRemaining', { minutes: duration.minutes })
 }
 
-const isExpiringSoon = (expiresAt: string): boolean => {
+const isExpiringSoon = (expiresAt: string | null | undefined): boolean => {
   const days = getDaysRemaining(expiresAt)
   return days !== null && days <= 7
 }

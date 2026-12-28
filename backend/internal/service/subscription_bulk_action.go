@@ -16,6 +16,7 @@ type BulkSubscriptionActionInput struct {
 	SubscriptionIDs []int64 `json:"subscription_ids"`
 	Action          string  `json:"action"`
 	Days            int     `json:"days,omitempty"`
+	Unlimited       bool    `json:"unlimited,omitempty"`
 	Daily           bool    `json:"daily,omitempty"`
 	Weekly          bool    `json:"weekly,omitempty"`
 	Monthly         bool    `json:"monthly,omitempty"`
@@ -36,7 +37,11 @@ func (input *BulkSubscriptionActionInput) Validate() error {
 	}
 	switch input.Action {
 	case "extend":
-		if input.Days == 0 || input.Days < -MaxValidityDays || input.Days > MaxValidityDays {
+		if input.Unlimited {
+			if input.Days != 0 {
+				return infraerrors.BadRequest("INVALID_ADJUSTMENT_DAYS", "days must be omitted or 0 when unlimited is true")
+			}
+		} else if input.Days == 0 || input.Days < -MaxValidityDays || input.Days > MaxValidityDays {
 			return infraerrors.BadRequest("INVALID_ADJUSTMENT_DAYS", "days must be nonzero and between -36500 and 36500")
 		}
 	case "reset_quota":
@@ -53,11 +58,14 @@ func (input *BulkSubscriptionActionInput) Validate() error {
 type BulkSubscriptionActionItemResult struct {
 	SubscriptionID int64  `json:"subscription_id"`
 	Success        bool   `json:"success"`
+	Skipped        bool   `json:"skipped,omitempty"`
+	Message        string `json:"message,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 
 type BulkSubscriptionActionResult struct {
 	SuccessCount int                                `json:"success_count"`
+	SkippedCount int                                `json:"skipped_count,omitempty"`
 	FailedCount  int                                `json:"failed_count"`
 	Results      []BulkSubscriptionActionItemResult `json:"results"`
 }
@@ -79,6 +87,7 @@ func (s *SubscriptionService) BulkSubscriptionAction(ctx context.Context, input 
 		}
 		seen[id] = struct{}{}
 		err := ctx.Err()
+		skipped := false
 		if err == nil {
 			var changed *UserSubscription
 			// Single-item services may read again or update status after their first
@@ -88,7 +97,16 @@ func (s *SubscriptionService) BulkSubscriptionAction(ctx context.Context, input 
 				var mutationErr error
 				switch input.Action {
 				case "extend":
-					changed, mutationErr = s.ExtendSubscription(txCtx, id, input.Days)
+					if input.Unlimited {
+						changed, mutationErr = s.SetSubscriptionUnlimited(txCtx, id)
+					} else {
+						existing, getErr := s.userSubRepo.GetByIDForUpdate(txCtx, id)
+						if getErr == nil && existing != nil && existing.IsUnlimitedExpiry() {
+							skipped = true
+							return nil
+						}
+						changed, mutationErr = s.ExtendSubscription(txCtx, id, input.Days)
+					}
 				case "reset_quota":
 					changed, mutationErr = s.AdminResetQuota(txCtx, id, input.Daily, input.Weekly, input.Monthly)
 				case "revoke":
@@ -104,7 +122,7 @@ func (s *SubscriptionService) BulkSubscriptionAction(ctx context.Context, input 
 			if err == nil && changed != nil {
 				// Invalidate again after commit: concurrent readers could have filled
 				// a cache with the old row while the transaction was still open.
-				if cacheErr := s.invalidateSubscriptionCaches(changed.UserID, changed.GroupID); cacheErr != nil {
+				if cacheErr := s.invalidateSubscriptionGroupsCaches(changed.UserID, changed.BoundGroupIDs(), changed.ID); cacheErr != nil {
 					log.Printf("[SubscriptionBulkAction] committed action=%s subscription_id=%d cache_error=%s", input.Action, id, logredact.RedactText(cacheErr.Error()))
 				}
 			}
@@ -120,6 +138,10 @@ func (s *SubscriptionService) BulkSubscriptionAction(ctx context.Context, input 
 			} else if infraerrors.Code(err) >= 500 {
 				log.Printf("[SubscriptionBulkAction] action=%s subscription_id=%d error=%s", input.Action, id, logredact.RedactText(err.Error()))
 			}
+		} else if skipped {
+			result.SkippedCount++
+			item.Skipped = true
+			item.Message = "subscription is already unlimited; skipped day adjustment"
 		} else {
 			result.SuccessCount++
 		}

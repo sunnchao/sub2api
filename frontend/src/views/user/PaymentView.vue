@@ -1521,10 +1521,19 @@ const matchingOwnedSubscriptions = computed(() => {
   const plan = selectedPlan.value
   if (!plan) return []
   return activeSubscriptions.value.filter(s => {
-    if (s.status !== 'active') return false
+    if (s.status !== 'active' || !s.expires_at) return false
     if (plan.template_id) return s.template_id === plan.template_id
     return samePlanGroupIdSet(s, plan)
   })
+})
+
+watch(activeSubscriptions, (subs) => {
+  if (!targetSubscriptionId.value) return
+  const target = subs.find(s => s.id === targetSubscriptionId.value)
+  if (target && !target.expires_at) {
+    targetSubscriptionId.value = null
+    subscriptionPurchaseMode.value = 'stack'
+  }
 })
 
 function selectRenewPurchaseMode() {
@@ -1591,10 +1600,14 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
   errorHintMessage.value = ''
   const requestType = normalizeVisibleMethod(options.paymentType || selectedMethod.value) || options.paymentType || selectedMethod.value
   try {
+    const targetSub = targetSubscriptionId.value
+      ? activeSubscriptions.value.find(s => s.id === targetSubscriptionId.value)
+      : undefined
     const resolvedTargetSubId = orderType === 'subscription'
       && subscriptionPurchaseMode.value === 'renew'
       && targetSubscriptionId.value
       && targetSubscriptionId.value > 0
+      && (!targetSub || !!targetSub.expires_at)
       ? targetSubscriptionId.value
       : undefined
     const payload = buildCreateOrderPayload({

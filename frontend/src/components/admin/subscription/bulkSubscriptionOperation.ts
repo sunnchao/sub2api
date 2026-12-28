@@ -43,7 +43,10 @@ export function prepareBulkSubscriptionOperation(input: SubscriptionBulkActionRe
     subscription_ids: [...new Set(input.subscription_ids)].sort((a, b) => a - b),
     action: input.action
   }
-  if (input.action === 'extend') request.days = input.days
+  if (input.action === 'extend') {
+    if (input.unlimited) request.unlimited = true
+    else request.days = input.days
+  }
   if (input.action === 'reset_quota') {
     request.daily = !!input.daily
     request.weekly = !!input.weekly

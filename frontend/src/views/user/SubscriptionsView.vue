@@ -93,7 +93,8 @@
                 {{ t('userSubscriptions.viewDetails') }}
               </button>
               <button
-                v-if="subscription.status === 'active'"
+                v-if="subscription.status === 'active' && subscription.expires_at"
+                data-testid="subscription-renew-btn"
                 :class="['rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors', subTheme(subscription).button]"
                 @click="router.push({
                   path: '/purchase',

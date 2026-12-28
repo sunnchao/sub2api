@@ -1195,7 +1195,7 @@ func (s *BillingCacheService) checkSubscriptionEligibility(ctx context.Context, 
 	}
 
 	// 检查是否过期
-	if time.Now().After(subData.ExpiresAt) {
+	if !IsUnlimitedExpiryTime(subData.ExpiresAt) && time.Now().After(subData.ExpiresAt) {
 		return ErrSubscriptionInvalid
 	}
 

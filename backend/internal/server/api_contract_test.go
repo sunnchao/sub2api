@@ -441,6 +441,7 @@ func TestAPIContracts(t *testing.T) {
 						"id": 501,
 						"user_id": 1,
 						"group_id": 10,
+						"group_ids": [10],
 						"starts_at": "2025-01-02T03:04:05Z",
 						"expires_at": "2099-01-02T03:04:05Z",
 						"status": "active",
@@ -451,6 +452,53 @@ func TestAPIContracts(t *testing.T) {
 						"daily_usage_usd": 1.23,
 						"weekly_usage_usd": 2.34,
 						"monthly_usage_usd": 3.45,
+						"hourly_usage_usd": 0,
+						"created_at": "2025-01-02T03:04:05Z",
+						"updated_at": "2025-01-02T03:04:05Z"
+					}
+				]
+			}`,
+		},
+		{
+			name: "GET /api/v1/subscriptions (unlimited)",
+			setup: func(t *testing.T, deps *contractDeps) {
+				t.Helper()
+				deps.userSubRepo.SetByUserID(1, []service.UserSubscription{
+					{
+						ID:          502,
+						UserID:      1,
+						GroupID:     10,
+						StartsAt:    deps.now,
+						ExpiresAt:   service.UnlimitedExpiresAt,
+						IsUnlimited: true,
+						Status:      service.SubscriptionStatusActive,
+						CreatedAt:   deps.now,
+						UpdatedAt:   deps.now,
+					},
+				})
+			},
+			method:     http.MethodGet,
+			path:       "/api/v1/subscriptions",
+			wantStatus: http.StatusOK,
+			wantJSON: `{
+				"code": 0,
+				"message": "success",
+				"data": [
+					{
+						"id": 502,
+						"user_id": 1,
+						"group_id": 10,
+						"group_ids": [10],
+						"starts_at": "2025-01-02T03:04:05Z",
+						"expires_at": null,
+						"status": "active",
+						"daily_window_start": null,
+						"weekly_window_start": null,
+						"monthly_window_start": null,
+						"hourly_window_start": null,
+						"daily_usage_usd": 0,
+						"weekly_usage_usd": 0,
+						"monthly_usage_usd": 0,
 						"hourly_usage_usd": 0,
 						"created_at": "2025-01-02T03:04:05Z",
 						"updated_at": "2025-01-02T03:04:05Z"

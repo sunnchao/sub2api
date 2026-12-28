@@ -85,7 +85,7 @@ func (h *GatewayHandler) usageUnrestrictedWithMultiSub(
 				"hourly_window_hours": limits.NormalizedHourlyWindowHours(),
 				"weekly_window_start": sub.WeeklyWindowStart,
 				"hourly_window_start": sub.HourlyWindowStart,
-				"expires_at":          sub.ExpiresAt,
+				"expires_at":          sub.EffectiveExpiresAtPtr(),
 				"remaining":           rem,
 			}
 			subItems = append(subItems, item)
@@ -119,7 +119,7 @@ func (h *GatewayHandler) usageUnrestrictedWithMultiSub(
 			"hourly_window_hours": firstLimits.NormalizedHourlyWindowHours(),
 			"weekly_window_start": first.WeeklyWindowStart,
 			"hourly_window_start": first.HourlyWindowStart,
-			"expires_at":          first.ExpiresAt,
+			"expires_at":          first.EffectiveExpiresAtPtr(),
 		}
 		resp["subscriptions"] = subItems
 	}

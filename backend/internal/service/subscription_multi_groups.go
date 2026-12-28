@@ -64,8 +64,10 @@ func pickLatestMatchingSubscription(subs []UserSubscription, groupIDs []int64) *
 			continue
 		}
 		if best == nil ||
-			subs[i].ExpiresAt.After(best.ExpiresAt) ||
-			(subs[i].ExpiresAt.Equal(best.ExpiresAt) && subs[i].ID > best.ID) {
+			(subs[i].IsUnlimitedExpiry() && !best.IsUnlimitedExpiry()) ||
+			(subs[i].IsUnlimitedExpiry() == best.IsUnlimitedExpiry() &&
+				(subs[i].ExpiresAt.After(best.ExpiresAt) ||
+					(subs[i].ExpiresAt.Equal(best.ExpiresAt) && subs[i].ID > best.ID))) {
 			cp := subs[i]
 			best = &cp
 		}

@@ -17,9 +17,10 @@ type UserSubscription struct {
 	UserID  int64
 	GroupID int64
 
-	StartsAt  time.Time
-	ExpiresAt time.Time
-	Status    string
+	StartsAt    time.Time
+	ExpiresAt   time.Time
+	IsUnlimited bool
+	Status      string
 
 	DailyWindowStart   *time.Time
 	WeeklyWindowStart  *time.Time
@@ -56,11 +57,29 @@ type UserSubscription struct {
 	AssignedByUser *User
 }
 
+func (s *UserSubscription) IsUnlimitedExpiry() bool {
+	return s != nil && (s.IsUnlimited || IsUnlimitedExpiryTime(s.ExpiresAt))
+}
+
+func (s *UserSubscription) EffectiveExpiresAtPtr() *time.Time {
+	if s == nil || s.IsUnlimitedExpiry() || s.ExpiresAt.IsZero() {
+		return nil
+	}
+	t := s.ExpiresAt
+	return &t
+}
+
 func (s *UserSubscription) IsActive() bool {
-	return s.Status == SubscriptionStatusActive && time.Now().Before(s.ExpiresAt)
+	if s == nil || s.Status != SubscriptionStatusActive {
+		return false
+	}
+	return s.IsUnlimitedExpiry() || time.Now().Before(s.ExpiresAt)
 }
 
 func (s *UserSubscription) IsExpired() bool {
+	if s == nil || s.IsUnlimitedExpiry() {
+		return false
+	}
 	return time.Now().After(s.ExpiresAt)
 }
 
@@ -69,6 +88,9 @@ func (s *UserSubscription) DaysRemaining() int {
 }
 
 func (s *UserSubscription) daysRemainingAt(now time.Time) int {
+	if s == nil || s.IsUnlimitedExpiry() {
+		return 0
+	}
 	remaining := s.ExpiresAt.Sub(now)
 	if remaining <= 0 {
 		return 0
@@ -86,7 +108,7 @@ func (s *UserSubscription) IsWindowActivated() bool {
 }
 
 func (s *UserSubscription) HasOneTimeDailyQuota() bool {
-	if s == nil || s.StartsAt.IsZero() || s.ExpiresAt.IsZero() {
+	if s == nil || s.IsUnlimitedExpiry() || s.StartsAt.IsZero() || s.ExpiresAt.IsZero() {
 		return false
 	}
 	return !s.ExpiresAt.After(s.StartsAt.AddDate(0, 0, 1))
@@ -186,7 +208,14 @@ func (s *UserSubscription) automaticWindowStartAt(previous *time.Time, period ti
 
 	anchor := s.windowResetAnchor(*previous)
 	next := anchor.Add(period)
-	if now.Before(next) || !next.Before(s.ExpiresAt) {
+	if now.Before(next) {
+		return time.Time{}, false
+	}
+	if s.IsUnlimitedExpiry() {
+		periods := now.Sub(anchor) / period
+		return anchor.Add(periods * period), true
+	}
+	if !next.Before(s.ExpiresAt) {
 		return time.Time{}, false
 	}
 

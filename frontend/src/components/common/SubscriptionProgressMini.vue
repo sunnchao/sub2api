@@ -65,6 +65,13 @@
               >
                 {{ formatDaysRemaining(subscription.expires_at) }}
               </span>
+              <span
+                v-else
+                data-testid="subscription-progress-no-expiration"
+                class="shrink-0 text-xs text-emerald-600 dark:text-emerald-400"
+              >
+                {{ t('subscriptionProgress.noExpiration') }}
+              </span>
             </div>
 
             <!-- Progress bars or Unlimited badge -->

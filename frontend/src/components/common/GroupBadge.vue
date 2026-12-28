@@ -48,6 +48,7 @@ interface Props {
   /** Allow full group names to wrap in layouts that have room for multiple lines. */
   truncate?: boolean
   daysRemaining?: number | null // 剩余天数（订阅类型时使用）
+  unlimited?: boolean // 是否无限期（永不过期）
   /**
    * 订阅分组默认在右侧 label 展示"订阅"或剩余天数；
    * 开启后订阅分组也改为显示倍率（保留订阅主题色 label，配合可用渠道这类
@@ -61,6 +62,7 @@ const props = withDefaults(defineProps<Props>(), {
   showRate: true,
   truncate: true,
   daysRemaining: null,
+  unlimited: false,
   userRateMultiplier: null,
   peakRateEnabled: false,
   alwaysShowRate: false
@@ -105,8 +107,8 @@ const peakRateTitle = computed(() => {
 // 是否显示右侧标签
 const showLabel = computed(() => {
   if (!props.showRate) return false
-  // 订阅类型：显示天数或"订阅"
-  if (isSubscription.value) return true
+  // 订阅类型或无限期订阅：显示天数 / 永不过期 / "订阅"
+  if (isSubscription.value || props.unlimited) return true
   // 标准类型：显示倍率（包括专属倍率）
   return props.rateMultiplier !== undefined || hasCustomRate.value
 })
@@ -114,6 +116,9 @@ const showLabel = computed(() => {
 // Label text
 const labelText = computed(() => {
   const rateLabel = props.rateMultiplier !== undefined ? `${props.rateMultiplier}x` : ''
+  if (props.unlimited && !props.alwaysShowRate) {
+    return `∞ ${t('admin.users.neverExpires')}`
+  }
   if (isSubscription.value && !props.alwaysShowRate) {
     // 如果有剩余天数，显示天数
     if (props.daysRemaining !== null && props.daysRemaining !== undefined) {

@@ -23,7 +23,7 @@ type SubscriptionSummaryItem struct {
 	MonthlyLimitUSD float64 `json:"monthly_limit_usd,omitempty"`
 	HourlyUsedUSD   float64 `json:"hourly_used_usd,omitempty"`
 	HourlyLimitUSD  float64 `json:"hourly_limit_usd,omitempty"`
-	ExpiresAt       *string `json:"expires_at,omitempty"`
+	ExpiresAt       *string `json:"expires_at"`
 }
 
 // SubscriptionProgressInfo represents subscription with progress info
@@ -171,8 +171,8 @@ func (h *SubscriptionHandler) GetSummary(c *gin.Context) {
 			}
 		}
 
-		// Format expiration time
-		if !sub.ExpiresAt.IsZero() {
+		// Format expiration time (nil for unlimited subscriptions)
+		if !sub.IsUnlimitedExpiry() && !sub.ExpiresAt.IsZero() {
 			formatted := sub.ExpiresAt.Format("2006-01-02T15:04:05Z07:00")
 			item.ExpiresAt = &formatted
 		}

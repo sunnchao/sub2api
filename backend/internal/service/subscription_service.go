@@ -336,6 +336,35 @@ func (s *SubscriptionService) updateExistingSubscriptionTerm(
 			return nil
 		}
 
+		if existingSub.IsUnlimitedExpiry() {
+			if !IsUnlimitedExpiryTime(existingSub.ExpiresAt) {
+				if err := s.userSubRepo.ExtendExpiry(txCtx, existingSub.ID, UnlimitedExpiresAt); err != nil {
+					return fmt.Errorf("extend unlimited subscription: %w", err)
+				}
+			}
+			if err := s.setSubscriptionUnlimitedFlag(txCtx, existingSub.ID, true); err != nil {
+				return fmt.Errorf("persist unlimited subscription marker: %w", err)
+			}
+			if existingSub.Status != SubscriptionStatusActive && existingSub.Status != SubscriptionStatusSuspended {
+				if err := s.userSubRepo.UpdateStatus(txCtx, existingSub.ID, SubscriptionStatusActive); err != nil {
+					return fmt.Errorf("update subscription status: %w", err)
+				}
+			} else if !assignmentSemantics && existingSub.Status != SubscriptionStatusActive {
+				if err := s.userSubRepo.UpdateStatus(txCtx, existingSub.ID, SubscriptionStatusActive); err != nil {
+					return fmt.Errorf("update subscription status: %w", err)
+				}
+			}
+			if assignmentSemantics && strings.TrimSpace(existingSub.Notes) == strings.TrimSpace(notes) {
+				notes = ""
+			}
+			if notes != "" {
+				if err := s.userSubRepo.UpdateNotes(txCtx, existingSub.ID, appendSubscriptionNotes(existingSub.Notes, notes)); err != nil {
+					return fmt.Errorf("update subscription notes: %w", err)
+				}
+			}
+			return nil
+		}
+
 		now := time.Now()
 		if s.now != nil {
 			now = s.now()
@@ -606,8 +635,8 @@ func (s *SubscriptionService) assignSubscriptionWithReuse(ctx context.Context, i
 
 	if sub != nil {
 		now := time.Now()
-		if sub.Status == SubscriptionStatusExpired ||
-			(sub.Status != SubscriptionStatusSuspended && !sub.ExpiresAt.After(now)) {
+		if !sub.IsUnlimitedExpiry() && (sub.Status == SubscriptionStatusExpired ||
+			(sub.Status != SubscriptionStatusSuspended && !sub.ExpiresAt.After(now))) {
 			validityDays := normalizeAssignValidityDays(input.ValidityDays)
 			if err := s.updateExistingSubscriptionTerm(ctx, sub.ID, validityDays, input.Notes, true); err != nil {
 				return nil, false, err
@@ -710,13 +739,21 @@ func (s *SubscriptionService) RestoreSubscription(ctx context.Context, subscript
 
 	restoredStatus := sub.Status
 	now := time.Now()
-	if restoredStatus == SubscriptionStatusActive && !sub.ExpiresAt.After(now) {
+	if restoredStatus == SubscriptionStatusActive && !sub.IsUnlimitedExpiry() && !sub.ExpiresAt.After(now) {
 		restoredStatus = SubscriptionStatusExpired
 	}
 
 	restored, err := s.userSubRepo.Restore(ctx, subscriptionID, restoredStatus)
 	if err != nil {
 		return nil, err
+	}
+	if sub.IsUnlimitedExpiry() {
+		if !IsUnlimitedExpiryTime(restored.ExpiresAt) {
+			_ = s.userSubRepo.ExtendExpiry(ctx, subscriptionID, UnlimitedExpiresAt)
+			restored.ExpiresAt = UnlimitedExpiresAt
+		}
+		_ = s.setSubscriptionUnlimitedFlag(ctx, subscriptionID, true)
+		restored.IsUnlimited = true
 	}
 
 	if err := s.invalidateSubscriptionGroupsCaches(restored.UserID, restored.BoundGroupIDs(), restored.ID); err != nil {
@@ -736,6 +773,36 @@ func (s *SubscriptionService) ExtendSubscription(ctx context.Context, subscripti
 			return ErrSubscriptionNotFound
 		}
 
+		now := time.Now()
+		if s.now != nil {
+			now = s.now()
+		}
+		if sub.IsUnlimitedExpiry() {
+			// Switching an unlimited subscription back to finite validity requires a positive day count.
+			if days < 1 || days > MaxValidityDays {
+				return ErrCannotShortenUnlimited
+			}
+			newExpiresAt := now.AddDate(0, 0, days)
+			if newExpiresAt.After(MaxExpiresAt) {
+				newExpiresAt = MaxExpiresAt
+			}
+			if !newExpiresAt.After(now) {
+				return ErrAdjustWouldExpire
+			}
+			if err := s.userSubRepo.ExtendExpiry(txCtx, subscriptionID, newExpiresAt); err != nil {
+				return err
+			}
+			if err := s.setSubscriptionUnlimitedFlag(txCtx, subscriptionID, false); err != nil {
+				return err
+			}
+			if sub.Status == SubscriptionStatusExpired {
+				if err := s.userSubRepo.UpdateStatus(txCtx, subscriptionID, SubscriptionStatusActive); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+
 		// 限制调整天数范围
 		if days > MaxValidityDays {
 			days = MaxValidityDays
@@ -744,10 +811,6 @@ func (s *SubscriptionService) ExtendSubscription(ctx context.Context, subscripti
 			days = -MaxValidityDays
 		}
 
-		now := time.Now()
-		if s.now != nil {
-			now = s.now()
-		}
 		isExpired := !sub.ExpiresAt.After(now)
 
 		// 如果订阅已过期，不允许负向调整
@@ -775,6 +838,9 @@ func (s *SubscriptionService) ExtendSubscription(ctx context.Context, subscripti
 		}
 
 		if err := s.userSubRepo.ExtendExpiry(txCtx, subscriptionID, newExpiresAt); err != nil {
+			return err
+		}
+		if err := s.setSubscriptionUnlimitedFlag(txCtx, subscriptionID, false); err != nil {
 			return err
 		}
 
@@ -934,7 +1000,7 @@ func normalizeSubscriptionStatus(subs []UserSubscription) {
 	now := time.Now()
 	for i := range subs {
 		sub := &subs[i]
-		if sub.Status == SubscriptionStatusActive && !sub.ExpiresAt.After(now) {
+		if sub.Status == SubscriptionStatusActive && !sub.IsUnlimitedExpiry() && !sub.ExpiresAt.After(now) {
 			sub.Status = SubscriptionStatusExpired
 		}
 	}
@@ -1110,7 +1176,7 @@ func (s *SubscriptionService) ValidateAndCheckLimits(sub *UserSubscription, grou
 	if sub.Status == SubscriptionStatusSuspended {
 		return false, ErrSubscriptionSuspended
 	}
-	if !sub.ExpiresAt.After(now) {
+	if !sub.IsUnlimitedExpiry() && !sub.ExpiresAt.After(now) {
 		return false, ErrSubscriptionExpired
 	}
 	sub.Group = group
@@ -1215,7 +1281,7 @@ type SubscriptionProgress struct {
 	GroupName     string               `json:"group_name"`
 	TemplateID    *int64               `json:"template_id,omitempty"`
 	TemplateName  string               `json:"template_name,omitempty"`
-	ExpiresAt     time.Time            `json:"expires_at"`
+	ExpiresAt     *time.Time           `json:"expires_at"`
 	ExpiresInDays int                  `json:"expires_in_days"`
 	Daily         *UsageWindowProgress `json:"daily,omitempty"`
 	Weekly        *UsageWindowProgress `json:"weekly,omitempty"`
@@ -1279,7 +1345,7 @@ func (s *SubscriptionService) calculateProgress(sub *UserSubscription, group *Gr
 		GroupName:     group.Name,
 		TemplateID:    cloneTemplateInt64Ptr(sub.TemplateID),
 		TemplateName:  sub.TemplateName,
-		ExpiresAt:     sub.ExpiresAt,
+		ExpiresAt:     sub.EffectiveExpiresAtPtr(),
 		ExpiresInDays: sub.DaysRemaining(),
 	}
 

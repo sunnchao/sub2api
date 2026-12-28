@@ -26,24 +26,74 @@
       </div>
 
       <fieldset :disabled="parametersLocked" class="space-y-3 disabled:opacity-70">
-        <div v-if="currentAction === 'extend'">
-          <label for="bulk-subscription-days" class="input-label">
-            {{ t('admin.subscriptions.form.adjustDays') }}
-          </label>
-          <input
-            id="bulk-subscription-days"
-            v-model.number="days"
-            type="number"
-            min="-36500"
-            max="36500"
-            step="1"
-            class="input"
-            :disabled="parametersLocked"
-            :placeholder="t('admin.subscriptions.adjustDaysPlaceholder')"
-            aria-describedby="bulk-subscription-days-hint"
-          />
-          <p id="bulk-subscription-days-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            {{ t('admin.subscriptions.bulk.extendHint') }}
+        <div v-if="currentAction === 'extend'" class="space-y-3">
+          <div>
+            <label class="input-label">{{ t('admin.subscriptions.adjustMode.label') }}</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-test="bulk-extend-mode-days"
+                :disabled="parametersLocked"
+                :class="[
+                  'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
+                  extendMode === 'days'
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                    : 'border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+                ]"
+                @click="extendMode = 'days'"
+              >
+                {{ t('admin.subscriptions.adjustMode.days') }}
+              </button>
+              <button
+                type="button"
+                data-test="bulk-extend-mode-unlimited"
+                :disabled="parametersLocked"
+                :class="[
+                  'rounded-lg border px-3 py-2 text-xs font-medium transition-colors',
+                  extendMode === 'unlimited'
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300'
+                    : 'border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-300 dark:hover:bg-dark-700'
+                ]"
+                @click="extendMode = 'unlimited'"
+              >
+                {{ t('admin.subscriptions.adjustMode.unlimited') }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="extendMode === 'days'" class="space-y-2">
+            <label for="bulk-subscription-days" class="input-label">
+              {{ t('admin.subscriptions.form.adjustDays') }}
+            </label>
+            <input
+              id="bulk-subscription-days"
+              v-model.number="days"
+              type="number"
+              min="-36500"
+              max="36500"
+              step="1"
+              class="input"
+              :disabled="parametersLocked"
+              :placeholder="t('admin.subscriptions.adjustDaysPlaceholder')"
+              aria-describedby="bulk-subscription-days-hint"
+            />
+            <p id="bulk-subscription-days-hint" class="text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.subscriptions.bulk.extendHint') }}
+            </p>
+            <p
+              v-if="hasUnlimitedTarget"
+              data-test="bulk-unlimited-skip-hint"
+              class="rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
+            >
+              {{ t('admin.subscriptions.bulk.unlimitedSkipHint') }}
+            </p>
+          </div>
+          <p
+            v-else
+            data-test="bulk-extend-unlimited-hint"
+            class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-200"
+          >
+            {{ t('admin.subscriptions.bulk.unlimitedHint') }}
           </p>
         </div>
 
@@ -84,8 +134,22 @@
 
       <div v-if="result" aria-live="polite" class="space-y-3">
         <p class="rounded-lg bg-gray-50 p-3 text-sm font-medium text-gray-900 dark:bg-dark-700 dark:text-gray-100">
-          {{ t('admin.subscriptions.bulk.result', { success: result.success_count, failed: result.failed_count }) }}
+          {{
+            (result.skipped_count ?? 0) > 0
+              ? t('admin.subscriptions.bulk.resultWithSkipped', {
+                  success: result.success_count,
+                  skipped: result.skipped_count ?? 0,
+                  failed: result.failed_count
+                })
+              : t('admin.subscriptions.bulk.result', { success: result.success_count, failed: result.failed_count })
+          }}
         </p>
+        <ul v-if="skippedResults.length" class="max-h-40 space-y-2 overflow-y-auto" data-test="bulk-skipped-results">
+          <li v-for="item in skippedResults" :key="item.subscription_id" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+            <p class="break-all font-medium">{{ failedTargetLabel(item.subscription_id) }}</p>
+            <p class="mt-1 break-words">{{ t('admin.subscriptions.bulk.itemSkippedUnlimited') }}</p>
+          </li>
+        </ul>
         <ul v-if="failedResults.length" class="max-h-48 space-y-2 overflow-y-auto">
           <li v-for="item in failedResults" :key="item.subscription_id" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">
             <p class="break-all font-medium">{{ failedTargetLabel(item.subscription_id) }}</p>
@@ -136,23 +200,26 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const quotaWindows = ['daily', 'weekly', 'monthly'] as const
+const extendMode = ref<'days' | 'unlimited'>('days')
 const days = ref<number | string>(30)
 const windows = reactive({ daily: true, weekly: true, monthly: true })
 const submitting = ref(false)
 const requestError = ref('')
 const result = shallowRef<SubscriptionBulkActionResult | null>(null)
 const pendingOperation = shallowRef<BulkSubscriptionOperation | null>(null)
-const targets = ref<{ id: number; email?: string; group?: string; groupId: number }[]>([])
+const targets = ref<{ id: number; email?: string; group?: string; groupId: number; unlimited: boolean }[]>([])
 const submittedAction = ref<SubscriptionBulkAction | null>(null)
 
 const currentAction = computed(() => submittedAction.value ?? props.action)
+const hasUnlimitedTarget = computed(() => targets.value.some(target => target.unlimited))
 const parametersLocked = computed(() => submitting.value || !!pendingOperation.value || !!result.value)
 const canClose = computed(() => !submitting.value)
+const skippedResults = computed(() => result.value?.results.filter(item => item.skipped) ?? [])
 const failedResults = computed(() => result.value?.results.filter(item => !item.success) ?? [])
 const validationError = computed(() => {
   if (targets.value.length === 0) return t('admin.subscriptions.bulk.selectionRequired')
   if (targets.value.length > 100) return t('admin.subscriptions.bulk.selectionLimit')
-  if (currentAction.value === 'extend') {
+  if (currentAction.value === 'extend' && extendMode.value === 'days') {
     const value = Number(days.value)
     if (!Number.isInteger(value) || value === 0 || Math.abs(value) > 36500) {
       return t('admin.subscriptions.bulk.invalidDays')
@@ -170,7 +237,8 @@ watch(() => props.subscriptions, subscriptions => {
     id: subscription.id,
     email: subscription.user?.email,
     group: subscription.group?.name,
-    groupId: subscription.group_id
+    groupId: subscription.group_id,
+    unlimited: subscription.expires_at === null
   }))
 }, { immediate: true })
 
@@ -191,7 +259,10 @@ async function submit() {
       subscription_ids: targets.value.map(subscription => subscription.id),
       action: props.action
     }
-    if (request.action === 'extend') request.days = Number(days.value)
+    if (request.action === 'extend') {
+      if (extendMode.value === 'unlimited') request.unlimited = true
+      else request.days = Number(days.value)
+    }
     if (request.action === 'reset_quota') Object.assign(request, { ...windows })
     pendingOperation.value = prepareBulkSubscriptionOperation(request)
     submittedAction.value = request.action

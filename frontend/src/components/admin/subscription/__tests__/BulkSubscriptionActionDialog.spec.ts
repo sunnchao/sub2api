@@ -12,14 +12,16 @@ vi.mock('vue-i18n', () => ({
   })
 }))
 
-function subscription(id: number): UserSubscription {
+function subscription(id: number, overrides: Partial<UserSubscription> = {}): UserSubscription {
   return {
     id,
     user_id: id,
     group_id: 8,
     status: 'active',
+    expires_at: '2027-01-30T00:00:00Z',
     user: { email: `user${id}@example.com` },
-    group: { name: 'Subscription group' }
+    group: { name: 'Subscription group' },
+    ...overrides
   } as UserSubscription
 }
 
@@ -218,5 +220,34 @@ describe('BulkSubscriptionActionDialog', () => {
     }
     expect(bulkAction.mock.calls[1]).toEqual(bulkAction.mock.calls[0])
     expect(bulkAction.mock.calls[2]).toEqual(bulkAction.mock.calls[0])
+  })
+
+  it('switches bulk extend to unlimited mode and submits unlimited without days', async () => {
+    const wrapper = mountDialog('extend', [subscription(1), subscription(2)])
+    await wrapper.get('[data-test="bulk-extend-mode-unlimited"]').trigger('click')
+    expect(wrapper.find('input[type="number"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="bulk-extend-unlimited-hint"]').text()).toContain('admin.subscriptions.bulk.unlimitedHint')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(bulkAction).toHaveBeenCalledWith({ subscription_ids: [1, 2], action: 'extend', unlimited: true }, expect.any(String))
+  })
+
+  it('warns and displays skipped unlimited subscriptions during mixed day adjustments', async () => {
+    const mixedResult: SubscriptionBulkActionResult = {
+      success_count: 1,
+      skipped_count: 1,
+      failed_count: 0,
+      results: [
+        { subscription_id: 1, success: true },
+        { subscription_id: 2, success: true, skipped: true, message: 'already unlimited' }
+      ]
+    }
+    bulkAction.mockResolvedValueOnce(mixedResult)
+    const wrapper = mountDialog('extend', [subscription(1), subscription(2, { expires_at: null })])
+    expect(wrapper.get('[data-test="bulk-unlimited-skip-hint"]').text()).toContain('admin.subscriptions.bulk.unlimitedSkipHint')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.subscriptions.bulk.resultWithSkipped')
+    expect(wrapper.get('[data-test="bulk-skipped-results"]').text()).toContain('admin.subscriptions.bulk.itemSkippedUnlimited')
   })
 })

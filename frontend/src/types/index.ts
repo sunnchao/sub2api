@@ -2300,7 +2300,7 @@ export interface SubscriptionProgress {
   group_name: string
   template_id?: number
   template_name?: string
-  expires_at: string
+  expires_at: string | null
   expires_in_days: number
   // Inactive and reset windows are omitted from the response.
   daily?: UsageWindowProgress
@@ -2342,7 +2342,8 @@ export interface UpdateSubscriptionLimitsRequest {
 }
 
 export interface ExtendSubscriptionRequest {
-  days: number
+  days?: number
+  unlimited?: boolean
 }
 
 // ==================== Query Parameters ====================

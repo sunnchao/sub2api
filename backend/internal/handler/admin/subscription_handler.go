@@ -62,9 +62,10 @@ type BulkAssignSubscriptionRequest struct {
 	Notes        string  `json:"notes"`
 }
 
-// AdjustSubscriptionRequest represents adjust subscription request (extend or shorten)
+// AdjustSubscriptionRequest represents adjust subscription request (extend, shorten, or set unlimited)
 type AdjustSubscriptionRequest struct {
-	Days int `json:"days" binding:"required,min=-36500,max=36500"` // negative to shorten, positive to extend
+	Days      int  `json:"days"`
+	Unlimited bool `json:"unlimited,omitempty"`
 }
 
 // List handles listing all subscriptions with pagination and filters
@@ -251,7 +252,7 @@ func (h *SubscriptionHandler) BulkAction(c *gin.Context) {
 	})
 }
 
-// Extend handles adjusting a subscription (extend or shorten)
+// Extend handles adjusting a subscription (extend, shorten, or set unlimited)
 // POST /api/v1/admin/subscriptions/:id/extend
 func (h *SubscriptionHandler) Extend(c *gin.Context) {
 	subscriptionID, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -265,6 +266,15 @@ func (h *SubscriptionHandler) Extend(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
+	if req.Unlimited {
+		if req.Days != 0 {
+			response.BadRequest(c, "Invalid request: days must not be set when unlimited is true")
+			return
+		}
+	} else if req.Days == 0 || req.Days < -service.MaxValidityDays || req.Days > service.MaxValidityDays {
+		response.BadRequest(c, "Invalid request: days must be nonzero and between -36500 and 36500")
+		return
+	}
 
 	idempotencyPayload := struct {
 		SubscriptionID int64                     `json:"subscription_id"`
@@ -274,7 +284,15 @@ func (h *SubscriptionHandler) Extend(c *gin.Context) {
 		Body:           req,
 	}
 	executeAdminIdempotentJSONWithResponse(c, "admin.subscriptions.extend", idempotencyPayload, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
-		subscription, execErr := h.subscriptionService.ExtendSubscription(ctx, subscriptionID, req.Days)
+		var (
+			subscription *service.UserSubscription
+			execErr      error
+		)
+		if req.Unlimited {
+			subscription, execErr = h.subscriptionService.SetSubscriptionUnlimited(ctx, subscriptionID)
+		} else {
+			subscription, execErr = h.subscriptionService.ExtendSubscription(ctx, subscriptionID, req.Days)
+		}
 		if execErr != nil {
 			return nil, execErr
 		}

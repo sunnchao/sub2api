@@ -813,6 +813,9 @@ func (s *RedeemService) reduceOrCancelSubscription(ctx context.Context, userID, 
 }
 
 func (s *RedeemService) applySubscriptionReduction(ctx context.Context, sub *UserSubscription, reduceDays int, code string) error {
+	if sub != nil && sub.IsUnlimitedExpiry() {
+		return ErrCannotReduceUnlimitedSubscription
+	}
 	now := time.Now()
 	if s.subscriptionService.now != nil {
 		now = s.subscriptionService.now()

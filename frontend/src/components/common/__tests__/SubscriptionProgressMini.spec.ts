@@ -75,4 +75,16 @@ describe('subscription expiry calendar labels', () => {
     expect(text).toContain('Claude Sub')
     expect(text).toContain('+2')
   })
+
+  it('renders noExpiration label when expires_at is null', async () => {
+    store.activeSubscriptions = [{
+      id: 4,
+      group_id: 1,
+      expires_at: null,
+      group: { name: 'Lifetime Plan' },
+    }]
+    const w = mount(SubscriptionProgressMini, { global: { stubs: { Icon: true, RouterLink: true } } })
+    await w.get('button').trigger('click')
+    expect(w.get('[data-testid="subscription-progress-no-expiration"]').text()).toBe('subscriptionProgress.noExpiration')
+  })
 })

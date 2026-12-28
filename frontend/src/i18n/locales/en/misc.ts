@@ -10,6 +10,7 @@ export default {
     monthly: 'Monthly',
     hourly: 'Every {hours}h',
     daysRemaining: '{days} days left',
+    noExpiration: 'No expiration',
     expired: 'Expired',
     expiresToday: 'Expires today',
     expiresTomorrow: 'Expires tomorrow',

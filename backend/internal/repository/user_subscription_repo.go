@@ -28,10 +28,15 @@ func (r *userSubscriptionRepository) Create(ctx context.Context, sub *service.Us
 	}
 
 	client := clientFromContext(ctx, r.client)
+	expiresAt := sub.ExpiresAt
+	isUnlimited := sub.IsUnlimitedExpiry()
+	if isUnlimited {
+		expiresAt = service.UnlimitedExpiresAt
+	}
 	builder := client.UserSubscription.Create().
 		SetUserID(sub.UserID).
 		SetGroupID(sub.GroupID).
-		SetExpiresAt(sub.ExpiresAt).
+		SetExpiresAt(expiresAt).
 		SetNillableDailyWindowStart(sub.DailyWindowStart).
 		SetNillableWeeklyWindowStart(sub.WeeklyWindowStart).
 		SetNillableMonthlyWindowStart(sub.MonthlyWindowStart).
@@ -59,6 +64,11 @@ func (r *userSubscriptionRepository) Create(ctx context.Context, sub *service.Us
 	created, err := builder.Save(ctx)
 	if err == nil {
 		applyUserSubscriptionEntityToService(sub, created)
+		if isUnlimited {
+			sub.IsUnlimited = true
+			sub.ExpiresAt = service.UnlimitedExpiresAt
+			_ = r.SetSubscriptionUnlimited(ctx, created.ID, true)
+		}
 	}
 	return translatePersistenceError(err, nil, service.ErrSubscriptionAlreadyExists)
 }
@@ -77,6 +87,7 @@ func (r *userSubscriptionRepository) GetByID(ctx context.Context, id int64) (*se
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
 	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
+	_ = r.attachSubscriptionUnlimitedSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -92,6 +103,7 @@ func (r *userSubscriptionRepository) GetByIDForUpdate(ctx context.Context, id in
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
 	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
+	_ = r.attachSubscriptionUnlimitedSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -110,6 +122,7 @@ func (r *userSubscriptionRepository) GetByIDIncludeDeleted(ctx context.Context, 
 	out := userSubscriptionEntityToServicePreserveStatus(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
 	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
+	_ = r.attachSubscriptionUnlimitedSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -131,6 +144,7 @@ func (r *userSubscriptionRepository) GetByUserIDAndGroupID(ctx context.Context, 
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
 	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
+	_ = r.attachSubscriptionUnlimitedSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -161,6 +175,7 @@ func (r *userSubscriptionRepository) GetActiveByUserIDAndGroupID(ctx context.Con
 	out := userSubscriptionEntityToService(m)
 	_ = r.attachSubscriptionSnapshotSingle(ctx, client, out)
 	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
+	_ = r.attachSubscriptionUnlimitedSingle(ctx, client, out)
 	return out, nil
 }
 
@@ -170,11 +185,16 @@ func (r *userSubscriptionRepository) Update(ctx context.Context, sub *service.Us
 	}
 
 	client := clientFromContext(ctx, r.client)
+	expiresAt := sub.ExpiresAt
+	isUnlimited := sub.IsUnlimitedExpiry()
+	if isUnlimited {
+		expiresAt = service.UnlimitedExpiresAt
+	}
 	builder := client.UserSubscription.UpdateOneID(sub.ID).
 		SetUserID(sub.UserID).
 		SetGroupID(sub.GroupID).
 		SetStartsAt(sub.StartsAt).
-		SetExpiresAt(sub.ExpiresAt).
+		SetExpiresAt(expiresAt).
 		SetStatus(sub.Status).
 		SetNillableDailyWindowStart(sub.DailyWindowStart).
 		SetNillableWeeklyWindowStart(sub.WeeklyWindowStart).
@@ -191,6 +211,11 @@ func (r *userSubscriptionRepository) Update(ctx context.Context, sub *service.Us
 	updated, err := builder.Save(ctx)
 	if err == nil {
 		applyUserSubscriptionEntityToService(sub, updated)
+		sub.IsUnlimited = isUnlimited
+		if isUnlimited {
+			sub.ExpiresAt = service.UnlimitedExpiresAt
+		}
+		_ = r.SetSubscriptionUnlimited(ctx, sub.ID, isUnlimited)
 		return nil
 	}
 	return translatePersistenceError(err, service.ErrSubscriptionNotFound, service.ErrSubscriptionAlreadyExists)
@@ -230,6 +255,7 @@ func (r *userSubscriptionRepository) ListByUserID(ctx context.Context, userID in
 	out := userSubscriptionEntitiesToService(subs)
 	_ = r.attachSubscriptionSnapshots(ctx, client, out)
 	_ = r.attachSubscriptionGroups(ctx, client, out)
+	_ = r.attachSubscriptionUnlimited(ctx, client, out)
 	return out, nil
 }
 
@@ -250,6 +276,7 @@ func (r *userSubscriptionRepository) ListActiveByUserID(ctx context.Context, use
 	out := userSubscriptionEntitiesToService(subs)
 	_ = r.attachSubscriptionSnapshots(ctx, client, out)
 	_ = r.attachSubscriptionGroups(ctx, client, out)
+	_ = r.attachSubscriptionUnlimited(ctx, client, out)
 	return out, nil
 }
 
@@ -281,6 +308,7 @@ func (r *userSubscriptionRepository) ListByGroupID(ctx context.Context, groupID 
 	out := userSubscriptionEntitiesToService(subs)
 	_ = r.attachSubscriptionSnapshots(ctx, client, out)
 	_ = r.attachSubscriptionGroups(ctx, client, out)
+	_ = r.attachSubscriptionUnlimited(ctx, client, out)
 	return out, paginationResultFromTotal(int64(total), params), nil
 }
 
@@ -390,6 +418,7 @@ func (r *userSubscriptionRepository) List(ctx context.Context, params pagination
 	}
 	_ = r.attachSubscriptionSnapshots(ctx, client, result)
 	_ = r.attachSubscriptionGroups(ctx, client, result)
+	_ = r.attachSubscriptionUnlimited(ctx, client, result)
 
 	return result, paginationResultFromTotal(int64(total), params), nil
 }
@@ -765,6 +794,7 @@ func userSubscriptionEntityToServiceWithStatusMapping(m *dbent.UserSubscription,
 		GroupID:            m.GroupID,
 		StartsAt:           m.StartsAt,
 		ExpiresAt:          m.ExpiresAt,
+		IsUnlimited:        service.IsUnlimitedExpiryTime(m.ExpiresAt),
 		Status:             status,
 		DailyWindowStart:   m.DailyWindowStart,
 		WeeklyWindowStart:  m.WeeklyWindowStart,

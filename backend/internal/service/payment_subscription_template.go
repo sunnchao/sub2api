@@ -232,7 +232,7 @@ func (s *PaymentService) validateSubOrderGroupAndTarget(ctx context.Context, req
 		if err != nil || targetSub == nil {
 			return ErrInvalidTargetSubscription
 		}
-		if targetSub.UserID != req.UserID {
+		if targetSub.UserID != req.UserID || targetSub.IsUnlimitedExpiry() {
 			return ErrInvalidTargetSubscription
 		}
 		if planTemplateID != nil && *planTemplateID > 0 {
@@ -363,7 +363,7 @@ func (s *PaymentService) enrichSubscriptionPurchaseNotificationVariables(ctx con
 		}
 	}
 	if sub, err := s.resolveOrderRefundSubscription(ctx, o); err == nil && sub != nil {
-		variables["expiry_time"] = sub.ExpiresAt.Format("2006-01-02 15:04")
+		variables["expiry_time"] = formatSubscriptionNotificationExpiry(sub)
 		if planTitle == "" {
 			planTitle = strings.TrimSpace(sub.TemplateName)
 		}
@@ -375,4 +375,14 @@ func (s *PaymentService) enrichSubscriptionPurchaseNotificationVariables(ctx con
 		planTitle = "Subscription"
 	}
 	variables["subscription_plan"] = planTitle
+}
+
+func formatSubscriptionNotificationExpiry(sub *UserSubscription) string {
+	if sub == nil {
+		return ""
+	}
+	if sub.IsUnlimitedExpiry() {
+		return "永不过期"
+	}
+	return sub.ExpiresAt.Format("2006-01-02 15:04")
 }

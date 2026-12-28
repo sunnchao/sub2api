@@ -10,6 +10,7 @@ export default {
     monthly: '每月',
     hourly: '每 {hours} 小时',
     daysRemaining: '剩余 {days} 天',
+    noExpiration: '无到期时间',
     expired: '已过期',
     expiresToday: '今天到期',
     expiresTomorrow: '明天到期',

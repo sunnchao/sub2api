@@ -961,7 +961,7 @@ func userSubscriptionFromServiceBase(sub *service.UserSubscription) UserSubscrip
 		UserID:             sub.UserID,
 		GroupID:            sub.GroupID,
 		StartsAt:           sub.StartsAt,
-		ExpiresAt:          sub.ExpiresAt,
+		ExpiresAt:          sub.EffectiveExpiresAtPtr(),
 		Status:             sub.Status,
 		DailyWindowStart:   sub.DailyWindowStart,
 		WeeklyWindowStart:  sub.WeeklyWindowStart,

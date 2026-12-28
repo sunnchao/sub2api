@@ -53,6 +53,7 @@ func (r *userSubscriptionRepository) ListActiveByUserIDAndGroupID(ctx context.Co
 		return nil, err
 	}
 	_ = r.attachSubscriptionGroups(ctx, client, out)
+	_ = r.attachSubscriptionUnlimited(ctx, client, out)
 	return out, nil
 }
 
@@ -84,6 +85,7 @@ func (r *userSubscriptionRepository) ListActiveByUserIDAndTemplateID(ctx context
 		return nil, err
 	}
 	_ = r.attachSubscriptionGroups(ctx, client, out)
+	_ = r.attachSubscriptionUnlimited(ctx, client, out)
 	return out, nil
 }
 
@@ -113,6 +115,7 @@ func (r *userSubscriptionRepository) FindLatestByUserIDAndTemplateID(ctx context
 		return nil, err
 	}
 	_ = r.attachSubscriptionGroupsSingle(ctx, client, out)
+	_ = r.attachSubscriptionUnlimitedSingle(ctx, client, out)
 	return out, nil
 }
 

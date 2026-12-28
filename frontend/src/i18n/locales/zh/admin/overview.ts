@@ -597,6 +597,7 @@ export default {
       exclusiveLabel: '专属',
       publicLabel: '公开',
       daysRemaining: '{days}天',
+      neverExpires: '永不过期',
       expired: '已过期',
       disable: '禁用',
       enable: '启用',

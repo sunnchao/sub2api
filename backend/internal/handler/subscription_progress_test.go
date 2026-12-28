@@ -133,4 +133,37 @@ func TestSubscriptionProgressUsesCurrentWindows(t *testing.T) {
 		require.Nil(t, progress.Daily)
 		require.Zero(t, repo.lookups)
 	})
+
+	t.Run("unlimited subscription returns null expires_at in summary and progress", func(t *testing.T) {
+		unlim := original
+		unlim.ID = 99
+		unlim.ExpiresAt = service.UnlimitedExpiresAt
+		unlim.IsUnlimited = true
+		unlimRepo := &progressSnapshotRepo{rows: []service.UserSubscription{unlim}}
+		unlimSvc := service.NewSubscriptionService(progressGroupRepo{group: group}, unlimRepo, nil, nil, nil)
+		t.Cleanup(unlimSvc.Stop)
+
+		recSum := httptest.NewRecorder()
+		cSum, _ := gin.CreateTestContext(recSum)
+		cSum.Request = httptest.NewRequest(http.MethodGet, "/api/v1/subscriptions/summary", nil)
+		cSum.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 23})
+		NewSubscriptionHandler(unlimSvc).GetSummary(cSum)
+		require.Equal(t, http.StatusOK, recSum.Code)
+		require.Contains(t, recSum.Body.String(), `"expires_at":null`)
+
+		recProg := httptest.NewRecorder()
+		cProg, _ := gin.CreateTestContext(recProg)
+		cProg.Request = httptest.NewRequest(http.MethodGet, "/api/v1/subscriptions/progress", nil)
+		cProg.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 23})
+		NewSubscriptionHandler(unlimSvc).GetProgress(cProg)
+		require.Equal(t, http.StatusOK, recProg.Code)
+		var progResp struct {
+			Data []SubscriptionProgressInfo `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(recProg.Body.Bytes(), &progResp))
+		require.Len(t, progResp.Data, 1)
+		require.Nil(t, progResp.Data[0].Subscription.ExpiresAt)
+		require.Nil(t, progResp.Data[0].Progress.ExpiresAt)
+		require.Zero(t, progResp.Data[0].Progress.ExpiresInDays)
+	})
 }

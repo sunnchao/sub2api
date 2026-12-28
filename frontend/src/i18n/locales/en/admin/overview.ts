@@ -619,6 +619,7 @@ export default {
       exclusiveLabel: 'exclusive',
       publicLabel: 'public',
       daysRemaining: '{days}d',
+      neverExpires: 'Never',
       expired: 'Expired',
       disable: 'Disable',
       enable: 'Enable',

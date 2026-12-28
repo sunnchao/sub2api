@@ -21,6 +21,7 @@ export interface SubscriptionBulkActionRequest {
   subscription_ids: number[]
   action: SubscriptionBulkAction
   days?: number
+  unlimited?: boolean
   daily?: boolean
   weekly?: boolean
   monthly?: boolean
@@ -28,8 +29,15 @@ export interface SubscriptionBulkActionRequest {
 
 export interface SubscriptionBulkActionResult {
   success_count: number
+  skipped_count?: number
   failed_count: number
-  results: Array<{ subscription_id: number; success: boolean; error?: string }>
+  results: Array<{
+    subscription_id: number
+    success: boolean
+    skipped?: boolean
+    message?: string
+    error?: string
+  }>
 }
 
 export interface BulkAssignSubscriptionResult {
