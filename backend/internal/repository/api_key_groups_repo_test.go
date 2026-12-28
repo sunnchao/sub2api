@@ -144,4 +144,15 @@ func TestAPIKeyGroupsRepositoryLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, gC, *unchanged.GroupID)
 	require.Equal(t, []int64{gC, gB}, unchanged.GroupIDs)
+
+	// DeleteWithAudit tombstones the key and clears api_key_groups rows.
+	require.NoError(t, repo.DeleteWithAudit(ctx, key.ID))
+	_, err = repo.GetByID(ctx, key.ID)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	countAfterDeleteC, err := repo.CountByGroupID(ctx, gC)
+	require.NoError(t, err)
+	require.Zero(t, countAfterDeleteC)
+	countAfterDeleteB, err := repo.CountByGroupID(ctx, gB)
+	require.NoError(t, err)
+	require.Zero(t, countAfterDeleteB)
 }

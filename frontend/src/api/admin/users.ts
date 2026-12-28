@@ -5,7 +5,7 @@
 
 import { apiClient } from '../client'
 import { listPlatformIds } from '@/constants/platformCatalog'
-import type { AccountPlatform, AdminUser, UpdateUserRequest, PaginatedResponse, ApiKey } from '@/types'
+import type { AccountPlatform, AdminUser, UpdateUserRequest, PaginatedResponse, ApiKey, CreateApiKeyRequest } from '@/types'
 
 export interface AdminBindAuthIdentityChannelRequest {
   channel: string
@@ -246,10 +246,39 @@ export async function toggleStatus(id: number, status: 'active' | 'disabled'): P
 /**
  * Get user's API keys
  * @param id - User ID
+ * @param page - Page number (default: 1)
+ * @param pageSize - Items per page (default: 100)
  * @returns List of user's API keys
  */
-export async function getUserApiKeys(id: number): Promise<PaginatedResponse<ApiKey>> {
-  const { data } = await apiClient.get<PaginatedResponse<ApiKey>>(`/admin/users/${id}/api-keys`)
+export async function getUserApiKeys(
+  id: number,
+  page: number = 1,
+  pageSize: number = 100
+): Promise<PaginatedResponse<ApiKey>> {
+  const { data } = await apiClient.get<PaginatedResponse<ApiKey>>(`/admin/users/${id}/api-keys`, {
+    params: { page, page_size: pageSize }
+  })
+  return data
+}
+
+export interface AdminCreateUserApiKeyRequest extends CreateApiKeyRequest {
+  expires_at?: string | null
+}
+
+/**
+ * Create an API key for a specific user as an administrator
+ * @param userId - Target user ID
+ * @param payload - Creation parameters
+ * @param idempotencyKey - Optional Idempotency-Key header value
+ * @returns Created API key (contains plaintext key)
+ */
+export async function createUserApiKey(
+  userId: number,
+  payload: AdminCreateUserApiKeyRequest,
+  idempotencyKey?: string
+): Promise<ApiKey> {
+  const config = idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined
+  const { data } = await apiClient.post<ApiKey>(`/admin/users/${userId}/api-keys`, payload, config)
   return data
 }
 
@@ -443,6 +472,7 @@ export const usersAPI = {
   batchDisable,
   toggleStatus,
   getUserApiKeys,
+  createUserApiKey,
   getUserUsageStats,
   getUserBalanceHistory,
   replaceGroup,

@@ -418,3 +418,62 @@ func TestScopedAdminRegisteredRoutesExcludeForkOnlyEndpoints(t *testing.T) {
 		require.True(t, paths[path], path)
 	}
 }
+
+func TestScopedAdminUserAPIKeyManagementRoutesRemainClosedToRestrictedKeys(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	restrictedPolicy := adminaccess.Policy{
+		GlobalPermissions: []string{"users.read", "users.quotas.write", "groups.read"},
+	}
+	fullAccessPolicy := adminaccess.Policy{FullAccess: true}
+
+	for _, tc := range []struct {
+		name   string
+		policy adminaccess.Policy
+		full   bool
+	}{
+		{name: "restricted key denied", policy: restrictedPolicy, full: false},
+		{name: "full access key allowed through route gate", policy: fullAccessPolicy, full: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := service.NewSettingService(nil, nil)
+			settings.SetScopedAdminKeyRepository(&scopedRouteKeys{})
+			key, _, err := settings.CreateScopedAdminKey(context.Background(), service.ScopedAdminKeyInput{
+				Name:              tc.name,
+				Enabled:           true,
+				Policy:            tc.policy,
+				ConfirmFullAccess: tc.full,
+			}, 9)
+			require.NoError(t, err)
+			users := service.NewUserService(&scopedRouteUsers{}, nil, nil, nil)
+			auth := middleware.NewAdminAuthMiddleware(nil, users, settings, nil)
+			r := gin.New()
+			RegisterAdminRoutes(
+				r.Group("/api/v1"),
+				&handler.Handlers{Admin: &handler.AdminHandlers{APIKey: adminhandler.NewAdminAPIKeyHandler(nil)}},
+				auth,
+				middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }),
+				middleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() }),
+				nil,
+				nil,
+			)
+
+			for _, reqSpec := range []struct{ method, path, body string }{
+				{"POST", "/api/v1/admin/users/1/api-keys", `{"name":"k"}`},
+				{"PUT", "/api/v1/admin/api-keys/1", `{"status":"inactive"}`},
+				{"DELETE", "/api/v1/admin/api-keys/1", ""},
+			} {
+				req := httptest.NewRequest(reqSpec.method, reqSpec.path, strings.NewReader(reqSpec.body))
+				req.Header.Set("x-api-key", key)
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				if tc.full {
+					require.NotEqual(t, 403, w.Code, reqSpec.method+" "+reqSpec.path+": "+w.Body.String())
+					require.Contains(t, w.Body.String(), "API_KEY_SERVICE_UNAVAILABLE")
+				} else {
+					require.Equal(t, 403, w.Code, reqSpec.method+" "+reqSpec.path+": "+w.Body.String())
+				}
+			}
+		})
+	}
+}

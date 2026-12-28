@@ -151,6 +151,22 @@ func TestRedactAuditBody_Empty(t *testing.T) {
 	}
 }
 
+func TestRedactAuditBody_AdminCreateUserAPIKeyRedactsCustomKey(t *testing.T) {
+	raw := []byte(`{"name":"ops-key","group_ids":[1,2],"custom_key":"sk-custom-secret-1234567890","quota":50}`)
+	out := RedactAuditBody(raw, "application/json")
+	if strings.Contains(out, "sk-custom-secret-1234567890") {
+		t.Fatalf("redacted body leaked custom_key: %s", out)
+	}
+	if !strings.Contains(out, `"custom_key":"***"`) {
+		t.Fatalf("expected custom_key to be redacted to ***, got: %s", out)
+	}
+	for _, keep := range []string{`"name":"ops-key"`, `"group_ids":[1,2]`, `"quota":50`} {
+		if !strings.Contains(out, keep) {
+			t.Fatalf("expected non-secret field %s to be preserved: %s", keep, out)
+		}
+	}
+}
+
 func TestSessionBindingHash(t *testing.T) {
 	a := &SessionBinding{IP: "1.2.3.4", UserAgent: "Mozilla/5.0"}
 	b := &SessionBinding{IP: "1.2.3.4", UserAgent: "Mozilla/5.0"}

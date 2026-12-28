@@ -409,10 +409,17 @@ func (r *apiKeyRepository) DeleteWithAudit(ctx context.Context, id int64) error 
 }
 
 func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.Client, id int64, tombstoneKey string) error {
-	res, err := exec.ExecContext(ctx, `
+	query := `
 		UPDATE api_keys
 		SET key = $1, deleted_at = NOW(), updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL`, tombstoneKey, id)
+		WHERE id = $2 AND deleted_at IS NULL`
+	if exec.Driver().Dialect() != dialect.Postgres {
+		query = `
+		UPDATE api_keys
+		SET key = ?, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND deleted_at IS NULL`
+	}
+	res, err := exec.ExecContext(ctx, query, tombstoneKey, id)
 	if err != nil {
 		return err
 	}
@@ -433,7 +440,7 @@ func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.
 		}
 		return service.ErrAPIKeyNotFound
 	}
-	return nil
+	return syncAPIKeyGroups(ctx, exec, id, nil)
 }
 
 func (r *apiKeyRepository) groupFilterPredicate(ctx context.Context, groupID int64) (predicate.APIKey, error) {

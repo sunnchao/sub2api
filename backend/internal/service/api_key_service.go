@@ -38,6 +38,7 @@ var (
 	// an existing key, so callers cannot probe which keys exist.
 	ErrAPIKeyUnavailable    = infraerrors.BadRequest("API_KEY_UNAVAILABLE", "unable to use this key, please choose another")
 	ErrAPIKeyTooShort       = infraerrors.BadRequest("API_KEY_TOO_SHORT", "api key must be at least 16 characters")
+	ErrAPIKeyTooLong        = infraerrors.BadRequest("API_KEY_TOO_LONG", "api key must not exceed 128 characters")
 	ErrAPIKeyInvalidChars   = infraerrors.BadRequest("API_KEY_INVALID_CHARS", "api key can only contain letters, numbers, underscores, and hyphens")
 	ErrAPIKeyRateLimited    = infraerrors.TooManyRequests("API_KEY_RATE_LIMITED", "too many failed attempts, please try again later")
 	ErrAPIKeyCreateLimited  = infraerrors.TooManyRequests("API_KEY_CREATE_RATE_LIMITED", "too many api keys created recently, please try again later")
@@ -417,6 +418,9 @@ func (s *APIKeyService) ValidateCustomKey(key string) error {
 	// 检查长度
 	if len(key) < 16 {
 		return ErrAPIKeyTooShort
+	}
+	if len(key) > MaxAPIKeyCredentialBytes {
+		return ErrAPIKeyTooLong
 	}
 
 	// 检查字符：只允许字母、数字、下划线、连字符

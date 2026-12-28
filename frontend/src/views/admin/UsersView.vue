@@ -792,7 +792,7 @@
       @close="closePlatformQuotaModal"
       @success="loadUsers"
     />
-    <UserApiKeysModal :show="showApiKeysModal" :user="viewingUser" @close="closeApiKeysModal" />
+    <UserApiKeysModal :show="showApiKeysModal" :user="viewingUser" @close="closeApiKeysModal" @updated="handleApiKeysUserUpdated" />
     <UserAllowedGroupsModal :show="showAllowedGroupsModal" :user="allowedGroupsUser" @close="closeAllowedGroupsModal" @success="loadUsers" />
     <UserBalanceModal :show="showBalanceModal" :user="balanceUser" :operation="balanceOperation" @close="closeBalanceModal" @success="loadUsers" />
     <UserBalanceHistoryModal :show="showBalanceHistoryModal" :user="balanceHistoryUser" @close="closeBalanceHistoryModal" @deposit="handleDepositFromHistory" @withdraw="handleWithdrawFromHistory" />
@@ -1748,6 +1748,17 @@ const handleViewApiKeys = (user: AdminUser) => {
 const closeApiKeysModal = () => {
   showApiKeysModal.value = false
   viewingUser.value = null
+}
+
+const handleApiKeysUserUpdated = async () => {
+  const targetUserId = viewingUser.value?.id
+  await loadUsers()
+  if (targetUserId !== undefined && viewingUser.value?.id === targetUserId) {
+    const updated = users.value.find((u) => u.id === targetUserId)
+    if (updated) {
+      viewingUser.value = updated
+    }
+  }
 }
 
 const handleAllowedGroups = (user: AdminUser) => {
