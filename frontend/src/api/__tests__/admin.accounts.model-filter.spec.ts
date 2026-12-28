@@ -11,21 +11,26 @@ describe('admin account model filters', () => {
     get.mockResolvedValue({ data: { items: [], total: 0, page: 1, page_size: 20, pages: 0 } })
   })
 
-  it('sends model on the paginated list request', async () => {
-    await list(2, 50, { model: 'claude-opus', platform: 'anthropic' })
+  it('sends trimmed model on the paginated list request and omits blank model', async () => {
+    await list(2, 50, { model: '  claude-opus-4-6  ', platform: 'anthropic' })
+    await list(1, 20, { model: '   ', platform: 'anthropic' })
 
-    expect(get).toHaveBeenCalledWith('/admin/accounts', {
-      params: { page: 2, page_size: 50, model: 'claude-opus', platform: 'anthropic' },
+    expect(get).toHaveBeenNthCalledWith(1, '/admin/accounts', {
+      params: { page: 2, page_size: 50, model: 'claude-opus-4-6', platform: 'anthropic' },
+      signal: undefined
+    })
+    expect(get).toHaveBeenNthCalledWith(2, '/admin/accounts', {
+      params: { page: 1, page_size: 20, platform: 'anthropic' },
       signal: undefined
     })
   })
 
-  it('sends model on ETag and upstream billing refresh requests', async () => {
+  it('sends trimmed model on ETag and upstream billing refresh requests', async () => {
     get.mockResolvedValueOnce({ status: 200, data: { items: [], total: 0, page: 1, page_size: 20, pages: 0 }, headers: {} })
-    await listWithEtag(1, 20, { model: 'gpt-5.4' }, { etag: '"abc"' })
+    await listWithEtag(1, 20, { model: '  gpt-5.4  ' }, { etag: '"abc"' })
 
     get.mockResolvedValueOnce({ status: 200, data: { items: [], total: 0, page: 1, page_size: 20 }, headers: {} })
-    await getUpstreamBillingRatesWithEtag(1, 20, { model: 'gpt-5.4' }, { etag: '"def"' })
+    await getUpstreamBillingRatesWithEtag(1, 20, { model: '  gpt-5.4  ' }, { etag: '"def"' })
 
     expect(get).toHaveBeenNthCalledWith(1, '/admin/accounts', expect.objectContaining({
       params: expect.objectContaining({ model: 'gpt-5.4' }),
@@ -37,13 +42,18 @@ describe('admin account model filters', () => {
     }))
   })
 
-  it('sends model when exporting the current filtered result', async () => {
+  it('sends trimmed model when exporting the current filtered result and omits blank model', async () => {
+    get.mockResolvedValueOnce({ data: { type: 'sub2api-data', version: 1, exported_at: '', data: {} } })
     get.mockResolvedValueOnce({ data: { type: 'sub2api-data', version: 1, exported_at: '', data: {} } })
 
-    await exportData({ filters: { model: 'gemini-3.8-flash', search: 'prod' } })
+    await exportData({ filters: { model: '  gemini-3.8-flash  ', search: 'prod' } })
+    await exportData({ filters: { model: '   ', search: 'prod' } })
 
-    expect(get).toHaveBeenCalledWith('/admin/accounts/data', {
+    expect(get).toHaveBeenNthCalledWith(1, '/admin/accounts/data', {
       params: { model: 'gemini-3.8-flash', search: 'prod' }
+    })
+    expect(get).toHaveBeenNthCalledWith(2, '/admin/accounts/data', {
+      params: { search: 'prod' }
     })
   })
 })

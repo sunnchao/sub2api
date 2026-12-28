@@ -545,6 +545,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
+import { accountMatchesModelFilterLocally, normalizeAccountModelFilter } from '@/utils/accountModelFilter'
 import { buildGrokUsageRefreshKey, buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { proxyExpiryBadgeClass, proxyExpiryLabelKey } from '@/utils/proxyExpiry'
@@ -1284,7 +1285,7 @@ const buildUpstreamBillingRateFilters = () => {
     status: typeof rawParams.status === 'string' ? rawParams.status : '',
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
-    model: typeof rawParams.model === 'string' ? rawParams.model : '',
+    model: normalizeAccountModelFilter(rawParams.model),
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
     sort_by: sortState.sort_by,
     sort_order: sortState.sort_order
@@ -2171,7 +2172,7 @@ const buildBulkEditFilterSnapshot = () => {
     status: typeof rawParams.status === 'string' ? rawParams.status : '',
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
-    model: typeof rawParams.model === 'string' ? rawParams.model : '',
+    model: normalizeAccountModelFilter(rawParams.model),
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
     sort_by: typeof rawParams.sort_by === 'string' ? rawParams.sort_by : '',
     sort_order: sortOrder
@@ -2250,68 +2251,19 @@ const buildAccountQueryFilters = () => ({
   group: params.group || '',
   privacy_mode: params.privacy_mode || '',
   search: params.search || '',
-  model: params.model || '',
+  model: normalizeAccountModelFilter(params.model),
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order
 })
 
 const reconcileModelFilteredList = useDebounceFn(async () => {
-  if (!String(params.model || '').trim() || loading.value) return
+  if (!normalizeAccountModelFilter(params.model) || loading.value) return
   try {
     await load({ refreshTodayStats: false })
   } catch (error) {
     console.error('Failed to reconcile model-filtered account list:', error)
   }
 }, 250)
-
-const wildcardMatchFold = (pattern: string, value: string) => {
-  const normalizedPattern = pattern.trim().toLowerCase()
-  const normalizedValue = value.trim().toLowerCase()
-  if (!normalizedPattern.includes('*')) return normalizedPattern === normalizedValue
-
-  const parts = normalizedPattern.split('*')
-  if (!normalizedValue.startsWith(parts[0])) return false
-  let position = parts[0].length
-  for (let index = 1; index < parts.length - 1; index += 1) {
-    const part = parts[index]
-    if (!part) continue
-    const found = normalizedValue.indexOf(part, position)
-    if (found < 0) return false
-    position = found + part.length
-  }
-  const suffix = parts[parts.length - 1]
-  return suffix === '' || (normalizedValue.endsWith(suffix) && normalizedValue.length - suffix.length >= position)
-}
-
-const accountMatchesModelFilterLocally = (account: Account, modelFilter: string) => {
-  const query = modelFilter.trim().toLowerCase()
-  if (!query) return true
-  const rawMapping = account.credentials?.model_mapping
-  if (!rawMapping || typeof rawMapping !== 'object' || Array.isArray(rawMapping)) return true
-  const keys = Object.keys(rawMapping as Record<string, unknown>)
-  if (keys.length === 0) return true
-  const queryVariants = new Set<string>()
-  for (const value of [query, query.replace(/\[1m\]$/i, '')]) {
-    if (!value) continue
-    queryVariants.add(value)
-    queryVariants.add(value.replace(/^models\//, '').replace(/-customtools$/, ''))
-    const lastSegment = value.split('/').pop()
-    if (lastSegment) queryVariants.add(lastSegment.replace(/^models\//, '').replace(/-customtools$/, ''))
-  }
-  const normalizedQueryVariants = Array.from(queryVariants)
-  return keys.some((rawKey) => {
-    const key = rawKey.trim().toLowerCase()
-    if (!key) return false
-    if (normalizedQueryVariants.some((value) => key.includes(value))) return true
-    if (!key.includes('*')) return false
-    if (normalizedQueryVariants.some((value) => wildcardMatchFold(key, value))) return true
-    if (!key.endsWith('*')) return false
-    const prefix = key.slice(0, -1)
-    return normalizedQueryVariants.some((value) =>
-      prefix.includes(value) || value.includes(prefix) || wildcardMatchFold(key, prefix + value)
-    )
-  })
-}
 
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()

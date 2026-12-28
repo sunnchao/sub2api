@@ -22,7 +22,7 @@ func (f fakePlatformModelCatalog) ListModelNamesForPlatform(spec domain.Platform
 
 func TestAccountMatchesModelFilter(t *testing.T) {
 	catalog := fakePlatformModelCatalog{modelsByProvider: map[string][]string{
-		"moonshot":    {"kimi-k3", "kimi-k2.7-code"},
+		"moonshot":    {"moonshot/kimi-k3", "kimi-k2.7-code"},
 		"dashscope":   {"qwen3.8-max"},
 		"zhipu":       {"glm-5.3"},
 		"minimax":     {"minimax-m3"},
@@ -39,23 +39,67 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 		want    bool
 	}{
 		{
-			name: "explicit mapping key fuzzy case insensitive",
+			name:    "empty query matches any account",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
+			query:   "",
+			want:    true,
+		},
+		{
+			name:    "whitespace only query matches any account",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
+			query:   "   \t\n  ",
+			want:    true,
+		},
+		{
+			name: "explicit mapping key exact match case insensitive and trimmed",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"Claude-Opus-4-6": "claude-opus-4-6-2025"},
+			}},
+			query: "  claude-opus-4-6  ",
+			want:  true,
+		},
+		{
+			name: "explicit mapping rejects fuzzy substring",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
 				"model_mapping": map[string]any{"Claude-Opus-4-6": "claude-opus-4-6-2025"},
 			}},
 			query: "OPUS",
-			want:  true,
+			want:  false,
+		},
+		{
+			name: "explicit mapping rejects prefix substring",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"Claude-Opus-4-6": "claude-opus-4-6-2025"},
+			}},
+			query: "claude-opus",
+			want:  false,
+		},
+		{
+			name: "explicit mapping distinguishes sibling model suffix",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"gpt-5.4-mini": "gpt-5.4-mini"},
+			}},
+			query: "gpt-5.4",
+			want:  false,
+		},
+		{
+			name: "explicit mapping does not expand user wildcard query",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"gpt-5.4": "gpt-5.4"},
+			}},
+			query: "gpt-5*",
+			want:  false,
 		},
 		{
 			name: "explicit mapping does not match target value",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
 				"model_mapping": map[string]any{"client-alias": "claude-opus-4-6"},
 			}},
-			query: "claude-opus",
+			query: "claude-opus-4-6",
 			want:  false,
 		},
 		{
-			name: "explicit wildcard mapping matches full model",
+			name: "explicit wildcard mapping matches full concrete model",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
 				"model_mapping": map[string]any{"claude-*": "claude-sonnet-4-6"},
 			}},
@@ -63,12 +107,68 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:  true,
 		},
 		{
-			name: "explicit wildcard mapping matches fuzzy family fragment",
+			name: "explicit wildcard mapping matches exact literal wildcard key",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"claude-*": "claude-sonnet-4-6"},
+			}},
+			query: "claude-*",
+			want:  true,
+		},
+		{
+			name: "explicit wildcard mapping rejects different wildcard query",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"claude-*": "claude-sonnet-4-6"},
+			}},
+			query: "claude-opus-*",
+			want:  false,
+		},
+		{
+			name: "explicit wildcard mapping rejects fuzzy family fragment",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
 				"model_mapping": map[string]any{"claude-*": "claude-sonnet-4-6"},
 			}},
 			query: "opus",
+			want:  false,
+		},
+		{
+			name: "explicit wildcard mapping rejects prefix fragment",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"claude-*": "claude-sonnet-4-6"},
+			}},
+			query: "claude",
+			want:  false,
+		},
+		{
+			name: "explicit wildcard mapping rejects unrelated family model",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"claude-*": "claude-sonnet-4-6"},
+			}},
+			query: "gpt-5.4",
+			want:  false,
+		},
+		{
+			name: "explicit slash prefixed key matches exact vendor prefix only",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"openai/gpt-5.4": "gpt-5.4"},
+			}},
+			query: "openai/gpt-5.4",
 			want:  true,
+		},
+		{
+			name: "explicit slash prefixed key rejects bare model name",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"openai/gpt-5.4": "gpt-5.4"},
+			}},
+			query: "gpt-5.4",
+			want:  false,
+		},
+		{
+			name: "explicit slash prefixed key rejects different vendor prefix",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"openai/gpt-5.4": "gpt-5.4"},
+			}},
+			query: "azure/gpt-5.4",
+			want:  false,
 		},
 		{
 			name: "compact mapping is ignored",
@@ -79,16 +179,34 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:  false,
 		},
 		{
-			name:    "anthropic defaults match fuzzy model family",
+			name:    "anthropic defaults match exact model case insensitively",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
-			query:   "opus",
+			query:   "CLAUDE-OPUS-4-6",
 			want:    true,
 		},
 		{
-			name:    "anthropic defaults include pricing catalog",
+			name:    "anthropic defaults reject fuzzy model family",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
+			query:   "opus",
+			want:    false,
+		},
+		{
+			name:    "anthropic defaults include exact pricing catalog entry",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
+			query:   "claude-catalog-only",
+			want:    true,
+		},
+		{
+			name:    "anthropic defaults reject pricing catalog substring",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
 			query:   "catalog-only",
-			want:    true,
+			want:    false,
+		},
+		{
+			name:    "anthropic defaults do not expand user wildcard query",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey},
+			query:   "claude-*",
+			want:    false,
 		},
 		{
 			name:    "anthropic defaults reject unrelated fragment",
@@ -97,12 +215,26 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:    false,
 		},
 		{
-			name: "bedrock resolves raw model id",
+			name: "bedrock resolves exact raw model id",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeBedrock, Credentials: map[string]any{
 				"aws_region": "us-east-1",
 			}},
 			query: "us.anthropic.claude-opus-4-6-v1",
 			want:  true,
+		},
+		{
+			name: "bedrock rejects partial raw model id",
+			account: Account{Platform: PlatformAnthropic, Type: AccountTypeBedrock, Credentials: map[string]any{
+				"aws_region": "us-east-1",
+			}},
+			query: "anthropic.claude-opus",
+			want:  false,
+		},
+		{
+			name:    "openai oauth defaults match exact model",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+			query:   "gpt-5.4",
+			want:    true,
 		},
 		{
 			name:    "openai oauth defaults exclude retired gpt 5.5",
@@ -117,23 +249,35 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:    false,
 		},
 		{
-			name:    "openai oauth accepts new family model not yet in catalog",
+			name:    "openai oauth defaults reject partial prefix query",
 			account: Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
-			query:   "gpt-6.9-orbit",
-			want:    true,
+			query:   "gpt-5",
+			want:    false,
 		},
 		{
-			name:    "openai api key keeps retired model support",
+			name:    "openai oauth defaults reject uncataloged family model",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+			query:   "gpt-6.9-orbit",
+			want:    false,
+		},
+		{
+			name:    "openai api key keeps exact retired model support",
 			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
 			query:   "gpt-5.5",
 			want:    true,
+		},
+		{
+			name:    "openai api key rejects partial family prefix",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
+			query:   "gpt-5",
+			want:    false,
 		},
 		{
 			name: "openai passthrough without model filter ignores residual mapping",
 			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{
 				"openai_passthrough": true,
 			}, Credentials: map[string]any{
-				"model_mapping": map[string]any{"claude-opus": "gpt-5.4"},
+				"model_mapping": map[string]any{"claude-opus-4-6": "gpt-5.4"},
 			}},
 			query: "gpt-5.4",
 			want:  true,
@@ -143,9 +287,9 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{
 				"openai_passthrough": true,
 			}, Credentials: map[string]any{
-				"model_mapping": map[string]any{"claude-opus": "gpt-5.4"},
+				"model_mapping": map[string]any{"claude-opus-4-6": "gpt-5.4"},
 			}},
-			query: "claude-opus",
+			query: "claude-opus-4-6",
 			want:  false,
 		},
 		{
@@ -158,6 +302,17 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			}},
 			query: "client-alias",
 			want:  true,
+		},
+		{
+			name: "openai passthrough with model filter rejects source substring",
+			account: Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Extra: map[string]any{
+				"openai_passthrough":              true,
+				"openai_passthrough_model_filter": true,
+			}, Credentials: map[string]any{
+				"model_mapping": map[string]any{"client-alias": "gpt-5.4"},
+			}},
+			query: "alias",
+			want:  false,
 		},
 		{
 			name: "openai passthrough model filter does not match target",
@@ -188,6 +343,22 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:  true,
 		},
 		{
+			name: "gemini normalizes models prefix",
+			account: Account{Platform: PlatformGemini, Type: AccountTypeOAuth, Credentials: map[string]any{
+				"oauth_type": "code_assist",
+			}},
+			query: "models/gemini-3.8-flash",
+			want:  true,
+		},
+		{
+			name: "gemini normalizes customtools suffix",
+			account: Account{Platform: PlatformGemini, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"gemini-3.1-pro-preview": "gemini-3.1-pro-preview"},
+			}},
+			query: "models/GEMINI-3.1-PRO-PREVIEW-CUSTOMTOOLS",
+			want:  true,
+		},
+		{
 			name: "gemini google one uses conservative model set",
 			account: Account{Platform: PlatformGemini, Type: AccountTypeOAuth, Credentials: map[string]any{
 				"oauth_type": "google_one",
@@ -204,16 +375,28 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:  false,
 		},
 		{
-			name:    "antigravity includes default mapping",
+			name:    "antigravity includes exact default mapping",
 			account: Account{Platform: PlatformAntigravity, Type: AccountTypeOAuth},
 			query:   "gemini-3.1-pro",
 			want:    true,
 		},
 		{
-			name:    "grok default mapping",
+			name:    "antigravity rejects prefix substring",
+			account: Account{Platform: PlatformAntigravity, Type: AccountTypeOAuth},
+			query:   "gemini-3.1",
+			want:    false,
+		},
+		{
+			name:    "grok exact default mapping",
 			account: Account{Platform: PlatformGrok, Type: AccountTypeOAuth},
 			query:   "grok-4.7",
 			want:    true,
+		},
+		{
+			name:    "grok rejects partial prefix",
+			account: Account{Platform: PlatformGrok, Type: AccountTypeOAuth},
+			query:   "grok-4",
+			want:    false,
 		},
 		{
 			name:    "deepseek normalizes long context suffix",
@@ -222,40 +405,82 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:    true,
 		},
 		{
+			name:    "deepseek rejects partial prefix",
+			account: Account{Platform: PlatformDeepseek, Type: AccountTypeAPIKey},
+			query:   "deepseek-v4",
+			want:    false,
+		},
+		{
 			name:    "deepseek rejects unknown model",
 			account: Account{Platform: PlatformDeepseek, Type: AccountTypeAPIKey},
 			query:   "gpt-5.4",
 			want:    false,
 		},
 		{
-			name:    "opencode go defaults",
+			name:    "opencode go defaults exact match",
 			account: Account{Platform: PlatformOpenCodeGo, Type: AccountTypeAPIKey},
 			query:   "kimi-k3",
 			want:    true,
 		},
 		{
-			name:    "typesafe only supports jev latest",
+			name:    "typesafe only supports exact jev latest",
 			account: Account{Platform: PlatformTypeSafe, Type: AccountTypeAPIKey},
 			query:   "jev-latest",
 			want:    true,
 		},
 		{
-			name:    "typesafe does not match other catalog entries",
+			name:    "typesafe rejects partial name",
 			account: Account{Platform: PlatformTypeSafe, Type: AccountTypeAPIKey},
-			query:   "claude-opus",
+			query:   "jev",
 			want:    false,
 		},
 		{
-			name:    "kimi uses pricing catalog",
+			name:    "typesafe does not match other catalog entries",
+			account: Account{Platform: PlatformTypeSafe, Type: AccountTypeAPIKey},
+			query:   "claude-opus-4-6",
+			want:    false,
+		},
+		{
+			name:    "kimi uses exact pricing catalog entry",
 			account: Account{Platform: PlatformKimi, Type: AccountTypeAPIKey},
-			query:   "kimi-k2.7",
+			query:   "kimi-k2.7-code",
 			want:    true,
 		},
 		{
-			name:    "qwen uses pricing catalog",
+			name:    "kimi rejects substring of pricing catalog entry",
+			account: Account{Platform: PlatformKimi, Type: AccountTypeAPIKey},
+			query:   "kimi-k2.7",
+			want:    false,
+		},
+		{
+			name:    "kimi matches bare name from provider prefixed catalog entry",
+			account: Account{Platform: PlatformKimi, Type: AccountTypeAPIKey},
+			query:   "kimi-k3",
+			want:    true,
+		},
+		{
+			name:    "kimi matches provider prefixed catalog entry directly",
+			account: Account{Platform: PlatformKimi, Type: AccountTypeAPIKey},
+			query:   "moonshot/kimi-k3",
+			want:    true,
+		},
+		{
+			name:    "kimi rejects unrelated vendor prefix for catalog entry",
+			account: Account{Platform: PlatformKimi, Type: AccountTypeAPIKey},
+			query:   "other/kimi-k3",
+			want:    false,
+		},
+		{
+			name:    "qwen uses exact pricing catalog entry",
+			account: Account{Platform: PlatformQwen, Type: AccountTypeAPIKey},
+			query:   "qwen3.8-max",
+			want:    true,
+		},
+		{
+			name:    "qwen rejects pricing catalog substring",
 			account: Account{Platform: PlatformQwen, Type: AccountTypeAPIKey},
 			query:   "qwen3.8",
-			want:    true,
+			want:    false,
 		},
 		{
 			name:    "zhipu uses pricing catalog",
@@ -278,11 +503,11 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 		{
 			name:    "cline does not match empty mapping",
 			account: Account{Platform: PlatformCline, Type: AccountTypeAPIKey},
-			query:   "claude-opus",
+			query:   "claude-opus-4-6",
 			want:    false,
 		},
 		{
-			name: "custom wildcard mapping still matches without fixed list",
+			name: "custom wildcard mapping matches concrete prefixed model",
 			account: Account{Platform: PlatformCline, Type: AccountTypeAPIKey, Credentials: map[string]any{
 				"model_mapping": map[string]any{"vendor/*": "upstream-model"},
 			}},
@@ -290,21 +515,29 @@ func TestAccountMatchesModelFilter(t *testing.T) {
 			want:  true,
 		},
 		{
-			name: "inactive account still matches static capability",
+			name: "custom wildcard mapping does not strip vendor prefix to catch all",
+			account: Account{Platform: PlatformCline, Type: AccountTypeAPIKey, Credentials: map[string]any{
+				"model_mapping": map[string]any{"vendor/*": "upstream-model"},
+			}},
+			query: "model",
+			want:  false,
+		},
+		{
+			name: "inactive account still matches exact static capability",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Status: StatusDisabled, Credentials: map[string]any{
 				"model_mapping": map[string]any{"claude-opus-4-6": "claude-opus-4-6"},
 			}},
-			query: "opus",
+			query: "claude-opus-4-6",
 			want:  true,
 		},
 		{
-			name: "per-model cooldown does not remove static capability",
+			name: "per-model cooldown does not remove exact static capability",
 			account: Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Status: StatusActive, Extra: map[string]any{
 				"model_rate_limits": map[string]any{"claude-opus-4-6": map[string]any{"limit": 1}},
 			}, Credentials: map[string]any{
 				"model_mapping": map[string]any{"claude-opus-4-6": "claude-opus-4-6"},
 			}},
-			query: "claude-opus",
+			query: "claude-opus-4-6",
 			want:  true,
 		},
 	}
@@ -328,10 +561,13 @@ func TestAccountMatchesModelFilter_CustomPlatformCatalog(t *testing.T) {
 
 	require.True(t, accountMatchesModelFilter(&Account{
 		Platform: "custom-provider", Type: AccountTypeAPIKey,
+	}, "custom-model-v1", catalog))
+	require.False(t, accountMatchesModelFilter(&Account{
+		Platform: "custom-provider", Type: AccountTypeAPIKey,
 	}, "custom-model", catalog))
 	require.False(t, accountMatchesModelFilter(&Account{
 		Platform: "custom-no-provider", Type: AccountTypeAPIKey,
-	}, "custom-model", catalog))
+	}, "custom-model-v1", catalog))
 	require.True(t, accountMatchesModelFilter(&Account{
 		Platform: "custom-no-provider", Type: AccountTypeAPIKey,
 		Credentials: map[string]any{"model_mapping": map[string]any{"custom-model": "upstream"}},
@@ -384,20 +620,31 @@ func TestAdminService_ListAccounts_ModelFilterPaginationAndANDWithName(t *testin
 		{ID: 2, Name: "a-match", Platform: PlatformAnthropic, Type: AccountTypeAPIKey, Status: StatusActive},
 		{ID: 3, Name: "c-match", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive},
 		{ID: 4, Name: "unrelated", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive},
+		{
+			ID: 5, Name: "d-match", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive,
+			Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.4-mini": "gpt-5.4-mini"}},
+		},
 	}}
 	svc := &adminServiceImpl{accountRepo: repo}
 
 	accounts, total, err := svc.ListAccounts(
-		context.Background(), 2, 1, "", "", StatusActive, "match", "gpt", 0, "", "name", "asc",
+		context.Background(), 2, 1, "", "", StatusActive, "match", "  gpt-5.4  ", 0, "", "name", "asc",
 	)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), total)
 	require.Len(t, accounts, 1)
-	require.Equal(t, int64(3), accounts[0].ID, "page 2 must contain the second model-matched, name-filtered row")
+	require.Equal(t, int64(3), accounts[0].ID, "page 2 must contain the second exact model-matched, name-filtered row")
 	require.Equal(t, 1, repo.listAllCalls)
 	require.Zero(t, repo.listWithFiltersCalls)
 	require.Equal(t, "match", repo.lastListAllSearch)
 	require.Equal(t, StatusActive, repo.lastListAllStatus)
+
+	fuzzyAccounts, fuzzyTotal, err := svc.ListAccounts(
+		context.Background(), 1, 10, "", "", StatusActive, "match", "gpt", 0, "", "name", "asc",
+	)
+	require.NoError(t, err)
+	require.Zero(t, fuzzyTotal)
+	require.Empty(t, fuzzyAccounts)
 }
 
 func TestAdminService_ListAccounts_ModelFilterFallbackSortsBeforePaging(t *testing.T) {
@@ -409,7 +656,7 @@ func TestAdminService_ListAccounts_ModelFilterFallbackSortsBeforePaging(t *testi
 	svc := &adminServiceImpl{accountRepo: repo}
 
 	accounts, total, err := svc.ListAccounts(
-		context.Background(), 2, 1, "", "", "", "", "gpt", 0, "", "name", "asc",
+		context.Background(), 2, 1, "", "", "", "", "gpt-5.4", 0, "", "name", "asc",
 	)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), total)
@@ -417,17 +664,19 @@ func TestAdminService_ListAccounts_ModelFilterFallbackSortsBeforePaging(t *testi
 	require.Equal(t, int64(1), accounts[0].ID)
 }
 
-func TestAdminService_ListAccounts_EmptyModelKeepsOriginalSQLPath(t *testing.T) {
-	repo := &modelFilterRepoStub{}
-	svc := &adminServiceImpl{accountRepo: repo}
+func TestAdminService_ListAccounts_EmptyAndWhitespaceModelKeepsOriginalSQLPath(t *testing.T) {
+	for _, model := range []string{"", "   \t  "} {
+		repo := &modelFilterRepoStub{}
+		svc := &adminServiceImpl{accountRepo: repo}
 
-	accounts, total, err := svc.ListAccounts(context.Background(), 2, 10, "", "", "", "name", "", 0, "", "id", "desc")
-	require.NoError(t, err)
-	require.Empty(t, accounts)
-	require.Zero(t, total)
-	require.Zero(t, repo.listAllCalls)
-	require.Equal(t, 1, repo.listWithFiltersCalls)
-	require.Equal(t, pagination.PaginationParams{Page: 2, PageSize: 10, SortBy: "id", SortOrder: "desc"}, repo.lastListWithFiltersAt)
+		accounts, total, err := svc.ListAccounts(context.Background(), 2, 10, "", "", "", "name", model, 0, "", "id", "desc")
+		require.NoError(t, err)
+		require.Empty(t, accounts)
+		require.Zero(t, total)
+		require.Zero(t, repo.listAllCalls)
+		require.Equal(t, 1, repo.listWithFiltersCalls)
+		require.Equal(t, pagination.PaginationParams{Page: 2, PageSize: 10, SortBy: "id", SortOrder: "desc"}, repo.lastListWithFiltersAt)
+	}
 }
 
 func TestAdminService_ListAccountsForSchedulerScoreFilter_ModelFilter(t *testing.T) {
@@ -445,4 +694,10 @@ func TestAdminService_ListAccountsForSchedulerScoreFilter_ModelFilter(t *testing
 	require.Equal(t, int64(1), accounts[0].ID)
 	require.Equal(t, 1, repo.listAllCalls)
 	require.Equal(t, PlatformOpenAI, repo.lastListAllPlatform)
+
+	fuzzyAccounts, err := svc.ListAccountsForSchedulerScoreFilter(
+		context.Background(), PlatformOpenAI, AccountTypeOAuth, StatusActive, "", "gpt-5", 0, "",
+	)
+	require.NoError(t, err)
+	require.Empty(t, fuzzyAccounts)
 }

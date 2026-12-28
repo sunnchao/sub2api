@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import { normalizeAccountModelFilter } from '@/utils/accountModelFilter'
 import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
 import type {
   Account,
@@ -42,6 +43,18 @@ import type {
  * @param filters - Optional filters
  * @returns Paginated list of accounts
  */
+function normalizeAccountListFilters<T extends { model?: string }>(filters?: T): T | undefined {
+  if (!filters || filters.model === undefined) return filters
+  const normalizedModel = normalizeAccountModelFilter(filters.model)
+  const nextFilters = { ...filters }
+  if (normalizedModel) {
+    nextFilters.model = normalizedModel
+  } else {
+    delete nextFilters.model
+  }
+  return nextFilters
+}
+
 export async function list(
   page: number = 1,
   pageSize: number = 20,
@@ -66,7 +79,7 @@ export async function list(
     params: {
       page,
       page_size: pageSize,
-      ...filters
+      ...normalizeAccountListFilters(filters)
     },
     signal: options?.signal
   })
@@ -108,7 +121,7 @@ export async function getUpstreamBillingRatesWithEtag(
   if (options?.etag) headers['If-None-Match'] = options.etag
 
   const response = await apiClient.get<UpstreamBillingRatesResponse>('/admin/accounts/upstream-billing-rates', {
-    params: { page, page_size: pageSize, ...filters },
+    params: { page, page_size: pageSize, ...normalizeAccountListFilters(filters) },
     headers,
     signal: options?.signal,
     validateStatus: (status) => (status >= 200 && status < 300) || status === 304
@@ -149,7 +162,7 @@ export async function listWithEtag(
     params: {
       page,
       page_size: pageSize,
-      ...filters
+      ...normalizeAccountListFilters(filters)
     },
     headers,
     signal: options?.signal,
@@ -750,7 +763,8 @@ export async function exportData(options?: {
     if (group) params.group = group
     if (privacy_mode) params.privacy_mode = privacy_mode
     if (search) params.search = search
-    if (model) params.model = model
+    const normalizedModel = normalizeAccountModelFilter(model)
+    if (normalizedModel) params.model = normalizedModel
     if (sort_by) params.sort_by = sort_by
     if (sort_order) params.sort_order = sort_order
   }

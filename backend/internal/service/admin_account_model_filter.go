@@ -50,7 +50,7 @@ func normalizeAccountModelFilter(value string) string {
 }
 
 // accountMatchesModelFilter reports whether the account can statically serve
-// the requested model search. It deliberately ignores live/transient state:
+// the exact requested model. It deliberately ignores live/transient state:
 // status, rate limits, overload and per-model cooldowns are handled elsewhere.
 func accountMatchesModelFilter(account *Account, query string, catalog PlatformModelCatalogReader) bool {
 	query = normalizeAccountModelFilter(query)
@@ -78,18 +78,7 @@ func accountMatchesModelFilter(account *Account, query string, catalog PlatformM
 	}
 
 	candidates := accountDefaultModelCandidates(account, catalog)
-	if modelCandidatesMatchQuery(candidates, queryVariants) {
-		return true
-	}
-
-	if account.IsOpenAI() {
-		for _, variant := range queryVariants {
-			if isOpenAIFamilyModelName(variant) && openAIModelQueryServable(account, variant) {
-				return true
-			}
-		}
-	}
-	return false
+	return modelCandidatesMatchQuery(candidates, queryVariants)
 }
 
 func configuredAccountModelMapping(account *Account) (map[string]string, bool) {
@@ -104,8 +93,8 @@ func configuredAccountModelMapping(account *Account) (map[string]string, bool) {
 }
 
 func accountModelQueryVariants(platform, query string) []string {
-	seen := make(map[string]struct{}, 8)
-	variants := make([]string, 0, 8)
+	seen := make(map[string]struct{}, 4)
+	variants := make([]string, 0, 4)
 	add := func(value string) {
 		value = strings.ToLower(strings.TrimSpace(value))
 		if value == "" {
@@ -119,15 +108,14 @@ func accountModelQueryVariants(platform, query string) []string {
 	}
 
 	add(query)
-	claudeNormalized := normalizeClaudeCodeLongContextModel(query)
+	claudeNormalized := strings.ToLower(strings.TrimSpace(normalizeClaudeCodeLongContextModel(query)))
 	add(claudeNormalized)
 	add(normalizeRequestedModelForLookup(platform, claudeNormalized))
 
 	for _, value := range append([]string(nil), variants...) {
-		if index := strings.LastIndex(value, "/"); index >= 0 && index+1 < len(value) {
-			add(value[index+1:])
-		}
-		add(strings.TrimPrefix(value, "models/"))
+		stripped := strings.TrimPrefix(value, "models/")
+		add(stripped)
+		add(normalizeRequestedModelForLookup(platform, stripped))
 	}
 	return variants
 }
@@ -143,27 +131,13 @@ func modelMappingMatchesQuery(mapping map[string]string, queryVariants []string,
 			continue
 		}
 		for _, keyVariant := range keyVariants {
+			hasWildcard := strings.Contains(keyVariant, "*")
 			for _, query := range queryVariants {
-				if strings.Contains(keyVariant, query) {
+				if keyVariant == query {
 					return true
 				}
-				if strings.Contains(query, "*") && wildcardMatchFold(query, keyVariant) {
+				if hasWildcard && !strings.Contains(query, "*") && wildcardMatchFold(keyVariant, query) {
 					return true
-				}
-				if !strings.Contains(keyVariant, "*") {
-					continue
-				}
-				if wildcardMatchFold(keyVariant, query) {
-					return true
-				}
-				if strings.HasSuffix(keyVariant, "*") {
-					prefix := strings.TrimSuffix(keyVariant, "*")
-					if strings.Contains(prefix, query) || strings.Contains(query, prefix) {
-						return true
-					}
-					if wildcardMatchFold(keyVariant, prefix+query) {
-						return true
-					}
 				}
 			}
 		}
@@ -181,10 +155,7 @@ func modelCandidatesMatchQuery(candidates, queryVariants []string) bool {
 			if query == "" {
 				continue
 			}
-			if strings.Contains(candidate, query) {
-				return true
-			}
-			if strings.Contains(query, "*") && wildcardMatchFold(query, candidate) {
+			if candidate == query {
 				return true
 			}
 		}
@@ -218,7 +189,13 @@ func accountDefaultModelCandidates(account *Account, catalog PlatformModelCatalo
 		if !ok || spec.LiteLLMProvider == "" || catalog == nil {
 			return
 		}
-		add(catalog.ListModelNamesForPlatform(spec)...)
+		for _, name := range catalog.ListModelNamesForPlatform(spec) {
+			add(name)
+			if prefix, bare, hasSlash := strings.Cut(strings.TrimSpace(name), "/"); hasSlash && bare != "" &&
+				pricingProviderMatches(spec.LiteLLMProvider, prefix) {
+				add(bare)
+			}
+		}
 	}
 
 	switch account.Platform {
@@ -233,7 +210,13 @@ func accountDefaultModelCandidates(account *Account, catalog PlatformModelCatalo
 			}
 			if catalog != nil {
 				if spec, ok := domain.LookupPlatform(PlatformAnthropic); ok {
-					modelIDs = append(modelIDs, catalog.ListModelNamesForPlatform(spec)...)
+					for _, name := range catalog.ListModelNamesForPlatform(spec) {
+						modelIDs = append(modelIDs, name)
+						if prefix, bare, hasSlash := strings.Cut(strings.TrimSpace(name), "/"); hasSlash && bare != "" &&
+							pricingProviderMatches(spec.LiteLLMProvider, prefix) {
+							modelIDs = append(modelIDs, bare)
+						}
+					}
 				}
 			}
 			for _, modelID := range modelIDs {
@@ -315,42 +298,9 @@ func accountDefaultModelCandidates(account *Account, catalog PlatformModelCatalo
 		add(typesafe.JevLatestModel)
 
 	default:
-		spec, ok := domain.LookupPlatform(account.Platform)
-		if !ok || spec.LiteLLMProvider == "" || catalog == nil {
-			return candidates
-		}
-		add(catalog.ListModelNamesForPlatform(spec)...)
+		addCatalog(account.Platform)
 	}
 	return candidates
-}
-
-func isOpenAIFamilyModelName(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if model == "" {
-		return false
-	}
-	for _, prefix := range []string{"gpt-", "chatgpt-", "codex-"} {
-		if strings.HasPrefix(model, prefix) && len(model) > len(prefix) {
-			return true
-		}
-	}
-	if len(model) >= 2 && model[0] == 'o' && model[1] >= '1' && model[1] <= '9' {
-		return len(model) == 2 || model[2] == '-'
-	}
-	return false
-}
-
-func openAIModelQueryServable(account *Account, model string) bool {
-	if account == nil {
-		return false
-	}
-	if account.IsOpenAIOAuthLike() || account.IsShadow() {
-		if isRetiredOpenAISubscriptionModel(account, model) {
-			return false
-		}
-		return isOpenAIOAuthServableModel(model)
-	}
-	return true
 }
 
 func wildcardMatchFold(pattern, value string) bool {

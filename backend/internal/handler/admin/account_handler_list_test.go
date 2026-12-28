@@ -164,6 +164,13 @@ func TestAccountHandlerListPassesModelFilterAndVariesETag(t *testing.T) {
 	router.ServeHTTP(recWithoutModel, reqWithoutModel)
 	require.Equal(t, http.StatusOK, recWithoutModel.Code)
 	require.NotEqual(t, recWithoutModel.Header().Get("ETag"), rec.Header().Get("ETag"))
+
+	recBlankModel := httptest.NewRecorder()
+	reqBlankModel := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts?page=1&page_size=20&model=%20%20%20", nil)
+	router.ServeHTTP(recBlankModel, reqBlankModel)
+	require.Equal(t, http.StatusOK, recBlankModel.Code)
+	require.Equal(t, "", adminSvc.lastListAccounts.model)
+	require.Equal(t, recWithoutModel.Header().Get("ETag"), recBlankModel.Header().Get("ETag"))
 }
 
 func TestAccountHandlerListReturnsSchedulerScoresPerGroup(t *testing.T) {
