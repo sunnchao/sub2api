@@ -130,6 +130,17 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/auth/newapi/callback',
+    name: 'NewAPIOAuthCallback',
+    component: () => import('@/views/auth/OidcCallbackView.vue'),
+    props: { provider: 'newapi' },
+    meta: {
+      requiresAuth: false,
+      title: 'New API Sign-In',
+      titleKey: 'auth.newapi.title'
+    }
+  },
+  {
     path: '/auth/oidc/callback',
     name: 'OIDCOAuthCallback',
     component: () => import('@/views/auth/OidcCallbackView.vue'),
@@ -844,6 +855,7 @@ const BACKEND_MODE_CALLBACK_PATHS = [
   '/auth/dingtalk/callback',
   '/auth/dingtalk/email-completion',
   '/auth/oidc/callback',
+  '/auth/newapi/callback',
   '/auth/wechat/callback',
   '/auth/wechat/payment/callback',
 ]

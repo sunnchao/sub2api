@@ -178,6 +178,12 @@ func RegisterAuthRoutes(
 			}),
 			h.Auth.CreateWeChatOAuthAccount,
 		)
+		newAPIStartLimit := rateLimiter.LimitWithOptions("oauth-newapi-start", 20, time.Minute, middleware.RateLimitOptions{
+			FailureMode: middleware.RateLimitFailClose,
+		})
+		auth.GET("/oauth/newapi/start", newAPIStartLimit, h.Auth.NewAPIOAuthStart)
+		auth.POST("/oauth/newapi/start", newAPIStartLimit, h.Auth.NewAPIOAuthStart)
+		auth.GET("/oauth/newapi/callback", h.Auth.NewAPIOAuthCallback)
 		auth.GET("/oauth/oidc/start", h.Auth.OIDCOAuthStart)
 		auth.POST("/oauth/oidc/start", rateLimiter.LimitWithOptions("oauth-oidc-start", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,

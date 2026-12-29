@@ -3,9 +3,13 @@
     <div class="space-y-6">
       <div class="text-center">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
-          {{ t('auth.oidc.callbackTitle', { providerName }) }}
+          {{ isNewAPI && errorMessage ? t('auth.newapi.title') : t('auth.oidc.callbackTitle', { providerName }) }}
         </h2>
-        <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">
+        <template v-if="isNewAPI && errorMessage">
+          <p class="mt-2 text-sm text-gray-500 dark:text-dark-400" role="alert">{{ errorMessage }}</p>
+          <RouterLink to="/login" class="btn btn-primary mt-4 w-full">{{ t('auth.backToLogin') }}</RouterLink>
+        </template>
+        <p v-else class="mt-2 text-sm text-gray-500 dark:text-dark-400">
           {{
             isProcessing
               ? t('auth.oidc.callbackProcessing', { providerName })
@@ -154,7 +158,7 @@
               {{ t('auth.oauthFlow.createAccountHint') }}
             </p>
             <PendingOAuthCreateAccountForm
-              test-id-prefix="oidc"
+              :test-id-prefix="provider"
               :initial-email="pendingAccountEmail"
               :is-submitting="isSubmitting"
               :error-message="accountActionError"
@@ -170,7 +174,7 @@
             <div class="space-y-3">
               <input
                 v-model="bindLoginEmail"
-                data-testid="oidc-bind-login-email"
+                :data-testid="provider + '-bind-login-email'"
                 type="email"
                 class="input w-full"
                 :placeholder="t('auth.emailPlaceholder')"
@@ -179,7 +183,7 @@
               />
               <input
                 v-model="bindLoginPassword"
-                data-testid="oidc-bind-login-password"
+                :data-testid="provider + '-bind-login-password'"
                 type="password"
                 class="input w-full"
                 :placeholder="t('auth.passwordPlaceholder')"
@@ -187,7 +191,7 @@
                 @keyup.enter="handleBindLogin"
               />
               <button
-                data-testid="oidc-bind-login-submit"
+                :data-testid="provider + '-bind-login-submit'"
                 class="btn btn-primary w-full"
                 :disabled="isSubmitting || !bindLoginEmail.trim() || !bindLoginPassword"
                 @click="handleBindLogin"
@@ -217,7 +221,7 @@
             <div class="space-y-3">
               <input
                 v-model="totpCode"
-                data-testid="oidc-bind-login-totp"
+                :data-testid="provider + '-bind-login-totp'"
                 type="text"
                 inputmode="numeric"
                 maxlength="6"
@@ -227,7 +231,7 @@
                 @keyup.enter="handleSubmitTotpChallenge"
               />
               <button
-                data-testid="oidc-bind-login-totp-submit"
+                :data-testid="provider + '-bind-login-totp-submit'"
                 class="btn btn-primary w-full"
                 :disabled="isSubmitting || totpCode.trim().length !== 6"
                 @click="handleSubmitTotpChallenge"
@@ -270,6 +274,8 @@ import {
   oauthAffiliatePayload
 } from '@/utils/oauthAffiliate'
 
+const { provider = 'oidc' } = defineProps<{ provider?: 'oidc' | 'newapi' }>()
+const isNewAPI = provider === 'newapi'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
@@ -284,7 +290,7 @@ const invitationCode = ref('')
 const isSubmitting = ref(false)
 const invitationError = ref('')
 const redirectTo = ref('/dashboard')
-const providerName = ref('OIDC')
+const providerName = ref(isNewAPI ? 'New API' : 'OIDC')
 const adoptionRequired = ref(false)
 const suggestedDisplayName = ref('')
 const suggestedAvatarUrl = ref('')
@@ -328,7 +334,7 @@ watch(totpError, value => {
 })
 
 watch(errorMessage, value => {
-  if (value) {
+  if (value && !isNewAPI) {
     appStore.showError(value)
   }
 })
@@ -352,7 +358,7 @@ function persistPendingAuthSession(redirect?: string) {
   authStore.setPendingAuthSession({
     token: '',
     token_field: 'pending_oauth_token',
-    provider: 'oidc',
+    provider,
     redirect: sanitizeRedirectPath(redirect || redirectTo.value)
   })
 }
@@ -771,12 +777,22 @@ async function handleSubmitTotpChallenge() {
   }
 }
 
+function newAPIErrorMessage(error: string): string {
+  switch (error) {
+    case 'access_denied': return t('auth.newapi.cancelled')
+    case 'invalid_state': return t('auth.newapi.expired')
+    case 'account_disabled': return t('auth.newapi.disabled')
+    default: return t('auth.newapi.failed')
+  }
+}
+
 onMounted(async () => {
-  void loadProviderName()
+  if (!isNewAPI) void loadProviderName()
 
   const params = parseFragmentParams()
-  const legacyLogin = readLegacyFragmentLogin(params)
-  const legacyPendingToken = params.get('pending_oauth_token')?.trim() || ''
+  // New API only completes server-side pending sessions, never fragment tokens.
+  const legacyLogin = isNewAPI ? null : readLegacyFragmentLogin(params)
+  const legacyPendingToken = isNewAPI ? '' : params.get('pending_oauth_token')?.trim() || ''
   const error = params.get('error')
   const errorDesc = params.get('error_description') || params.get('error_message') || ''
   const redirect = sanitizeRedirectPath(
@@ -802,7 +818,7 @@ onMounted(async () => {
     }
 
     if (error) {
-      errorMessage.value = errorDesc || error
+      errorMessage.value = isNewAPI ? newAPIErrorMessage(error) : errorDesc || error
       isProcessing.value = false
       return
     }
@@ -843,7 +859,7 @@ onMounted(async () => {
     await finalizeCompletion(completion, completionRedirect)
   } catch (e: unknown) {
     clearPendingAuthSession()
-    errorMessage.value = getRequestErrorMessage(e, t('auth.loginFailed'))
+    errorMessage.value = isNewAPI ? t('auth.newapi.failed') : getRequestErrorMessage(e, t('auth.loginFailed'))
     isProcessing.value = false
   }
 })

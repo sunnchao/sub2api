@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import OidcOAuthSection from '@/components/auth/OidcOAuthSection.vue'
 import LoginView from '@/views/auth/LoginView.vue'
 
 const { getPublicSettingsMock, pushMock } = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ const publicSettings = {
 }
 
 vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: { redirect: '/profile' } }),
   useRouter: () => ({
     push: pushMock,
     currentRoute: { value: { query: {} } }
@@ -62,7 +64,7 @@ vi.mock('@/stores', () => ({
 }))
 
 vi.mock('@/api/auth', () => ({
-  buildOAuthLoginStartURL: vi.fn(),
+  buildOAuthLoginStartURL: vi.fn(() => '#oauth-start'),
   getPublicSettings: (...args: unknown[]) => getPublicSettingsMock(...args),
   isTotp2FARequired: vi.fn(() => false),
   isWeChatWebOAuthEnabled: vi.fn(() => false),
@@ -79,7 +81,6 @@ function mountLogin() {
         Icon: true,
         LinuxDoOAuthSection: true,
         LoginAgreementPrompt: true,
-        OidcOAuthSection: true,
         RouterLink: { template: '<a><slot /></a>' },
         TotpLoginModal: true,
         TurnstileWidget: true,
@@ -96,6 +97,30 @@ describe('LoginView registration entry', () => {
     pushMock.mockReset()
     getPublicSettingsMock.mockResolvedValue(publicSettings)
   })
+
+  it('offers New API separately from OIDC and carries the local redirect', async () => {
+    getPublicSettingsMock.mockResolvedValueOnce({
+      ...publicSettings,
+      newapi_oauth_enabled: true,
+      oidc_oauth_enabled: true
+    })
+    const wrapper = mountLogin()
+    await flushPromises()
+    const buttons = wrapper.findAllComponents(OidcOAuthSection)
+    expect(buttons.map(button => button.props('provider'))).toEqual(['newapi', 'oidc'])
+    expect(buttons[0].text()).toContain('auth.newapi.signIn')
+    await buttons[0].get('button').trigger('click')
+    expect(buttons[0].emitted('start')).toEqual([[{ provider: 'newapi', params: { redirect: '/profile' } }]])
+  })
+
+  it.each([{}, { newapi_oauth_enabled: false }, { newapi_oauth_enabled: true, backend_mode_enabled: true }])(
+    'hides New API when unavailable (%o)', async settings => {
+      getPublicSettingsMock.mockResolvedValueOnce({ ...publicSettings, ...settings })
+      const wrapper = mountLogin()
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('auth.newapi.signIn')
+    }
+  )
 
   it('shows the registration entry when registration is enabled', async () => {
     const wrapper = mountLogin()

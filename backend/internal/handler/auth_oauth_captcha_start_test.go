@@ -176,3 +176,26 @@ func TestOAuthStartGetRemainsCompatibleWhenTencentDisabled(t *testing.T) {
 	require.Equal(t, "https://provider.example/authorize", recorder.Header().Get("Location"))
 	require.Zero(t, verifier.calls)
 }
+
+func TestNewAPIOAuthStartEnforcesTencentCaptcha(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h, verifier := newOAuthCaptchaTestHandler(true)
+	store := setupNewAPIForTest(t, h)
+
+	rec := newAPIRequest(h.NewAPIOAuthStart, newAPITestBase+"/newapi/start", "")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "TENCENT_CAPTCHA_VERIFICATION_FAILED")
+	require.Empty(t, rec.Header().Values("Set-Cookie"))
+	require.Zero(t, store.Count())
+	require.Zero(t, verifier.calls)
+
+	rec = newAPIRequest(
+		h.NewAPIOAuthStart,
+		newAPITestBase+"/newapi/start?redirect=/profile",
+		`{"tencent_captcha_ticket":"ticket-value","tencent_captcha_randstr":"@rand-value"}`,
+	)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"authorize_url":"`+h.cfg.NewAPI.IssuerURL+`/sso/sub2api/authorize?`)
+	require.Equal(t, 1, verifier.calls)
+	require.Equal(t, 1, store.Count())
+}

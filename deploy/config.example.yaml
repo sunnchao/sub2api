@@ -1122,6 +1122,16 @@ linuxdo_connect:
   userinfo_username_path: ""
 
 # =============================================================================
+# New API 一键登录（需要 New API 启用 Sub2API 专用授权与换码服务）
+# 使用 HTTPS，允许本地回环测试。两端的 client_id、client_secret 和回调地址必须一致。
+newapi_connect:
+  enabled: false
+  issuer_url: "" # New API 源，例如 https://newapi.example.com
+  client_id: ""
+  client_secret: "" # 可通过 NEWAPI_CONNECT_CLIENT_SECRET 环境变量提供
+  redirect_url: "" # 例如 https://sub.example.com/api/v1/auth/oauth/newapi/callback
+
+# -----------------------------------------------------------------------------
 # Generic OIDC OAuth Login (SSO)
 # 通用 OIDC OAuth 登录（用于 Sub2API 用户登录）
 # =============================================================================

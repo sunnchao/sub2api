@@ -31,6 +31,7 @@ export type OAuthLoginProvider =
   | 'dingtalk'
   | 'wechat'
   | 'oidc'
+  | 'newapi'
 
 export interface OAuthLoginStart {
   provider: OAuthLoginProvider

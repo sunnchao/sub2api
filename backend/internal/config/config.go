@@ -85,6 +85,7 @@ type Config struct {
 	LinuxDo                 LinuxDoConnectConfig          `mapstructure:"linuxdo_connect"`
 	WeChat                  WeChatConnectConfig           `mapstructure:"wechat_connect"`
 	OIDC                    OIDCConnectConfig             `mapstructure:"oidc_connect"`
+	NewAPI                  NewAPIConnectConfig           `mapstructure:"newapi_connect"`
 	DingTalk                DingTalkConnectConfig         `mapstructure:"dingtalk_connect"`
 	GitHubOAuth             EmailOAuthProviderConfig      `mapstructure:"github_oauth"`
 	GoogleOAuth             EmailOAuthProviderConfig      `mapstructure:"google_oauth"`
@@ -2069,6 +2070,10 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 	cfg.LinuxDo.UserInfoUsernamePath = strings.TrimSpace(cfg.LinuxDo.UserInfoUsernamePath)
 	applyLegacyWeChatConnectEnvCompatibility(&cfg.WeChat)
 	normalizeWeChatConnectConfig(&cfg.WeChat)
+	cfg.NewAPI.IssuerURL = strings.TrimSuffix(strings.TrimSpace(cfg.NewAPI.IssuerURL), "/")
+	cfg.NewAPI.ClientID = strings.TrimSpace(cfg.NewAPI.ClientID)
+	cfg.NewAPI.ClientSecret = strings.TrimSpace(cfg.NewAPI.ClientSecret)
+	cfg.NewAPI.RedirectURL = strings.TrimSpace(cfg.NewAPI.RedirectURL)
 	cfg.OIDC.ProviderName = strings.TrimSpace(cfg.OIDC.ProviderName)
 	cfg.OIDC.ClientID = strings.TrimSpace(cfg.OIDC.ClientID)
 	cfg.OIDC.ClientSecret = strings.TrimSpace(cfg.OIDC.ClientSecret)
@@ -2360,6 +2365,12 @@ func setDefaults() {
 	viper.SetDefault("wechat_connect.scopes", defaultWeChatConnectScopes)
 	viper.SetDefault("wechat_connect.redirect_url", "")
 	viper.SetDefault("wechat_connect.frontend_redirect_url", defaultWeChatConnectFrontendRedirect)
+
+	viper.SetDefault("newapi_connect.enabled", false)
+	viper.SetDefault("newapi_connect.issuer_url", "")
+	viper.SetDefault("newapi_connect.client_id", "")
+	viper.SetDefault("newapi_connect.client_secret", "")
+	viper.SetDefault("newapi_connect.redirect_url", "")
 
 	// Generic OIDC OAuth 登录
 	viper.SetDefault("oidc_connect.enabled", false)
@@ -3256,6 +3267,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("wechat_connect.frontend_redirect_url invalid: %w", err)
 		}
 		warnIfInsecureURL("wechat_connect.frontend_redirect_url", weChat.FrontendRedirectURL)
+	}
+	if c.NewAPI.Enabled {
+		if err := c.NewAPI.Validate(); err != nil {
+			return err
+		}
 	}
 	if c.OIDC.Enabled {
 		if strings.TrimSpace(c.OIDC.ClientID) == "" {

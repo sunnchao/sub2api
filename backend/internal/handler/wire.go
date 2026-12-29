@@ -184,8 +184,10 @@ func ProvideAuthHandler(
 	totpService *service.TotpService,
 	userAttributeService *service.UserAttributeService,
 	expiringBalanceService *service.ExpiringBalanceService,
+	newAPIOAuthStateStore service.NewAPIOAuthStateStore,
 ) *AuthHandler {
 	h := NewAuthHandler(cfg, authService, userService, settingService, promoService, redeemService, totpService, userAttributeService)
+	h.oauthStateStore = newAPIOAuthStateStore
 	h.SetExpiringBalanceService(expiringBalanceService)
 	return h
 }

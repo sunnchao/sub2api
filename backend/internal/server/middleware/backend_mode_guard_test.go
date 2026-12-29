@@ -313,6 +313,18 @@ func TestBackendModeAuthGuard(t *testing.T) {
 			wantStatus: http.StatusOK,
 		},
 		{
+			name:       "enabled_blocks_newapi_oauth_start",
+			enabled:    "true",
+			path:       "/api/v1/auth/oauth/newapi/start",
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			name:       "enabled_allows_newapi_oauth_callback",
+			enabled:    "true",
+			path:       "/api/v1/auth/oauth/newapi/callback",
+			wantStatus: http.StatusOK,
+		},
+		{
 			name:       "enabled_allows_oauth_pending_exchange",
 			enabled:    "true",
 			path:       "/api/v1/auth/oauth/pending/exchange",
