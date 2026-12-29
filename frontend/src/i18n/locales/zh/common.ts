@@ -357,6 +357,14 @@ export default {
     emailOAuth: {
       signIn: '使用 {providerName} 登录'
     },
+    newapi: {
+      signIn: '使用 New API 一键登录',
+      title: 'New API 登录',
+      cancelled: '已取消 New API 登录。',
+      expired: '登录请求已过期或无效，请重新发起 New API 登录。',
+      disabled: '该账号已被停用。',
+      failed: 'New API 登录失败，请返回登录页重试。'
+    },
     oidc: {
       signIn: '使用 {providerName} 登录',
       callbackTitle: '正在完成 {providerName} 登录',

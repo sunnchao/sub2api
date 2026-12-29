@@ -167,6 +167,14 @@
             @start="handleOAuthStart"
           />
 
+          <OidcOAuthSection
+            v-if="newAPIEnabled && !backendModeEnabled"
+            provider="newapi"
+            provider-name="New API"
+            :disabled="authActionDisabled"
+            :show-divider="false"
+            @start="handleOAuthStart"
+          />
           <LinuxDoOAuthSection
             v-if="linuxdoOAuthEnabled"
             :disabled="authActionDisabled"
@@ -285,6 +293,7 @@ const dingtalkOAuthEnabled = ref<boolean>(false)
 const wechatOAuthEnabled = ref<boolean>(false)
 const backendModeEnabled = ref<boolean>(false)
 const oidcOAuthEnabled = ref<boolean>(false)
+const newAPIEnabled = ref(false)
 const oidcOAuthProviderName = ref<string>('OIDC')
 const githubOAuthEnabled = ref<boolean>(false)
 const googleOAuthEnabled = ref<boolean>(false)
@@ -359,6 +368,7 @@ const showOAuthLogin = computed(
       dingtalkOAuthEnabled.value ||
       wechatOAuthEnabled.value ||
       oidcOAuthEnabled.value ||
+      newAPIEnabled.value ||
       githubOAuthEnabled.value ||
       googleOAuthEnabled.value)
 )
@@ -397,6 +407,7 @@ onMounted(async () => {
     wechatOAuthEnabled.value = isWeChatWebOAuthEnabled(settings)
     backendModeEnabled.value = settings.backend_mode_enabled
     oidcOAuthEnabled.value = settings.oidc_oauth_enabled
+    newAPIEnabled.value = settings.newapi_oauth_enabled === true
     oidcOAuthProviderName.value = settings.oidc_oauth_provider_name || 'OIDC'
     githubOAuthEnabled.value = settings.github_oauth_enabled
     googleOAuthEnabled.value = settings.google_oauth_enabled

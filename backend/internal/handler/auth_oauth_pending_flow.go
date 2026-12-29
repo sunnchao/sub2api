@@ -1473,6 +1473,10 @@ func readPendingOAuthBrowserSession(c *gin.Context, h *AuthHandler) (*service.Au
 		clearCookies()
 		return nil, nil, clearCookies, err
 	}
+	if err := h.validatePendingNewAPISession(session); err != nil {
+		clearCookies()
+		return nil, nil, clearCookies, err
+	}
 
 	return svc, session, clearCookies, nil
 }
@@ -1896,40 +1900,14 @@ func (h *AuthHandler) createPendingOAuthAccount(c *gin.Context, provider string)
 // ExchangePendingOAuthCompletion redeems a pending OAuth browser session into a frontend-safe payload.
 // POST /api/v1/auth/oauth/pending/exchange
 func (h *AuthHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
-	secureCookie := isRequestHTTPS(c)
-	clearCookies := func() {
-		clearOAuthPendingSessionCookie(c, secureCookie)
-		clearOAuthPendingBrowserCookie(c, secureCookie)
-	}
 	adoptionDecision, err := bindOptionalOAuthAdoptionDecision(c)
 	if err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
 
-	sessionToken, err := readOAuthPendingSessionCookie(c)
-	if err != nil || strings.TrimSpace(sessionToken) == "" {
-		clearCookies()
-		response.ErrorFrom(c, service.ErrPendingAuthSessionNotFound)
-		return
-	}
-	browserSessionKey, err := readOAuthPendingBrowserCookie(c)
-	if err != nil || strings.TrimSpace(browserSessionKey) == "" {
-		clearCookies()
-		response.ErrorFrom(c, service.ErrPendingAuthBrowserMismatch)
-		return
-	}
-
-	svc, err := h.pendingIdentityService()
+	svc, session, clearCookies, err := readPendingOAuthBrowserSession(c, h)
 	if err != nil {
-		clearCookies()
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	session, err := svc.GetBrowserSession(c.Request.Context(), sessionToken, browserSessionKey)
-	if err != nil {
-		clearCookies()
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -2041,13 +2019,30 @@ func (h *AuthHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 		return
 	}
 
-	if _, err := svc.ConsumeBrowserSession(c.Request.Context(), sessionToken, browserSessionKey); err != nil {
+	if _, err := svc.ConsumeBrowserSession(c.Request.Context(), session.SessionToken, session.BrowserSessionKey); err != nil {
 		clearCookies()
 		response.ErrorFrom(c, err)
 		return
 	}
 
 	if canIssueTokenPair {
+		if session.ProviderType == "newapi" && loginUser.TotpEnabled && h.settingSvc.IsTotpEnabled(c.Request.Context()) {
+			clearCookies()
+			if h.totpService == nil {
+				response.ErrorFrom(c, service.ErrServiceUnavailable)
+				return
+			}
+			tempToken, err := h.totpService.CreateLoginSession(c.Request.Context(), loginUser.ID, loginUser.Email)
+			if err != nil {
+				response.InternalError(c, "Failed to create 2FA session")
+				return
+			}
+			payload["requires_2fa"] = true
+			payload["temp_token"] = tempToken
+			payload["user_email_masked"] = service.MaskEmail(loginUser.Email)
+			response.Success(c, payload)
+			return
+		}
 		tokenPair, err := h.authService.GenerateTokenPair(c.Request.Context(), loginUser, "")
 		if err != nil {
 			clearCookies()

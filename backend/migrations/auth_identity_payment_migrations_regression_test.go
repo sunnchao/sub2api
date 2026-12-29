@@ -240,3 +240,20 @@ func TestMigration173AllowsCyberBlockedUsageRequestType(t *testing.T) {
 	require.Contains(t, sql, "ADD CONSTRAINT usage_logs_request_type_check")
 	require.Contains(t, sql, "CHECK (request_type IN (0, 1, 2, 3, 4)) NOT VALID")
 }
+
+func TestMigration271AddsNewAPIProviderType(t *testing.T) {
+	content, err := FS.ReadFile("271_add_newapi_provider_type.sql")
+	require.NoError(t, err)
+
+	sql := string(content)
+	for _, constraint := range []string{
+		"users_signup_source_check",
+		"auth_identities_provider_type_check",
+		"auth_identity_channels_provider_type_check",
+		"pending_auth_sessions_provider_type_check",
+		"user_provider_default_grants_provider_type_check",
+	} {
+		require.Contains(t, sql, constraint)
+	}
+	require.Contains(t, sql, "'newapi'")
+}

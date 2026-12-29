@@ -6,7 +6,7 @@
       >
         {{ providerInitial }}
       </span>
-      {{ t('auth.oidc.signIn', { providerName: normalizedProviderName }) }}
+      {{ provider === 'newapi' ? t('auth.newapi.signIn') : t('auth.oidc.signIn', { providerName: normalizedProviderName }) }}
     </button>
 
     <div v-if="showDivider" class="flex items-center gap-3">
@@ -30,9 +30,11 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   affCode?: string
   providerName?: string
+  provider?: 'oidc' | 'newapi'
   showDivider?: boolean
 }>(), {
   providerName: 'OIDC',
+  provider: 'oidc',
   showDivider: true
 })
 const emit = defineEmits<{
@@ -52,6 +54,6 @@ const providerInitial = computed(() => normalizedProviderName.value.charAt(0).to
 function startLogin(): void {
   const redirectTo = (route.query.redirect as string) || '/dashboard'
   storeOAuthAffiliateCode(resolveAffiliateReferralCode(props.affCode, route.query.aff, route.query.aff_code))
-  emit('start', { provider: 'oidc', params: { redirect: redirectTo } })
+  emit('start', { provider: props.provider, params: { redirect: redirectTo } })
 }
 </script>

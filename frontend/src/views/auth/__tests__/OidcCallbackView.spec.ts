@@ -100,6 +100,57 @@ describe('OidcCallbackView', () => {
     sessionStorage.clear()
   })
 
+  function mountNewAPI() {
+    return mount(OidcCallbackView, {
+      props: { provider: 'newapi' },
+      global: {
+        stubs: {
+          AuthLayout: { template: '<div><slot /></div>' },
+          RouterLink: { template: '<a><slot /></a>' },
+          transition: false
+        }
+      }
+    })
+  }
+
+  it('only accepts the pending session for New API and restores its redirect', async () => {
+    window.location.hash = '#access_token=ignored'
+    exchangePendingOAuthCompletion.mockResolvedValue({
+      access_token: 'session-access',
+      refresh_token: 'session-refresh',
+      expires_in: 3600,
+      redirect: '/profile'
+    })
+    const wrapper = mountNewAPI()
+    await flushPromises()
+    expect(wrapper.text()).toContain('New API')
+    expect(setToken).toHaveBeenCalledWith('session-access')
+    expect(localStorage.getItem('refresh_token')).toBe('session-refresh')
+    expect(replace).toHaveBeenCalledWith('/profile')
+  })
+
+  it('offers account selection on first New API sign-in', async () => {
+    exchangePendingOAuthCompletion.mockResolvedValue({ step: 'choose_account_action_required' })
+    const wrapper = mountNewAPI()
+    await flushPromises()
+    expect(wrapper.text()).toContain('auth.oauthFlow.bindExistingAccount')
+    expect(wrapper.text()).toContain('auth.oauthFlow.createNewAccount')
+    expect(setPendingAuthSession).toHaveBeenCalledWith(expect.objectContaining({ provider: 'newapi' }))
+    expect(setToken).not.toHaveBeenCalled()
+  })
+
+  it.each([['access_denied', 'cancelled'], ['invalid_state', 'expired'], ['exchange_failed', 'failed']])(
+    'shows the localized New API error for %s and a way back', async (error, key) => {
+      window.location.hash = '#error=' + error
+      const wrapper = mountNewAPI()
+      await flushPromises()
+      expect(wrapper.text()).toContain('auth.newapi.' + key)
+      expect(wrapper.text()).toContain('auth.backToLogin')
+      expect(exchangePendingOAuthCompletion).not.toHaveBeenCalled()
+      expect(setToken).not.toHaveBeenCalled()
+    }
+  )
+
   it('accepts the legacy fragment token success callback without pending-session exchange', async () => {
     window.location.hash =
       '#access_token=legacy-access-token&refresh_token=legacy-refresh-token&expires_in=3600&token_type=Bearer&redirect=%2Flegacy-dashboard'
