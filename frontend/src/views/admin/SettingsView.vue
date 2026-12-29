@@ -2424,6 +2424,8 @@
             </div>
           </div>
 
+          <ChirouConnectionSettings v-if="activeTab === 'security'" :step-up="settingsStepUp" />
+
           <!-- LinuxDo Connect OAuth 登录 -->
           <div class="card">
             <div
@@ -9149,6 +9151,7 @@ import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vu
 import GroupBadge from "@/components/common/GroupBadge.vue";
 import GroupOptionItem from "@/components/common/GroupOptionItem.vue";
 import Toggle from "@/components/common/Toggle.vue";
+import ChirouConnectionSettings from "@/components/auth/ChirouConnectionSettings.vue";
 import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";

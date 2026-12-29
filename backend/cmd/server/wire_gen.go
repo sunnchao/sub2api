@@ -101,7 +101,13 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	userAttributeValueRepository := repository.NewUserAttributeValueRepository(client)
 	userAttributeService := service.NewUserAttributeService(userAttributeDefinitionRepository, userAttributeValueRepository)
 	newAPIOAuthStateStore := repository.NewNewAPIOAuthStateStore(redisClient)
-	authHandler := handler.ProvideAuthHandler(configConfig, authService, userService, settingService, promoService, redeemService, totpService, userAttributeService, expiringBalanceService, newAPIOAuthStateStore)
+	newAPIMigrationRepository := repository.NewNewAPIMigrationRepository(db)
+	newAPIMigrationEncryptor, err := repository.ProvideNewAPIMigrationEncryptor(configConfig, secretEncryptor)
+	if err != nil {
+		return nil, err
+	}
+	newAPIMigrationService := service.ProvideNewAPIMigrationService(newAPIMigrationRepository, settingRepository, settingService, userRepository, redeemCodeRepository, billingCacheService, apiKeyAuthCacheInvalidator, newAPIMigrationEncryptor, configConfig)
+	authHandler := handler.ProvideAuthHandler(configConfig, authService, userService, settingService, promoService, redeemService, totpService, userAttributeService, expiringBalanceService, newAPIOAuthStateStore, newAPIMigrationService)
 	userHandler := handler.ProvideUserHandler(userService, authService, emailService, emailCache, affiliateService, serviceUserPlatformQuotaRepository, expiringBalanceService)
 	mcpoAuthHandler := handler.NewMCPOAuthHandler(mcpoAuthService, totpService, userService, settingService, configConfig)
 	channelRepository := repository.NewChannelRepository(db)
@@ -181,8 +187,6 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	opsService := service.ProvideOpsService(opsRepository, settingRepository, configConfig, accountRepository, userRepository, concurrencyService, gatewayService, openAIGatewayService, geminiMessagesCompatService, antigravityGatewayService, opsSystemLogSink, settingService, authCacheInvalidationWorker, apiKeyService)
 	usageHandler := handler.NewUsageHandler(usageService, apiKeyService, opsService, settingService, channelService)
 	redeemHandler := handler.NewRedeemHandler(redeemService)
-	newAPIMigrationRepository := repository.NewNewAPIMigrationRepository(db)
-	newAPIMigrationService := service.ProvideNewAPIMigrationService(newAPIMigrationRepository, settingRepository, settingService, userRepository, redeemCodeRepository, billingCacheService, apiKeyAuthCacheInvalidator, secretEncryptor, configConfig)
 	newAPIMigrationHandler := handler.NewNewAPIMigrationHandler(newAPIMigrationService)
 	subscriptionHandler := handler.NewSubscriptionHandler(subscriptionService)
 	announcementRepository := repository.NewAnnouncementRepository(client)

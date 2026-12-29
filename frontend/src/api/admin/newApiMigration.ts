@@ -108,3 +108,38 @@ export const adminNewApiMigrationAPI = {
 }
 
 export default adminNewApiMigrationAPI
+
+export interface ChirouConnection {
+  issuer_url: string
+  redirect_url: string
+  client_id: string
+  display_name: string
+  enabled: boolean
+  link_enabled: boolean
+  migration_enabled: boolean
+  client_secret_configured: boolean
+  version: string
+  source: 'default' | 'environment' | 'database'
+  callback: string
+}
+
+export interface ChirouDiagnostics {
+  ok: boolean
+  checks: Record<string, boolean>
+}
+
+const connectionPath = '/admin/new-api-migration/connection'
+export const chirouConnection = {
+  async read() {
+    return (await apiClient.get<ChirouConnection>(connectionPath)).data
+  },
+  async save(input: ChirouConnection & { client_secret?: string; pairing_code?: string; reset?: boolean }) {
+    return (await apiClient.put<ChirouConnection>(connectionPath, input)).data
+  },
+  async test(input: ChirouConnection & { client_secret?: string }) {
+    return (await apiClient.post<ChirouDiagnostics>(connectionPath + '/test', input)).data
+  },
+  async logo(issuer_url: string) {
+    return (await apiClient.post<string>(connectionPath + '/logo', { issuer_url })).data
+  }
+}

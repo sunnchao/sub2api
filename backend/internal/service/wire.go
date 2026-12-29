@@ -1225,7 +1225,7 @@ func ProvideNewAPIMigrationService(
 	redeemCodeRepo RedeemCodeRepository,
 	billingCacheService *BillingCacheService,
 	authCacheInvalidator APIKeyAuthCacheInvalidator,
-	encryptor SecretEncryptor,
+	encryptor NewAPIMigrationEncryptor,
 	cfg *config.Config,
 ) *NewAPIMigrationService {
 	return NewNewAPIMigrationService(
@@ -1236,7 +1236,7 @@ func ProvideNewAPIMigrationService(
 		redeemCodeRepo,
 		billingCacheService,
 		authCacheInvalidator,
-		encryptor,
+		encryptor.SecretEncryptor,
 		NewNewAPIHTTPClient(),
 		cfg,
 	)

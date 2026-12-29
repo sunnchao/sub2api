@@ -9,7 +9,32 @@ export type NewApiMigrationStatus =
   | 'compensated'
   | 'needs_manual_review'
 
+export interface ChirouQuote {
+  transaction_id: string
+  amount_quota: number
+  amount_usd: string
+  credit: string
+  exchange_rate: string
+  subject: string
+  target: string
+  site_name: string
+}
+
 export interface NewApiMigrationUserInfo {
+  oauth?: boolean
+  state?: 'disabled' | 'unlinked' | 'linked' | 'authorize' | 'ready' | 'unavailable'
+  link_enabled?: boolean
+  account?: { subject: string; username: string }
+  pending_transaction?: string
+  balance?: {
+    preferred_username: string
+    available_quota: number
+    available_usd: string
+    quota_per_unit_decimal: string
+    min_migrate_quota: number
+    max_migrate_quota: number
+    can_migrate: boolean
+  }
   enabled: boolean
   migrate_from_enabled: boolean
   migrate_to_enabled: boolean
@@ -44,6 +69,7 @@ export interface NewApiMigrationPreviewResult {
 }
 
 export interface NewApiMigrationRecord {
+  transaction_id?: string
   id: number
   direction: NewApiMigrationDirection
   status: NewApiMigrationStatus
@@ -119,6 +145,21 @@ export async function listRecords(
 }
 
 export const newApiMigrationAPI = {
+  async authorize(intent: 'link' | 'balance_migrate') {
+    return (await apiClient.post<{ authorize_url: string }>('/auth/oauth/newapi/link/start', { intent })).data
+  },
+  async finish() {
+    return (await apiClient.post<{ intent: string }>('/auth/oauth/newapi/link/finish')).data
+  },
+  async quote(amount_quota: number) {
+    return (await apiClient.post<ChirouQuote>('/new-api-migration/quote', { amount_quota })).data
+  },
+  async confirm(transaction_id: string) {
+    return (await apiClient.post<NewApiMigrationExecuteResult>('/new-api-migration/confirm', { transaction_id, confirmed: true }, { timeout: 60000 })).data
+  },
+  async reconcile(transaction_id: string) {
+    return (await apiClient.post<NewApiMigrationExecuteResult>('/new-api-migration/reconcile', { transaction_id })).data
+  },
   getInfo,
   preview,
   execute,

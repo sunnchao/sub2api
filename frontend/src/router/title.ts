@@ -30,6 +30,7 @@ export interface RouteTitleOptions {
    * 仅充值 → 「充值」，仅订阅 → 「订阅」，缺省/两者都有 → 「充值/订阅」。
    */
   billingMode?: SiteBillingMode
+  newAPIProviderName?: string
 }
 
 export interface RouteMetaKeys {
@@ -68,6 +69,10 @@ export function resolveRouteDocumentTitle(
   customMenuItems: CustomMenuItem[] = [],
   options: RouteTitleOptions = {},
 ): string {
+  if (route.name === 'NewAPIOAuthCallback') {
+    const providerName = options.newAPIProviderName || 'Chirou API'
+    return resolveDocumentTitle(i18n.global.t('auth.newapi.title', { providerName }), siteName)
+  }
   const id = typeof route.params.id === 'string' ? route.params.id : ''
   const menuItem = route.name === 'CustomPage' && id
     ? customMenuItems.find((item) => item.id === id)

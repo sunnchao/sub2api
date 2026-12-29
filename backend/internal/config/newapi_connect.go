@@ -7,13 +7,15 @@ import (
 	"strings"
 )
 
+const NewAPICallbackPath = "/api/v1/auth/oauth/newapi/callback"
+
 // NewAPIConnectConfig connects to a single trusted New API sign-in service.
 type NewAPIConnectConfig struct {
-	Enabled      bool   `mapstructure:"enabled"`
-	IssuerURL    string `mapstructure:"issuer_url"`
-	ClientID     string `mapstructure:"client_id"`
+	Enabled      bool   `mapstructure:"enabled" json:"enabled"`
+	IssuerURL    string `mapstructure:"issuer_url" json:"issuer_url"`
+	ClientID     string `mapstructure:"client_id" json:"client_id"`
 	ClientSecret string `mapstructure:"client_secret" json:"-"`
-	RedirectURL  string `mapstructure:"redirect_url"`
+	RedirectURL  string `mapstructure:"redirect_url" json:"redirect_url"`
 }
 
 func (cfg NewAPIConnectConfig) Validate() error {
@@ -23,7 +25,7 @@ func (cfg NewAPIConnectConfig) Validate() error {
 	if err := validateNewAPIURL(cfg.IssuerURL, ""); err != nil {
 		return fmt.Errorf("newapi_connect.issuer_url invalid: %w", err)
 	}
-	if err := validateNewAPIURL(cfg.RedirectURL, "/api/v1/auth/oauth/newapi/callback"); err != nil {
+	if err := validateNewAPIURL(cfg.RedirectURL, NewAPICallbackPath); err != nil {
 		return fmt.Errorf("newapi_connect.redirect_url invalid: %w", err)
 	}
 	return nil

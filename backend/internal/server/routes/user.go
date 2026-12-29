@@ -137,7 +137,12 @@ func RegisterUserRoutes(
 		if h.NewAPIMigration != nil {
 			migration := authenticated.Group("/new-api-migration")
 			{
-				migration.GET("/info", h.NewAPIMigration.GetInfo)
+				authenticated.POST("/auth/oauth/newapi/link/start", panelRateLimiter.Heavy(), h.Auth.NewAPILinkStart)
+				authenticated.POST("/auth/oauth/newapi/link/finish", panelRateLimiter.Heavy(), h.Auth.NewAPILinkFinish)
+				migration.GET("/info", h.Auth.RequireNewAPIOrigin, h.NewAPIMigration.GetInfo)
+				migration.POST("/quote", panelRateLimiter.Heavy(), h.Auth.RequireNewAPIOrigin, h.Auth.NewAPIQuote)
+				migration.POST("/confirm", panelRateLimiter.Heavy(), h.Auth.RequireNewAPIOrigin, h.Auth.NewAPIConfirm)
+				migration.POST("/reconcile", panelRateLimiter.Heavy(), h.Auth.RequireNewAPIOrigin, h.Auth.NewAPIReconcile)
 				migration.POST("/preview", panelRateLimiter.Heavy(), h.NewAPIMigration.Preview)
 				migration.POST("/execute", panelRateLimiter.Heavy(), h.NewAPIMigration.Execute)
 				migration.GET("/records", h.NewAPIMigration.ListRecords)

@@ -138,7 +138,7 @@ func RegisterAdminRoutes(
 		registerCheckinRoutes(admin, h)
 
 		// New API 额度迁移配置与审计流水
-		registerNewAPIMigrationRoutes(admin, h)
+		registerNewAPIMigrationRoutes(admin, h, stepUpAuth, panelRateLimiter)
 
 		// 操作审计日志
 		registerAuditLogRoutes(admin, h, stepUpAuth)
@@ -185,12 +185,16 @@ func registerAuditLogRoutes(admin *gin.RouterGroup, h *handler.Handlers, _ middl
 	}
 }
 
-func registerNewAPIMigrationRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+func registerNewAPIMigrationRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware, limiter *middleware.PanelRateLimiter) {
 	if h.Admin == nil || h.Admin.NewAPIMigration == nil {
 		return
 	}
 	migration := admin.Group("/new-api-migration")
 	{
+		migration.GET("/connection", h.Admin.NewAPIMigration.Connection)
+		migration.PUT("/connection", gin.HandlerFunc(stepUpAuth), limiter.Heavy(), h.Admin.NewAPIMigration.Connection)
+		migration.POST("/connection/test", limiter.Heavy(), h.Admin.NewAPIMigration.DiagnoseConnection)
+		migration.POST("/connection/logo", limiter.Heavy(), h.Admin.NewAPIMigration.PreviewLogo)
 		migration.GET("/config", h.Admin.NewAPIMigration.GetConfig)
 		migration.PUT("/config", h.Admin.NewAPIMigration.UpdateConfig)
 		migration.POST("/test-connection", h.Admin.NewAPIMigration.TestConnection)

@@ -33,11 +33,13 @@ type newAPIMigrationExecuteRequest struct {
 // GetInfo 返回面向用户的 New API 迁移配置摘要（站点名、换算比例、功能开关）。
 // GET /api/v1/new-api-migration/info
 func (h *NewAPIMigrationHandler) GetInfo(c *gin.Context) {
-	if _, ok := middleware2.GetAuthSubjectFromContext(c); !ok {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
 		response.Unauthorized(c, "User not authenticated")
 		return
 	}
-	info, err := h.migrationService.GetUserInfo(c.Request.Context())
+	c.Header("Cache-Control", "no-store")
+	info, err := h.migrationService.UserMigrationInfo(c.Request.Context(), subject.UserID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
