@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,7 +63,14 @@ func (r *chirouTestStore) Transfer(_ context.Context, uid int64, key string) (*N
 	}
 	return r.transfer, NewAPIMigrationStatusPending, nil
 }
+func (r *chirouTestStore) FailTransfer(context.Context, string, string) error {
+	r.failCalls++
+	return nil
+}
 func (r *chirouTestStore) CompleteTransfer(_ context.Context, _ int64, _ string, receipt *NewAPIReceipt) (*NewAPIMigrationRecord, error) {
+	if r.completeErr != nil {
+		return nil, r.completeErr
+	}
 	if !r.complete && !r.transfer.Matches(receipt) {
 		return nil, ErrNewAPIPending
 	}
@@ -246,4 +255,125 @@ func TestNewAPIReceiptFullDebitRequiresExplicitZero(t *testing.T) {
 		err := json.Unmarshal([]byte(fields+test.suffix), &receipt)
 		require.Equal(t, test.match, err == nil && transfer.Matches(&receipt), test.suffix)
 	}
+}
+
+func TestNewAPITransferSettleErrorHandling(t *testing.T) {
+	setupFixture := func(t *testing.T) (*NewAPIMigrationService, *chirouTestStore, *httptest.Server, string) {
+		t.Helper()
+		svc, store := testChirou(t)
+		const origin = "http://localhost:4000"
+		var activeKey atomic.Value
+		activeKey.Store("pending-key")
+		mux := http.NewServeMux()
+		issuer := httptest.NewServer(mux)
+		t.Cleanup(issuer.Close)
+
+		conn := storedNewAPIConnection{EncryptedSecret: "enc:client"}
+		conn.IssuerURL, conn.RedirectURL, conn.ClientID = issuer.URL, origin+config.NewAPICallbackPath, "app"
+		conn.Version, conn.MigrationEnabled, conn.AppID = "version", true, 7
+		raw, err := json.Marshal(conn)
+		require.NoError(t, err)
+		store.settings.data[SettingKeyNewAPIConnection] = string(raw)
+		store.account.GrantCiphertext = "enc:grant"
+
+		makeReceipt := func(key string) NewAPIReceipt {
+			return NewAPIReceipt{
+				AppID: 7, MigrationID: "mig-settle", Key: key, Status: "succeeded",
+				Issuer: issuer.URL, Subject: "42", Target: "10", Origin: origin,
+				Quota: 2, USD: "0.666666", Unit: "3", Before: 2, After: 0,
+			}
+		}
+		mux.HandleFunc(chirouAPIPath+"balance", func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(NewAPIBalance{
+				Category: "balance", Issuer: issuer.URL, Subject: "42",
+				Available: 2, Minimum: 1, Maximum: 2, CanMigrate: true,
+				Unit: "3", Scopes: []string{"balance:read", "balance:migrate"},
+			})
+		})
+		mux.HandleFunc(chirouAPIPath+"balance/migrate", func(w http.ResponseWriter, r *http.Request) {
+			var debit NewAPIDebit
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&debit))
+			activeKey.Store(debit.Key)
+			_ = json.NewEncoder(w).Encode(makeReceipt(debit.Key))
+		})
+		mux.HandleFunc(chirouAPIPath+"balance/migrations/", func(w http.ResponseWriter, r *http.Request) {
+			key := r.URL.Path[len(chirouAPIPath+"balance/migrations/"):]
+			_ = json.NewEncoder(w).Encode(makeReceipt(key))
+		})
+		return svc, store, issuer, origin
+	}
+
+	t.Run("confirm returns 409 when CompleteTransfer returns ErrNewAPIPending", func(t *testing.T) {
+		svc, store, _, _ := setupFixture(t)
+		quote, err := svc.QuoteNewAPI(t.Context(), 10, 2)
+		require.NoError(t, err)
+		store.completeErr = ErrNewAPIPending
+
+		_, err = svc.ConfirmNewAPI(t.Context(), *quote, "")
+		require.ErrorIs(t, err, ErrNewAPIPending)
+		require.Equal(t, http.StatusConflict, infraerrors.Code(err))
+		require.False(t, store.complete)
+		require.Zero(t, store.failCalls)
+	})
+
+	t.Run("reconcile returns 409 when CompleteTransfer returns ErrNewAPIPending", func(t *testing.T) {
+		svc, store, issuer, origin := setupFixture(t)
+		store.transfer = &NewAPITransfer{
+			UserID: 10, AppID: 7, ClientID: "app", Issuer: issuer.URL, Origin: origin, Version: "version",
+			Request: NewAPIDebit{Key: "pending-key", Subject: "42", Target: "10", Quota: 2, Unit: "3", USD: "0.666666", Confirmed: true},
+		}
+		store.completeErr = ErrNewAPIPending
+
+		_, err := svc.ReconcileNewAPI(t.Context(), 10, "pending-key")
+		require.ErrorIs(t, err, ErrNewAPIPending)
+		require.Equal(t, http.StatusConflict, infraerrors.Code(err))
+		require.False(t, store.complete)
+		require.Zero(t, store.failCalls)
+	})
+
+	t.Run("confirm returns 500 internal error on db constraint error without failing reservation", func(t *testing.T) {
+		svc, store, _, _ := setupFixture(t)
+		quote, err := svc.QuoteNewAPI(t.Context(), 10, 2)
+		require.NoError(t, err)
+		dbErr := errors.New(`pq: null value in column "created_at" of relation "redeem_codes" violates not-null constraint`)
+		store.completeErr = dbErr
+
+		_, err = svc.ConfirmNewAPI(t.Context(), *quote, "")
+		require.ErrorIs(t, err, ErrNewAPISettlementFailed)
+		require.ErrorIs(t, err, dbErr)
+		require.NotErrorIs(t, err, ErrNewAPIPending)
+		require.True(t, infraerrors.IsInternalServer(err))
+		statusCode, body := infraerrors.ToHTTP(err)
+		require.Equal(t, http.StatusInternalServerError, statusCode)
+		require.Equal(t, "NEWAPI_TRANSFER_SETTLEMENT_FAILED", body.Reason)
+		require.NotContains(t, body.Message, "redeem_codes")
+		require.NotContains(t, body.Message, "not-null constraint")
+		require.False(t, store.complete)
+		require.Zero(t, store.failCalls)
+		require.NotNil(t, store.transfer)
+	})
+
+	t.Run("reconcile returns 500 on db connection error and succeeds on retry", func(t *testing.T) {
+		svc, store, issuer, origin := setupFixture(t)
+		store.transfer = &NewAPITransfer{
+			UserID: 10, AppID: 7, ClientID: "app", Issuer: issuer.URL, Origin: origin, Version: "version",
+			Request: NewAPIDebit{Key: "retry-key", Subject: "42", Target: "10", Quota: 2, Unit: "3", USD: "0.666666", Confirmed: true},
+		}
+		dbErr := errors.New("pq: connection reset by peer")
+		store.completeErr = dbErr
+
+		_, err := svc.ReconcileNewAPI(t.Context(), 10, "retry-key")
+		require.ErrorIs(t, err, ErrNewAPISettlementFailed)
+		require.ErrorIs(t, err, dbErr)
+		require.NotErrorIs(t, err, ErrNewAPIPending)
+		require.True(t, infraerrors.IsInternalServer(err))
+		require.False(t, store.complete)
+		require.Zero(t, store.failCalls)
+
+		store.completeErr = nil
+		result, err := svc.ReconcileNewAPI(t.Context(), 10, "retry-key")
+		require.NoError(t, err)
+		require.Equal(t, int64(12), result.Record.ID)
+		require.True(t, store.complete)
+	})
 }
