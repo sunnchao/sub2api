@@ -62,10 +62,10 @@
         {{ t('common.loading') }}
       </div>
 
-      <ChirouTransfer v-else-if="info?.oauth" :info="info" :message="oauthMessage" :message-is-error="oauthMessageIsError" @refresh="refresh" />
+      <ChirouTransfer v-else-if="info?.oauth" :info="info" :message="oauthMessage" :message-is-error="oauthMessageIsError" @refresh="refresh(1, $event)" />
       <div v-else-if="!info && errorMessage" class="card p-5 text-sm text-red-600" role="alert">
         {{ errorMessage }}
-        <button class="btn btn-secondary" type="button" @click="refresh">{{ t('newApiMigration.transfer.refresh') }}</button>
+        <button class="btn btn-secondary" type="button" @click="refresh()">{{ t('newApiMigration.transfer.refresh') }}</button>
       </div>
       <!-- Disabled State -->
       <div
@@ -310,14 +310,15 @@
           <button
             type="button"
             class="btn btn-ghost btn-sm"
-            :disabled="loadingRecords"
-            @click="fetchRecords(recordsPage)"
+            :aria-label="t('newApiMigration.transfer.refresh')"
+            :disabled="loadingRecords || loadingInfo"
+            @click="info?.oauth ? refresh(recordsPage) : fetchRecords(recordsPage)"
           >
             <Icon name="refresh" size="sm" :class="{ 'animate-spin': loadingRecords }" />
           </button>
         </div>
 
-        <div v-if="loadingRecords && records.length === 0" class="p-8 text-center text-sm text-gray-500">
+        <div v-if="(loadingInfo || loadingRecords) && records.length === 0" class="p-8 text-center text-sm text-gray-500">
           {{ t('common.loading') }}
         </div>
         <div
@@ -449,6 +450,7 @@ const errorMessage = ref('')
 
 const records = ref<NewApiMigrationRecord[]>([])
 const loadingRecords = ref(false)
+let recordsRequest = 0
 const recordsPage = ref(1)
 const recordsPageSize = ref(20)
 const recordsTotal = ref(0)
@@ -537,10 +539,35 @@ function extractErrorMessage(err: unknown): string {
   return t('common.error')
 }
 
-async function fetchInfo() {
+async function loadMigrationInfo(checkedKey?: string): Promise<NewApiMigrationUserInfo> {
+  const current = await newApiMigrationAPI.getInfo()
+  const key = current.pending_transaction
+  // A debit can be committed even when the balance is zero or temporarily unreadable.
+  // Check once per page load/refresh. A manual lookup already checked this key.
+  if (!current.oauth || !key || key === checkedKey || (current.state !== 'ready' && current.state !== 'unavailable')) {
+    return current
+  }
+  try {
+    const { record } = await newApiMigrationAPI.reconcile(key)
+    if (record.transaction_id !== key || record.status !== 'completed') return current
+    appStore.showSuccess(t('newApiMigration.transfer.credited', { credit: record.sub2api_balance_delta }))
+  } catch (err) {
+    const { reason, status } = err as { reason?: string; status?: number }
+    // The server may have committed before the browser lost the response.
+    if (status === 0 || (status && status >= 500)) return newApiMigrationAPI.getInfo().catch(() => current)
+    if (reason === 'NEWAPI_REAUTHORIZE') return { ...current, state: 'authorize' }
+    if (reason === 'NEW_API_MIGRATION_NEEDS_REVIEW' || reason === 'NEWAPI_CONNECTION_CHANGED' || reason === 'NEWAPI_CONNECTION_INVALID') {
+      return { ...current, state: 'review' }
+    }
+    return current
+  }
+  return newApiMigrationAPI.getInfo()
+}
+
+async function loadMigration(page = 1, checkedKey?: string) {
   loadingInfo.value = true
   try {
-    info.value = await newApiMigrationAPI.getInfo()
+    info.value = await loadMigrationInfo(checkedKey)
   } catch (err) {
     info.value = null
     const reason = (err as { reason?: string }).reason
@@ -550,19 +577,24 @@ async function fetchInfo() {
   } finally {
     loadingInfo.value = false
   }
+  // Read the ledger and local balance after any settlement, including on OAuth return.
+  await Promise.allSettled([fetchRecords(page), authStore.refreshUser()])
 }
 
 async function fetchRecords(page = 1) {
+  const request = ++recordsRequest
   loadingRecords.value = true
   try {
     const res = await newApiMigrationAPI.listRecords(page, recordsPageSize.value)
+    // A response started before settlement must not replace the refreshed ledger.
+    if (request !== recordsRequest) return
     records.value = res.items || []
     recordsTotal.value = res.total || 0
     recordsPage.value = res.page || page
   } catch (err) {
-    appStore.showError(extractErrorMessage(err))
+    if (request === recordsRequest) appStore.showError(extractErrorMessage(err))
   } finally {
-    loadingRecords.value = false
+    if (request === recordsRequest) loadingRecords.value = false
   }
 }
 
@@ -610,10 +642,10 @@ async function handleExecute() {
   }
 }
 
-function refresh() {
+function refresh(page = 1, checkedKey?: string) {
   oauthMessage.value = ''
   oauthMessageIsError.value = false
-  void Promise.allSettled([fetchInfo(), fetchRecords(1), authStore.refreshUser()])
+  void loadMigration(page, checkedKey)
 }
 
 onMounted(async () => {
@@ -642,6 +674,6 @@ onMounted(async () => {
     oauthMessageIsError.value = isError
     oauthMessage.value = t('newApiMigration.transfer.' + message)
   }
-  await Promise.allSettled([fetchInfo(), fetchRecords(1)])
+  await loadMigration()
 })
 </script>

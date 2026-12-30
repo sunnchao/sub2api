@@ -79,6 +79,19 @@ func TestNewAPITransferAtomicSettlement(t *testing.T) {
 	pending, err := repo.PendingTransfer(ctx, uid, site, conn.ClientID, "42")
 	require.NoError(t, err)
 	require.Equal(t, key, pending)
+	// The unsettled index covers the source account across OAuth clients.
+	// A new client must not hide the original reservation or take it over.
+	pending, err = repo.PendingTransfer(ctx, uid, site, "another-client", "42")
+	require.ErrorIs(t, err, service.ErrNewAPIMigrationNeedsReview)
+	require.Equal(t, key, pending)
+	pending, err = repo.PendingTransfer(ctx, uid+1, site, conn.ClientID, "42")
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	legacy.NewAPIUserID = 44
+	require.NoError(t, repo.CreatePending(ctx, legacy))
+	pending, err = repo.PendingTransfer(ctx, uid, site, conn.ClientID, "44")
+	require.ErrorIs(t, err, service.ErrNewAPIMigrationNeedsReview)
+	require.Empty(t, pending)
 	results := make(chan error, 6)
 	for range cap(results) {
 		go func() {

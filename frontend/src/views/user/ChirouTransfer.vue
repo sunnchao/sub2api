@@ -23,17 +23,18 @@
     </dl>
     <p v-if="message" :role="messageIsError ? 'alert' : 'status'" class="text-sm" :class="messageIsError ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'">{{ message }}</p>
     <p v-if="error" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
-    <div v-if="info.pending_transaction" class="space-y-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
-      <p>{{ label('pending') }}</p>
-      <code class="block break-all text-xs">{{ info.pending_transaction }}</code>
-      <button v-if="info.state !== 'authorize'" class="btn btn-secondary" type="button" :disabled="busy" @click="transfer('reconcile')">{{ label('reconcile') }}</button>
+    <div v-if="info.pending_transaction || info.state === 'review'" class="space-y-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
+      <p v-if="info.state === 'review'">{{ label('pendingReview') }}</p>
+      <p v-else>{{ label(info.state === 'authorize' ? 'pendingGrant' : 'pending') }}</p>
+      <code v-if="info.pending_transaction" class="block break-all text-xs">{{ info.pending_transaction }}</code>
+      <button v-if="info.state === 'ready' || info.state === 'unavailable'" class="btn btn-secondary" type="button" :disabled="busy" @click="transfer('reconcile')">{{ label('reconcile') }}</button>
     </div>
     <template v-if="info.state === 'unlinked' && info.link_enabled">
       <p class="text-sm text-gray-600 dark:text-dark-300">{{ label(info.migrate_from_enabled ? 'linkAndGrantHint' : 'linkHint') }}</p>
       <button class="btn btn-primary w-full" :disabled="busy" type="button" @click="authorize(info.migrate_from_enabled ? 'balance_migrate' : 'link')">{{ label('link') }}</button>
     </template>
     <template v-else-if="info.state === 'authorize'">
-      <p class="text-sm text-gray-600 dark:text-dark-300">{{ label('grantHint') }}</p>
+      <p v-if="!info.pending_transaction" class="text-sm text-gray-600 dark:text-dark-300">{{ label('grantHint') }}</p>
       <button class="btn btn-primary w-full" :disabled="busy" type="button" @click="authorize('balance_migrate')">{{ label('grant') }}</button>
     </template>
     <div v-else-if="info.state === 'ready' && info.balance && !info.pending_transaction" class="space-y-4">
@@ -49,7 +50,7 @@
       <button class="btn btn-primary w-full" type="button" :disabled="busy || !valid" @click="preview">{{ label('preview') }}</button>
     </div>
     <p v-else-if="info.state === 'unavailable'" class="text-sm text-amber-600">{{ label('unavailable') }}</p>
-    <p v-else-if="!info.pending_transaction" class="text-sm text-amber-600">{{ label(info.state === 'unlinked' ? 'linkDisabled' : 'disabled') }}</p>
+    <p v-else-if="!info.pending_transaction && info.state !== 'review'" class="text-sm text-amber-600">{{ label(info.state === 'unlinked' ? 'linkDisabled' : 'disabled') }}</p>
     <ConfirmDialog :show="!!quote" :title="label('confirm')" :message="confirmation" :confirm-text="label('confirm')" danger @confirm="transfer('confirm')" @cancel="quote = undefined" />
   </section>
 </template>
@@ -64,7 +65,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
 
 const props = defineProps<{ info: NewApiMigrationUserInfo; message: string; messageIsError?: boolean }>()
-const emit = defineEmits<{ refresh: [] }>()
+const emit = defineEmits<{ refresh: [checkedKey?: string] }>()
 const { t } = useI18n()
 const label = (key: string) => t('newApiMigration.transfer.' + key, { name: props.info.site_name })
 const app = useAppStore()
@@ -128,10 +129,11 @@ async function transfer(action: 'confirm' | 'reconcile') {
     const result = await api[action](key)
     app.showSuccess(t('newApiMigration.transfer.credited', { credit: result.record.sub2api_balance_delta }))
   } catch (err) {
-    showError(err)
+    // A pending confirmation is followed by a lookup of the reserved order.
+    if (action !== 'confirm' || (err as { reason?: string }).reason !== 'NEWAPI_TRANSFER_PENDING') showError(err)
   } finally {
     busy.value = false
-    emit('refresh')
+    emit('refresh', action === 'reconcile' ? key : undefined)
   }
 }
 </script>

@@ -51,6 +51,8 @@ export default {
     available: "Available balance",
     refresh: "Refresh",
     pending: "The previous transfer is pending. Check its result before starting another.",
+    pendingGrant: "Your previous transfer is pending. Reauthorize the same source account to check the original transfer automatically when you return.",
+    pendingReview: "Your previous transfer is pending. Ask an administrator to check the original application settings and transaction, then refresh this page.",
     review: "Transaction details conflict. Contact the administrator with the transaction ID.",
     reconcile: "Check original transfer",
     linkHint: "Sign in to {name} to link your current account. Balance access and transfer confirmation are separate.",
