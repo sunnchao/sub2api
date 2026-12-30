@@ -83,6 +83,21 @@ type NewAPIReceipt struct {
 	After       int64  `json:"balance_after_quota"`
 }
 
+func (r *NewAPIReceipt) UnmarshalJSON(data []byte) error {
+	// A full debit must explicitly report zero. Missing and null JSON fields
+	// leave an int64 unchanged, so start outside the valid balance range.
+	type receipt NewAPIReceipt
+	decoded := receipt{After: -1}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.After < 0 {
+		return errors.New("missing or invalid balance_after_quota")
+	}
+	*r = NewAPIReceipt(decoded)
+	return nil
+}
+
 func (t *NewAPITransfer) Matches(receipt *NewAPIReceipt) bool {
 	req := t.Request
 	return receipt != nil && receipt.MigrationID != "" && receipt.Status == "succeeded" &&
@@ -113,7 +128,7 @@ func newAPIAmounts(quota int64, unit, rate string) (string, string, error) {
 	return usd.StringFixed(6), credit.StringFixed(6), nil
 }
 
-func (s *NewAPIMigrationService) readNewAPIBalance(ctx context.Context, conn NewAPIConnection, account *NewAPIAccount) (*NewAPIBalance, string, error) {
+func (s *NewAPIMigrationService) readNewAPIBalance(ctx context.Context, conn NewAPIConnection, account *NewAPIAccount, requireMigration bool) (*NewAPIBalance, string, error) {
 	if account == nil || !conn.MigrationEnabled || conn.AppID <= 0 || account.GrantCiphertext == "" || s.encryptor == nil {
 		return nil, "", ErrNewAPIAuthorization
 	}
@@ -128,7 +143,8 @@ func (s *NewAPIMigrationService) readNewAPIBalance(ctx context.Context, conn New
 	if balance.Issuer != conn.IssuerURL || balance.Subject != account.Subject || !chirouUnitPattern.MatchString(balance.Unit) || balance.Available < 0 || balance.Available > newAPIMaxQuota {
 		return nil, "", ErrNewAPIConflict
 	}
-	if balance.Category != "balance" || slices.Contains(balance.Scopes, "login") || !slices.Contains(balance.Scopes, "balance:read") || !slices.Contains(balance.Scopes, "balance:migrate") {
+	if balance.Category != "balance" || slices.Contains(balance.Scopes, "login") || !slices.Contains(balance.Scopes, "balance:read") ||
+		(requireMigration && !slices.Contains(balance.Scopes, "balance:migrate")) {
 		return nil, "", ErrNewAPIAuthorization
 	}
 	return &balance, token, nil
@@ -172,14 +188,22 @@ func (s *NewAPIMigrationService) UserMigrationInfo(ctx context.Context, userID i
 		return info, nil
 	}
 	info.Pending, err = s.repo.PendingTransfer(ctx, userID, conn.IssuerURL, conn.ClientID, info.Account.Subject)
+	if errors.Is(err, ErrNewAPIMigrationNeedsReview) {
+		info.State = "review"
+		return info, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	balance, _, err := s.readNewAPIBalance(ctx, conn, info.Account)
+	// Checking an existing debit only requires balance:read. New quotes and
+	// confirmations always require balance:migrate as well.
+	balance, _, err := s.readNewAPIBalance(ctx, conn, info.Account, info.Pending == "")
 	if err != nil {
 		info.State = "unavailable"
 		if errors.Is(err, ErrNewAPIAuthorization) {
 			info.State = "authorize"
+		} else if info.Pending != "" && errors.Is(err, ErrNewAPIConnection) {
+			info.State = "review"
 		}
 		return info, nil
 	}
@@ -225,7 +249,7 @@ func (s *NewAPIMigrationService) quoteNewAPI(ctx context.Context, userID, quota 
 	if err != nil {
 		return nil, conn, "", err
 	}
-	balance, token, err := s.readNewAPIBalance(ctx, conn, account)
+	balance, token, err := s.readNewAPIBalance(ctx, conn, account, true)
 	if err != nil {
 		return nil, conn, "", err
 	}
@@ -260,6 +284,13 @@ func (s *NewAPIMigrationService) QuoteNewAPI(ctx context.Context, userID, quota 
 	transfer, _, _, err := s.quoteNewAPI(ctx, userID, quota)
 	if err != nil {
 		return nil, err
+	}
+	pending, err := s.repo.PendingTransfer(ctx, userID, transfer.Issuer, transfer.ClientID, transfer.Request.Subject)
+	if err != nil {
+		return nil, err
+	}
+	if pending != "" {
+		return nil, ErrNewAPIPending
 	}
 	transfer.Request.Key, err = oauth.GenerateState()
 	return transfer, err
@@ -350,8 +381,9 @@ func (s *NewAPIMigrationService) ReconcileNewAPI(ctx context.Context, userID int
 	var receipt NewAPIReceipt
 	path := "balance/migrations/" + url.PathEscape(key) + "?expected_sub=" + url.QueryEscape(account.Subject)
 	if err = chirouRequest(ctx, conn, http.MethodGet, path, nil, &receipt, token); err != nil {
-		if errors.Is(chirouRequestError(err), ErrNewAPIAuthorization) {
-			return nil, ErrNewAPIAuthorization
+		cause := chirouRequestError(err)
+		if errors.Is(cause, ErrNewAPIAuthorization) || errors.Is(cause, ErrNewAPIConnection) {
+			return nil, cause
 		}
 		return nil, ErrNewAPIPending
 	}
