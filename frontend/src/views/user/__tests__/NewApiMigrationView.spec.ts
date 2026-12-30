@@ -142,6 +142,51 @@ describe('NewApiMigrationView', () => {
     expect(mockQuote).not.toHaveBeenCalled()
   })
 
+  it('preserves pending banner and allows retry when reconcile returns 5xx', async () => {
+    mockGetInfo
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValue(emptyAccount)
+    mockReconcile
+      .mockRejectedValueOnce({ status: 500, reason: 'NEWAPI_TRANSFER_SETTLEMENT_FAILED' })
+      .mockRejectedValueOnce({ status: 500, reason: 'NEWAPI_TRANSFER_SETTLEMENT_FAILED' })
+      .mockResolvedValueOnce({ record: completed })
+    mockListRecords.mockImplementation(async () => ({
+      items: mockReconcile.mock.calls.length >= 3 ? [completed] : [],
+      total: mockReconcile.mock.calls.length >= 3 ? 1 : 0,
+      page: 1,
+      page_size: 20,
+      pages: 1
+    }))
+
+    const wrapper = mountMigration()
+    await flushPromises()
+    expect(mockReconcile).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('newApiMigration.transfer.pending')
+    expect(wrapper.text()).toContain('original-key')
+    expect(wrapper.find('#transfer-amount').exists()).toBe(false)
+    const reconcileBtn = () => wrapper.findAll('button').find(b => b.text() === 'newApiMigration.transfer.reconcile')
+    expect(reconcileBtn()).toBeDefined()
+
+    await reconcileBtn()!.trigger('click')
+    await flushPromises()
+    expect(mockReconcile).toHaveBeenCalledTimes(2)
+    expect(mockShowError).toHaveBeenCalledWith('newApiMigration.transfer.failed')
+    expect(wrapper.text()).toContain('newApiMigration.transfer.pending')
+    expect(wrapper.text()).toContain('original-key')
+    expect(wrapper.find('#transfer-amount').exists()).toBe(false)
+    expect(reconcileBtn()).toBeDefined()
+
+    await reconcileBtn()!.trigger('click')
+    await flushPromises()
+    expect(mockReconcile.mock.calls).toEqual([['original-key'], ['original-key'], ['original-key']])
+    expect(wrapper.text()).toContain('+$3.086418')
+    expect(wrapper.text()).not.toContain('newApiMigration.transfer.pending')
+    expect(mockConfirm).not.toHaveBeenCalled()
+    expect(mockQuote).not.toHaveBeenCalled()
+  })
+
   it.each(['original-key', undefined])('blocks migration and asks for administrator review for an incompatible order (%s)', async (key) => {
     mockGetInfo.mockResolvedValue({ ...pending, pending_transaction: key, state: 'review', balance: undefined })
     const wrapper = mountMigration()

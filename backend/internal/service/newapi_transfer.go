@@ -12,14 +12,17 @@ import (
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/oauth"
 	"github.com/shopspring/decimal"
+	"go.uber.org/zap"
 )
 
 var (
-	ErrNewAPIAmount   = infraerrors.BadRequest("NEWAPI_AMOUNT_INVALID", "Select a valid amount")
-	ErrNewAPIPending  = infraerrors.Conflict("NEWAPI_TRANSFER_PENDING", "Check the existing transaction before making another transfer")
-	chirouUnitPattern = regexp.MustCompile(`^[0-9]{1,16}(\.[0-9]{1,12})?$`)
+	ErrNewAPIAmount           = infraerrors.BadRequest("NEWAPI_AMOUNT_INVALID", "Select a valid amount")
+	ErrNewAPIPending          = infraerrors.Conflict("NEWAPI_TRANSFER_PENDING", "Check the existing transaction before making another transfer")
+	ErrNewAPISettlementFailed = infraerrors.InternalServer("NEWAPI_TRANSFER_SETTLEMENT_FAILED", "Failed to settle transfer")
+	chirouUnitPattern         = regexp.MustCompile(`^[0-9]{1,16}(\.[0-9]{1,12})?$`)
 )
 
 const newAPIMaxQuota int64 = 9007199254740991
@@ -396,7 +399,15 @@ func (s *NewAPIMigrationService) settleNewAPI(ctx context.Context, transfer *New
 	}
 	record, err := s.repo.CompleteTransfer(ctx, transfer.UserID, transfer.Request.Key, receipt)
 	if err != nil {
-		return nil, ErrNewAPIPending
+		if errors.Is(err, ErrNewAPIPending) {
+			return nil, ErrNewAPIPending
+		}
+		logger.L().Error("new-api transfer settlement failed",
+			zap.Int64("user_id", transfer.UserID),
+			zap.String("transaction_id", transfer.Request.Key),
+			zap.Error(err),
+		)
+		return nil, ErrNewAPISettlementFailed.WithCause(err)
 	}
 	s.invalidateNewAPIBalance(transfer.UserID)
 	record.ClientIP = ""

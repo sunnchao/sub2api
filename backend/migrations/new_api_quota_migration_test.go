@@ -31,3 +31,11 @@ func TestNewAPIOAuthMigrationSQL(t *testing.T) {
 	require.Contains(t, sql, "CREATE UNIQUE INDEX IF NOT EXISTS uidx_new_api_migration_legacy_once ON new_api_migration_records (site_url, new_api_user_id) WHERE transaction_id IS NULL AND direction = 'from_new_api' AND status IN ('pending', 'completed', 'needs_manual_review')")
 	require.Contains(t, sql, "DROP INDEX IF EXISTS uidx_new_api_migration_from_once")
 }
+
+func TestRedeemCodesCreatedAtDefaultMigrationSQL(t *testing.T) {
+	content, err := FS.ReadFile("273_redeem_codes_created_at_default.sql")
+	require.NoError(t, err)
+
+	sql := strings.Join(strings.Fields(string(content)), " ")
+	require.Contains(t, sql, "ALTER TABLE redeem_codes ALTER COLUMN created_at SET DEFAULT NOW();")
+}

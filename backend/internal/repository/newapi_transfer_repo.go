@@ -148,8 +148,8 @@ func creditNewAPITransfer(ctx context.Context, tx *sql.Tx, t *service.NewAPITran
    UPDATE users SET balance=balance+$1::numeric,updated_at=NOW() WHERE id=$2 AND deleted_at IS NULL
    RETURNING id,balance
  ), history AS (
-   INSERT INTO redeem_codes (code,type,value,status,used_by,used_at,notes)
-   SELECT $3,$4,$1::numeric,$5,id,NOW(),$6 FROM credit RETURNING id
+   INSERT INTO redeem_codes (code,type,value,status,used_by,used_at,notes,created_at)
+   SELECT $3,$4,$1::numeric,$5,id,NOW(),$6,NOW() FROM credit RETURNING id
  ) UPDATE new_api_migration_records SET status='completed',new_api_quota_before=$7,new_api_quota_after=$8,
    sub2api_balance_before=credit.balance-$1::numeric,sub2api_balance_after=credit.balance,
    redeem_code_id=history.id,upstream_receipt=$9,completed_at=NOW(),updated_at=NOW()
