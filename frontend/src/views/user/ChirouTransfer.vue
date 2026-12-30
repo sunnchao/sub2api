@@ -13,7 +13,7 @@
     <dl v-if="info.account" class="grid gap-4 rounded-xl bg-gray-50 p-4 dark:bg-dark-800 sm:grid-cols-2">
       <div>
         <dt class="text-sm text-gray-500">{{ label('source') }}</dt>
-        <dd class="break-all font-medium">{{ info.balance?.preferred_username || info.account.username }} #{{ info.account.subject }}</dd>
+        <dd class="break-all font-medium">{{ [info.balance?.preferred_username || info.account.username, `#${info.account.subject}`].filter(Boolean).join(' ') }}</dd>
       </div>
       <div v-if="info.balance">
         <dt class="text-sm text-gray-500">{{ label('available') }}</dt>
@@ -21,7 +21,7 @@
         <dd class="text-xs text-gray-500">{{ info.balance.available_quota.toLocaleString() }} quota</dd>
       </div>
     </dl>
-    <p v-if="message" role="status" class="text-sm text-primary-600 dark:text-primary-400">{{ message }}</p>
+    <p v-if="message" :role="messageIsError ? 'alert' : 'status'" class="text-sm" :class="messageIsError ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'">{{ message }}</p>
     <p v-if="error" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <div v-if="info.pending_transaction" class="space-y-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
       <p>{{ label('pending') }}</p>
@@ -29,8 +29,8 @@
       <button v-if="info.state !== 'authorize'" class="btn btn-secondary" type="button" :disabled="busy" @click="transfer('reconcile')">{{ label('reconcile') }}</button>
     </div>
     <template v-if="info.state === 'unlinked' && info.link_enabled">
-      <p class="text-sm text-gray-600 dark:text-dark-300">{{ label('linkHint') }}</p>
-      <button class="btn btn-primary w-full" :disabled="busy" type="button" @click="authorize('link')">{{ label('link') }}</button>
+      <p class="text-sm text-gray-600 dark:text-dark-300">{{ label(info.migrate_from_enabled ? 'linkAndGrantHint' : 'linkHint') }}</p>
+      <button class="btn btn-primary w-full" :disabled="busy" type="button" @click="authorize(info.migrate_from_enabled ? 'balance_migrate' : 'link')">{{ label('link') }}</button>
     </template>
     <template v-else-if="info.state === 'authorize'">
       <p class="text-sm text-gray-600 dark:text-dark-300">{{ label('grantHint') }}</p>
@@ -63,7 +63,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
 
-const props = defineProps<{ info: NewApiMigrationUserInfo; message: string }>()
+const props = defineProps<{ info: NewApiMigrationUserInfo; message: string; messageIsError?: boolean }>()
 const emit = defineEmits<{ refresh: [] }>()
 const { t } = useI18n()
 const label = (key: string) => t('newApiMigration.transfer.' + key, { name: props.info.site_name })
@@ -95,6 +95,7 @@ function showError(err: unknown) {
 async function authorize(intent: 'link' | 'balance_migrate') {
   if (busy.value) return
   busy.value = true
+  error.value = ''
   try {
     const result = await api.authorize(intent)
     const url = new URL(result.authorize_url)

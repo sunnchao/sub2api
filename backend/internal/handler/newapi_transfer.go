@@ -17,7 +17,7 @@ import (
 // session through a different hostname on the same deployment.
 func (h *AuthHandler) RequireNewAPIOrigin(c *gin.Context) {
 	conn, err := h.newAPIConnection(c.Request.Context())
-	if err != nil || (conn.Version != "" && conn.MigrationEnabled && !matchesNewAPIOrigin(c, conn.RedirectURL)) {
+	if err != nil || ((conn.Enabled || conn.LinkEnabled || conn.MigrationEnabled) && conn.RedirectURL != "" && !matchesNewAPIOrigin(c, conn.RedirectURL)) {
 		c.Abort()
 		response.ErrorFrom(c, service.ErrNewAPIConnectionChanged)
 		return

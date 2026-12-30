@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -32,6 +33,8 @@ type NewAPIMigrationService struct {
 	encryptor            SecretEncryptor
 	client               NewAPIClient
 	cfg                  *config.Config
+	envProbeMu           sync.Mutex
+	envProbe             envConnectionProbe
 }
 
 // NewNewAPIMigrationService 构造 NewAPIMigrationService。
@@ -447,7 +450,7 @@ func (s *NewAPIMigrationService) loadActiveFromConfig(ctx context.Context) (*sto
 		if err != nil {
 			return nil, "", err
 		}
-		if conn.Version != "" && (!conn.MigrationEnabled || conn.IssuerURL != stored.BaseURL) {
+		if conn.Version != "" || conn.Enabled {
 			return nil, "", ErrNewAPIMigrationDisabled
 		}
 	}

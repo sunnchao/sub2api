@@ -216,6 +216,10 @@ func (h *AuthHandler) NewAPIOAuthCallback(c *gin.Context) {
 		redirectErr("exchange_failed")
 		return
 	}
+	if slices.Contains(identity.Scopes, "balance:read") || slices.Contains(identity.Scopes, "balance:migrate") || (identity.Category != "" && identity.Category != "identity") {
+		redirectErr("exchange_failed")
+		return
+	}
 	if cfg.Version != "" && (identity.Category != "identity" || identity.Intent != "login" || !slices.Contains(identity.Scopes, "login") || slices.Contains(identity.Scopes, "balance:read") || slices.Contains(identity.Scopes, "balance:migrate")) {
 		redirectErr("exchange_failed")
 		return

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -106,6 +107,18 @@ func chirouRequestError(err error) error {
 		return ErrNewAPIAuthorization
 	}
 	return ErrNewAPIUpstreamUnavailable
+}
+
+func RevokeNewAPIGrant(ctx context.Context, conn NewAPIConnection, token string) {
+	if token == "" || conn.Validate() != nil {
+		return
+	}
+	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	var out struct {
+		Revoked bool `json:"revoked"`
+	}
+	_ = chirouRequest(revokeCtx, conn, http.MethodPost, "grants/revoke", struct{}{}, &out, token)
 }
 
 func (conn NewAPIConnection) targetOrigin() string {

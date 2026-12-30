@@ -28,6 +28,7 @@ type newAPILinkTransaction struct {
 	Session         string
 	Redirect        string
 	Intent          string
+	Link            bool
 	ExpectedSubject string
 	Verifier        string
 	Code            string
@@ -75,6 +76,14 @@ func (h *AuthHandler) NewAPILinkStart(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	if req.Intent == "balance_migrate" && cfg.Version == "" && cfg.Enabled {
+		var err error
+		cfg, err = h.newAPI.ResolveNewAPIMigrationConnection(ctx)
+		if err != nil {
+			response.ErrorFrom(c, service.ErrNewAPIConnectionChanged)
+			return
+		}
+	}
 	account, err := h.newAPI.LinkedNewAPIAccount(ctx, cfg, user.UserID)
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -85,9 +94,13 @@ func (h *AuthHandler) NewAPILinkStart(c *gin.Context) {
 	switch {
 	case req.Intent == "link" && cfg.LinkEnabled && account == nil:
 		scope = "profile login"
+		tx.Link = true
 	case req.Intent == "balance_migrate" && cfg.MigrationEnabled && account != nil:
 		scope = "profile balance:read balance:migrate"
 		tx.ExpectedSubject = account.Subject
+	case req.Intent == "balance_migrate" && cfg.MigrationEnabled && cfg.LinkEnabled && account == nil:
+		scope = "profile balance:read balance:migrate"
+		tx.Link = true
 	default:
 		response.ErrorFrom(c, service.ErrNewAPIConflict)
 		return
@@ -182,7 +195,15 @@ func (h *AuthHandler) NewAPILinkFinish(c *gin.Context) {
 		response.ErrorFrom(c, service.ErrPendingAuthSessionNotFound)
 		return
 	}
-	if !(tx.Intent == "link" && cfg.LinkEnabled || tx.Intent == "balance_migrate" && cfg.MigrationEnabled) {
+	if tx.Intent == "balance_migrate" && cfg.Version == "" && cfg.Enabled {
+		var err error
+		cfg, err = h.newAPI.ResolveNewAPIMigrationConnection(ctx)
+		if err != nil {
+			response.ErrorFrom(c, service.ErrNewAPIConnectionChanged)
+			return
+		}
+	}
+	if !(tx.Intent == "link" && cfg.LinkEnabled || tx.Intent == "balance_migrate" && cfg.MigrationEnabled && (!tx.Link || cfg.LinkEnabled)) {
 		response.ErrorFrom(c, service.ErrNewAPIConnectionChanged)
 		return
 	}
@@ -198,17 +219,25 @@ func (h *AuthHandler) NewAPILinkFinish(c *gin.Context) {
 		}
 		err = h.newAPI.LinkNewAPIAccount(ctx, cfg, user.UserID, identity.Subject, identity.Username)
 	} else {
-		if identity.Category != "balance" || slices.Contains(identity.Scopes, "login") || identity.Subject != tx.ExpectedSubject {
-			response.ErrorFrom(c, service.ErrNewAPIConflict)
+		if identity.Category != "balance" || slices.Contains(identity.Scopes, "login") || !slices.Contains(identity.Scopes, "balance:read") || !slices.Contains(identity.Scopes, "balance:migrate") {
+			service.RevokeNewAPIGrant(ctx, cfg, identity.Token)
+			response.ErrorFrom(c, service.ErrNewAPIAuthorization)
 			return
 		}
-		err = h.newAPI.AcceptBalanceGrant(ctx, cfg, user.UserID, identity.Subject, identity.Token)
+		if tx.Link {
+			err = h.newAPI.LinkAndAcceptBalanceGrant(ctx, cfg, user.UserID, identity.Subject, identity.Username, identity.Token)
+		} else if identity.Subject != tx.ExpectedSubject {
+			service.RevokeNewAPIGrant(ctx, cfg, identity.Token)
+			err = service.ErrNewAPIConflict
+		} else {
+			err = h.newAPI.AcceptBalanceGrant(ctx, cfg, user.UserID, identity.Subject, identity.Token)
+		}
 	}
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, gin.H{"intent": tx.Intent})
+	response.Success(c, gin.H{"intent": tx.Intent, "linked": tx.Link})
 }
 
 func (h *AuthHandler) NewAPILogo(c *gin.Context) {

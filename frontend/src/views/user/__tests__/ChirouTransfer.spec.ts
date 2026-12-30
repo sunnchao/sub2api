@@ -75,14 +75,33 @@ describe('Chirou transfer', () => {
     expect(api.confirm).not.toHaveBeenCalled()
   })
 
-  it('offers separate linking and reauthorization actions without a token input', async () => {
+  it('offers one-click balance link for unlinked users and separate authorize for SSO users without a token input', async () => {
     const { wrapper, button } = setup({ state: 'unlinked', account: undefined, balance: undefined })
     expect(button('link')).toBeDefined()
     expect(wrapper.find('input').exists()).toBe(false)
-    await wrapper.setProps({ info: { ...info, state: 'authorize', balance: undefined, pending_transaction: 'pending-id' } })
+    await button('link').trigger('click')
+    expect(api.authorize).toHaveBeenCalledWith('balance_migrate')
+
+    await wrapper.setProps({ info: { ...info, state: 'unlinked', account: undefined, balance: undefined, migrate_from_enabled: false } })
+    await button('link').trigger('click')
+    expect(api.authorize).toHaveBeenCalledWith('link')
+
+    await wrapper.setProps({ info: { ...info, state: 'authorize', balance: undefined, pending_transaction: 'pending-id' }, message: 'conflict', messageIsError: true })
+    expect(wrapper.get('[role=alert]').text()).toBe('conflict')
     expect(button('grant')).toBeDefined()
     expect(button('reconcile')).toBeUndefined()
-    expect(api.authorize).not.toHaveBeenCalled()
+    await button('grant').trigger('click')
+    expect(api.authorize).toHaveBeenCalledTimes(3)
+    expect(api.authorize).toHaveBeenLastCalledWith('balance_migrate')
     expect(api.confirm).not.toHaveBeenCalled()
+  })
+
+  it('renders oauth status message when messageIsError is false', () => {
+    const okWrapper = mount(ChirouTransfer, {
+      props: { info: { ...info, state: 'ready' }, message: 'linkedAndAuthorized', messageIsError: false },
+      global: { stubs: { Icon: true, ConfirmDialog: true } }
+    })
+    expect(okWrapper.get('[role=status]').text()).toBe('linkedAndAuthorized')
+    expect(okWrapper.find('#new-api-access-token').exists()).toBe(false)
   })
 })
