@@ -120,7 +120,7 @@
               <label class="input-label">{{ t('usage.compactionFilter') }}</label>
               <Select v-model="filters.native_compaction_v2" :options="compactionOptions" @change="applyFilters" />
             </div>
-            <div v-if="subscriptionFeatureEnabled || usageStats?.benefit || filters.billing_type != null" class="w-full sm:w-auto sm:min-w-[200px]">
+            <div v-if="showBillingTypeFilter" class="w-full sm:w-auto sm:min-w-[200px]">
               <label class="input-label">{{ t('admin.usage.billingType') }}</label>
               <Select v-model="filters.billing_type" :options="billingTypeOptions" @change="applyFilters" />
             </div>
@@ -173,7 +173,7 @@
                 </button>
               </div>
             </div>
-            <button v-if="activeTab !== 'errors'" type="button" @click="exportToCSV" :disabled="exporting" class="btn btn-primary">
+            <button v-if="activeTab !== 'errors'" type="button" @click="exportToCSV" :disabled="exporting || loading || logsFailed" class="btn btn-primary">
               {{ exporting ? t('usage.exporting') : t('usage.exportCsv') }}
             </button>
           </div>
@@ -194,12 +194,14 @@
         <UsageTable
           :data="usageLogs"
           :loading="loading"
+          :load-failed="logsFailed"
           :columns="visibleColumns"
           :server-side-sort="true"
           :show-account-billing="false"
           :show-upstream-endpoint="false"
           default-sort-key="created_at"
           default-sort-order="desc"
+          @retry="refreshData"
           @sort="handleSort"
           @ipGeoBatchFailed="handleIpGeoBatchFailed"
         />
@@ -234,7 +236,7 @@
 
 <script setup lang="ts">
 import BenefitPanel from '@/components/user/BenefitPanel.vue'
-import { benefitExportValues, formatBenefitUSD, usageBillingLabelKey, usageBillingOptions, usageSubscriptionName } from '@/utils/usageBenefit'
+import { benefitExportValues, formatBenefitUSD, hasUsageBenefit, usageBillingLabelKey, usageBillingOptions, usageSubscriptionName } from '@/utils/usageBenefit'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
@@ -292,6 +294,7 @@ const upstreamEndpointStats = ref<EndpointStat[]>([])
 const endpointPathStats = ref<EndpointStat[]>([])
 
 const loading = ref(false)
+const logsFailed = ref(false)
 const chartsLoading = ref(false)
 const modelStatsLoading = ref(false)
 const endpointStatsLoading = ref(false)
@@ -416,6 +419,10 @@ const compactionOptions = computed<SelectOption[]>(() => [
   { value: true, label: t('usage.compactionOnly') },
 ])
 const subscriptionFeatureEnabled = computed(() => resolveFeatureFlag(appStore.cachedPublicSettings, FeatureFlags.subscription))
+const showBillingTypeFilter = computed(() =>
+  subscriptionFeatureEnabled.value || filters.value.billing_type != null ||
+  !!usageStats.value?.benefit || usageLogs.value.some(hasUsageBenefit)
+)
 const billingTypeOptions = computed<SelectOption[]>(() =>
   usageBillingOptions(t, subscriptionFeatureEnabled.value, filters.value.billing_type)
 )
@@ -489,6 +496,7 @@ const loadLogs = async () => {
   const controller = new AbortController()
   abortController = controller
   loading.value = true
+  logsFailed.value = false
   try {
     const res = await usageAPI.query(buildUsageListParams(pagination.page, pagination.page_size), {
       signal: controller.signal,
@@ -497,10 +505,12 @@ const loadLogs = async () => {
       usageLogs.value = res.items
       pagination.total = res.total
     }
-  } catch (error: any) {
-    if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED') {
-      appStore.showError(t('usage.failedToLoad'))
-    }
+  } catch {
+    if (controller.signal.aborted) return
+    usageLogs.value = []
+    pagination.total = 0
+    logsFailed.value = true
+    appStore.showError(t('usage.failedToLoad'))
   } finally {
     if (abortController === controller) loading.value = false
   }
@@ -704,10 +714,10 @@ const exportToCSV = async () => {
   exporting.value = true
   appStore.showInfo(t('usage.preparingExport'))
   try {
-    const allLogs: UsageLog[] = []
     const exportParams = buildUsageListParams(1, EXPORT_PAGE_SIZE)
-    const totalPages = Math.ceil(pagination.total / EXPORT_PAGE_SIZE)
-    for (let page = 1; page <= totalPages; page++) {
+    const firstPage = await queryExportPage(exportParams)
+    const allLogs = [...firstPage.items]
+    for (let page = 2; page <= firstPage.pages; page++) {
       const response = await queryExportPage({ ...exportParams, page })
       allLogs.push(...response.items)
     }

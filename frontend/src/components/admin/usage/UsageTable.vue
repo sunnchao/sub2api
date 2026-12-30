@@ -390,7 +390,15 @@
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
         </template>
 
-        <template #empty><EmptyState :message="t('usage.noRecords')" /></template>
+        <template #empty>
+          <EmptyState
+            v-if="loadFailed"
+            :title="t('usage.failedToLoad')"
+            :action-text="t('common.refresh')"
+            @action="$emit('retry')"
+          />
+          <EmptyState v-else :title="t('usage.noRecords')" />
+        </template>
       </DataTable>
     </div>
   </div>
@@ -810,6 +818,7 @@ import type { Column } from '@/components/common/types'
 interface Props {
   data: AdminUsageLog[]
   loading?: boolean
+  loadFailed?: boolean
   columns: Column[]
   serverSideSort?: boolean
   defaultSortKey?: string
@@ -830,6 +839,7 @@ const props = withDefaults(defineProps<Props>(), {
   flat: false
 })
 const emit = defineEmits<{
+  retry: []
   userClick: [userID: number, email?: string]
   sort: [key: string, order: 'asc' | 'desc']
   ipGeoBatchFailed: []

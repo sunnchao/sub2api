@@ -181,6 +181,7 @@ function mountUsageView() {
     global: {
       stubs: {
         AppLayout: simpleStub,
+        BenefitPanel: true,
         Pagination: true,
         Select: true,
         DateRangePicker: true,
@@ -462,6 +463,78 @@ describe('user UsageView', () => {
     wrapper.unmount()
   })
 
+  it('clears the previous settlement rows on a failed filter and retries only the current filter', async () => {
+    const full = { ...usageLog, benefit_tokens: 25, benefit_funding_source: 'benefit', actual_cost: 0 }
+    const mixed = { ...usageLog, benefit_tokens: 5000, benefit_funding_source: 'balance' }
+    query.mockResolvedValueOnce({ items: [full], total: 1 })
+    const wrapper = mountUsageView()
+    const vm = wrapper.vm as any
+    await flushPromises()
+    expect(vm.usageLogs).toEqual([full])
+    const exportButton = wrapper.findAll('button').find(button => button.text() === 'Export CSV')!
+    expect(exportButton.element.disabled).toBe(false)
+
+    query.mockRejectedValueOnce({ status: 429 })
+    vm.filters.billing_type = 3
+    vm.applyFilters()
+    await flushPromises()
+    expect(vm.usageLogs).toEqual([])
+    expect(vm.pagination.total).toBe(0)
+    expect(vm.logsFailed).toBe(true)
+    expect(exportButton.element.disabled).toBe(true)
+    expect(showError).toHaveBeenCalledTimes(1)
+
+    query.mockResolvedValueOnce({ items: [mixed], total: 1 })
+    wrapper.findComponent(UsageTable).vm.$emit('retry')
+    await flushPromises()
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, billing_type: 3 }), expect.anything())
+    expect(vm.logsFailed).toBe(false)
+    expect(vm.usageLogs).toEqual([mixed])
+    expect(exportButton.element.disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('offers benefit filters for settled rows even if subscriptions are disabled and stats are unavailable', async () => {
+    appStoreState.cachedPublicSettings = { subscription_enabled: false }
+    query.mockResolvedValueOnce({ items: [{ ...usageLog, benefit_tokens: 25, benefit_funding_source: 'benefit' }], total: 1, pages: 1 })
+    getStats.mockRejectedValueOnce({ status: 429 })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrapper = mountUsageView()
+    try {
+      await flushPromises()
+      const billing = wrapper.findAllComponents(Select).find(select =>
+        select.props('options').some((option: SelectOption) => option.label === 'Benefit')
+      )
+      expect(billing?.props('options').map((option: SelectOption) => option.value)).toEqual([null, 5, 2, 3])
+      expect(wrapper.text()).toContain('usage.statsUnavailable')
+    } finally {
+      appStoreState.cachedPublicSettings = { allow_user_view_error_requests: true }
+      log.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('ignores a late failed page after switching settlement filters', async () => {
+    const wrapper = mountUsageView()
+    const vm = wrapper.vm as any
+    await flushPromises()
+    let fail!: (error: Error) => void
+    query.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    vm.handlePageChange(2)
+    const plan = { ...usageLog, benefit_tokens: 5000, benefit_funding_source: 'subscription' }
+    query.mockResolvedValueOnce({ items: [plan], total: 1 })
+    vm.filters.billing_type = 4
+    vm.applyFilters()
+    await flushPromises()
+    fail(new Error('previous page timed out'))
+    await flushPromises()
+    expect(vm.usageLogs).toEqual([plan])
+    expect(vm.pagination.total).toBe(1)
+    expect(vm.logsFailed).toBe(false)
+    expect(showError).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('exports csv with current filters and without admin-only fields', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
@@ -549,7 +622,8 @@ describe('user UsageView', () => {
 
   it('keeps the initial filters, sort, and filename while exporting multiple pages', async () => {
     const pageResponse = { items: [usageLog], total: 1001, pages: 2 }
-    query.mockResolvedValue(pageResponse)
+    // A request settled between rendering the table and starting the export.
+    query.mockResolvedValue({ items: [usageLog], total: 1000, pages: 50 })
     const wrapper = mountUsageView()
     await flushPromises()
 

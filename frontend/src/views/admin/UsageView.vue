@@ -1,7 +1,10 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <UsageStatsCards :stats="usageStats" />
+      <UsageStatsCards v-if="usageStats" :stats="usageStats" />
+      <p v-else class="card p-4 text-sm text-gray-500" role="status">
+        {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
+      </p>
       <!-- Charts Section -->
       <div class="space-y-4">
         <div class="card p-4">
@@ -83,7 +86,23 @@
           </button>
         </div>
 
-        <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-gray-100 dark:border-dark-700/50" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
+        <UsageFilters
+          v-model="filters"
+          ref="usageFiltersRef"
+          flat
+          :mode="activeTab"
+          class="border-b border-gray-100 dark:border-dark-700/50"
+          :start-date="startDate"
+          :end-date="endDate"
+          :exporting="exporting"
+          :can-export="!loading && !logsFailed"
+          :model-options="modelNameOptions"
+          @change="applyFilters"
+          @refresh="refreshData"
+          @reset="resetFilters"
+          @cleanup="openCleanupDialog"
+          @export="exportToExcel"
+        >
           <template #after-reset>
             <div v-if="activeTab !== 'ranking'" class="relative" ref="columnDropdownRef">
               <button
@@ -127,10 +146,12 @@
             flat
             :data="usageLogs"
             :loading="loading"
+            :load-failed="logsFailed"
             :columns="visibleColumns"
             :server-side-sort="true"
             :default-sort-key="'created_at'"
             :default-sort-order="'desc'"
+            @retry="refreshData"
             @sort="handleSort"
             @userClick="handleUserClick"
             @ipGeoBatchFailed="handleIpGeoBatchFailed"
@@ -226,6 +247,7 @@ type EndpointSource = 'inbound' | 'upstream' | 'path'
 type ModelDistributionSource = 'requested' | 'upstream' | 'mapping'
 const route = useRoute()
 const usageStats = ref<AdminUsageStatsResponse | null>(null); const usageLogs = ref<AdminUsageLog[]>([]); const loading = ref(false); const exporting = ref(false)
+const logsFailed = ref(false)
 const trendData = ref<TrendDataPoint[]>([]); const requestedModelStats = ref<ModelStat[]>([]); const upstreamModelStats = ref<ModelStat[]>([]); const mappingModelStats = ref<ModelStat[]>([]); const groupStats = ref<GroupStat[]>([]); const chartsLoading = ref(false); const modelStatsLoading = ref(false); const granularity = ref<'day' | 'hour'>('hour')
 const modelDistributionMetric = ref<DistributionMetric>('tokens')
 const modelDistributionSource = ref<ModelDistributionSource>('requested')
@@ -401,21 +423,35 @@ const buildUsageListParams = (
 }
 
 const loadLogs = async () => {
-  abortController?.abort(); const c = new AbortController(); abortController = c; loading.value = true
+  abortController?.abort()
+  const controller = new AbortController()
+  abortController = controller
+  loading.value = true
+  logsFailed.value = false
   try {
     const res = await adminAPI.usage.list(
       buildUsageListParams(pagination.page, pagination.page_size, false),
-      { signal: c.signal }
+      { signal: controller.signal }
     )
-    if (!c.signal.aborted) {
+    if (!controller.signal.aborted) {
       usageLogs.value = res.items
       pagination.total = res.total
       pagination.totalIsLowerBound = res.total_is_lower_bound === true
     }
-  } catch (error: any) { if(error?.name !== 'AbortError') console.error('Failed to load usage logs:', error) } finally { if(abortController === c) loading.value = false }
+  } catch {
+    if (controller.signal.aborted) return
+    usageLogs.value = []
+    pagination.total = 0
+    pagination.totalIsLowerBound = false
+    logsFailed.value = true
+    appStore.showError(t('usage.failedToLoad'))
+  } finally {
+    if (abortController === controller) loading.value = false
+  }
 }
 const loadStats = async (force = false) => {
   const seq = ++statsReqSeq
+  usageStats.value = null
   endpointStatsLoading.value = true
   try {
     const requestType = filters.value.request_type
@@ -531,7 +567,14 @@ const loadChartData = async () => {
     if (seq !== chartReqSeq) return
     trendData.value = snapshot.trend || []
     groupStats.value = snapshot.groups || []
-  } catch (error) { console.error('Failed to load chart data:', error) } finally { if (seq === chartReqSeq) chartsLoading.value = false }
+  } catch (error) {
+    if (seq !== chartReqSeq) return
+    console.error('Failed to load chart data:', error)
+    trendData.value = []
+    groupStats.value = []
+  } finally {
+    if (seq === chartReqSeq) chartsLoading.value = false
+  }
 }
 const applyFilters = () => {
   pagination.page = 1
@@ -598,6 +641,7 @@ const exportToExcel = async () => {
   Object.assign(exportProgress, { show: true, progress: 0, current: 0, total: 0, estimatedTime: '' })
   const c = new AbortController(); exportAbortController = c
   try {
+    const exportParams = buildUsageListParams(1, 100, true)
     let p = 1; let total = pagination.total; let exportedCount = 0
     const XLSX = await import('xlsx')
     if (c.signal.aborted) return
@@ -620,7 +664,7 @@ const exportToExcel = async () => {
     const ws = XLSX.utils.aoa_to_sheet([headers])
     while (true) {
       const res = await adminUsageAPI.list(
-        buildUsageListParams(p, 100, true),
+        { ...exportParams, page: p },
         { signal: c.signal }
       )
       if (c.signal.aborted) break; if (p === 1) { total = res.total; exportProgress.total = total }
@@ -664,7 +708,7 @@ const exportToExcel = async () => {
         new Blob([workbookBytes], {
           type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         }),
-        `usage_${filters.value.start_date}_to_${filters.value.end_date}.xlsx`
+        `usage_${exportParams.start_date}_to_${exportParams.end_date}.xlsx`
       )
       appStore.showSuccess(t('usage.exportSuccess'))
     }

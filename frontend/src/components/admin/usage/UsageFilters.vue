@@ -189,7 +189,7 @@
           <button type="button" @click="$emit('cleanup')" class="btn btn-danger">
             {{ t('admin.usage.cleanup.button') }}
           </button>
-          <button type="button" @click="$emit('export')" :disabled="exporting" class="btn btn-primary">
+          <button type="button" @click="$emit('export')" :disabled="exporting || !canExport" class="btn btn-primary">
             {{ t('usage.exportExcel') }}
           </button>
         </template>
@@ -212,6 +212,7 @@ type ModelValue = Record<string, any>
 interface Props {
   modelValue: ModelValue
   exporting: boolean
+  canExport?: boolean
   startDate: string
   endDate: string
   showActions?: boolean
@@ -227,6 +228,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  canExport: true,
   showActions: true,
   mode: 'usage',
   flat: false

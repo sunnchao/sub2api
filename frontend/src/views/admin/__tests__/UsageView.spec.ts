@@ -121,6 +121,7 @@ vi.mock('vue-router', () => ({
 
 const AppLayoutStub = { template: '<div><slot /></div>' }
 const UsageFiltersStub = defineComponent({
+  props: { canExport: Boolean },
   setup(_, { expose }) {
     const userKeyword = ref('')
     let userSearchRevision = 0
@@ -216,6 +217,51 @@ describe('admin UsageView route filters', () => {
     await flushPromises()
     expect(pagination.props('total')).toBe(37)
     expect(pagination.props('totalIsLowerBound')).toBe(false)
+  })
+
+  it('drops previous rows, estimated count and totals when the new settlement filter fails', async () => {
+    const full = { id: 1, benefit_tokens: 25, benefit_funding_source: 'benefit' }
+    const mixed = { id: 2, benefit_tokens: 5000, benefit_funding_source: 'balance' }
+    list.mockResolvedValueOnce({ items: [full], total: 21, total_is_lower_bound: true })
+    getStats.mockResolvedValueOnce({ total_requests: 25, benefit: { tokens: 625 } })
+    getSnapshotV2.mockResolvedValueOnce({ trend: [{ total_tokens: 625 }], groups: [{ group_id: 1 }] })
+    const wrapper = mountRouteFilteredUsageView()
+    const vm = wrapper.vm as any
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    expect(vm.usageLogs).toEqual([full])
+    expect(vm.usageStats.benefit.tokens).toBe(625)
+    const filterBar = wrapper.getComponent(UsageFiltersStub)
+    expect(filterBar.props('canExport')).toBe(true)
+
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      list.mockRejectedValueOnce({ status: 429 })
+      getStats.mockRejectedValueOnce({ status: 429 })
+      getSnapshotV2.mockRejectedValueOnce({ status: 429 })
+      vm.filters.billing_type = 3
+      vm.applyFilters()
+      await flushPromises()
+      expect(vm.usageLogs).toEqual([])
+      expect(vm.pagination).toMatchObject({ total: 0, totalIsLowerBound: false })
+      expect(vm.logsFailed).toBe(true)
+      expect(filterBar.props('canExport')).toBe(false)
+      expect(vm.usageStats).toBeNull()
+      expect(vm.trendData).toEqual([])
+      expect(vm.groupStats).toEqual([])
+      expect(wrapper.text()).toContain('usage.statsUnavailable')
+
+      list.mockResolvedValueOnce({ items: [mixed], total: 1 })
+      wrapper.getComponent({ name: 'UsageTable' }).vm.$emit('retry')
+      await flushPromises()
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, billing_type: 3 }), expect.anything())
+      expect(vm.usageLogs).toEqual([mixed])
+      expect(vm.logsFailed).toBe(false)
+      expect(filterBar.props('canExport')).toBe(true)
+    } finally {
+      log.mockRestore()
+      wrapper.unmount()
+    }
   })
 
   it('shows the routed user while applying user_id to usage requests', async () => {
@@ -966,6 +1012,26 @@ describe('admin UsageView Excel export', () => {
 
 	afterEach(() => {
 		vi.useRealTimers()
+	})
+
+	it('keeps the original settlement filter, sort and dates throughout a multi-page export', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		const vm = wrapper.vm as any
+		vm.filters = { billing_type: 3, start_date: '2026-12-01', end_date: '2026-12-10' }
+		const firstPage = Array.from({ length: 100 }, (_, id) => ({ id, benefit_tokens: 5000, benefit_funding_source: 'balance' }))
+		exportList.mockImplementationOnce(async () => {
+			vm.filters.billing_type = 4
+			vm.filters.end_date = '2026-12-20'
+			vm.handleSort('actual_cost', 'asc')
+			return { items: firstPage, total: 101 }
+		})
+		await vm.exportToExcel()
+		expect(exportList).toHaveBeenCalledTimes(2)
+		const initial = exportList.mock.calls[0][0]
+		expect(initial).toMatchObject({ page: 1, billing_type: 3, sort_by: 'created_at', end_date: '2026-12-10' })
+		expect(exportList.mock.calls[1][0]).toEqual({ ...initial, page: 2 })
+		expect(saveAs).toHaveBeenCalledWith(expect.any(Blob), 'usage_2026-12-01_to_2026-12-10.xlsx')
+		wrapper.unmount()
 	})
 
 	it('resets progress before the next page arrives and cancels without an error or download', async () => {
