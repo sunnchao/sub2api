@@ -92,6 +92,14 @@ const (
 	FieldAccountRateMultiplier = "account_rate_multiplier"
 	// FieldBillingType holds the string denoting the billing_type field in the database.
 	FieldBillingType = "billing_type"
+	// FieldBenefitTokens holds the string denoting the benefit_tokens field in the database.
+	FieldBenefitTokens = "benefit_tokens"
+	// FieldBenefitOriginalUsd holds the string denoting the benefit_original_usd field in the database.
+	FieldBenefitOriginalUsd = "benefit_original_usd"
+	// FieldBenefitSavedUsd holds the string denoting the benefit_saved_usd field in the database.
+	FieldBenefitSavedUsd = "benefit_saved_usd"
+	// FieldBenefitFundingSource holds the string denoting the benefit_funding_source field in the database.
+	FieldBenefitFundingSource = "benefit_funding_source"
 	// FieldStream holds the string denoting the stream field in the database.
 	FieldStream = "stream"
 	// FieldDurationMs holds the string denoting the duration_ms field in the database.
@@ -221,6 +229,10 @@ var Columns = []string{
 	FieldLongContextBillingApplied,
 	FieldAccountRateMultiplier,
 	FieldBillingType,
+	FieldBenefitTokens,
+	FieldBenefitOriginalUsd,
+	FieldBenefitSavedUsd,
+	FieldBenefitFundingSource,
 	FieldStream,
 	FieldDurationMs,
 	FieldFirstTokenMs,
@@ -315,6 +327,12 @@ var (
 	DefaultLongContextBillingApplied bool
 	// DefaultBillingType holds the default value on creation for the "billing_type" field.
 	DefaultBillingType int8
+	// DefaultBenefitTokens holds the default value on creation for the "benefit_tokens" field.
+	DefaultBenefitTokens int64
+	// DefaultBenefitOriginalUsd holds the default value on creation for the "benefit_original_usd" field.
+	DefaultBenefitOriginalUsd float64
+	// DefaultBenefitSavedUsd holds the default value on creation for the "benefit_saved_usd" field.
+	DefaultBenefitSavedUsd float64
 	// DefaultStream holds the default value on creation for the "stream" field.
 	DefaultStream bool
 	// UserAgentValidator is a validator for the "user_agent" field. It is called by the builders before save.
@@ -544,6 +562,26 @@ func ByAccountRateMultiplier(opts ...sql.OrderTermOption) OrderOption {
 // ByBillingType orders the results by the billing_type field.
 func ByBillingType(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBillingType, opts...).ToFunc()
+}
+
+// ByBenefitTokens orders the results by the benefit_tokens field.
+func ByBenefitTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBenefitTokens, opts...).ToFunc()
+}
+
+// ByBenefitOriginalUsd orders the results by the benefit_original_usd field.
+func ByBenefitOriginalUsd(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBenefitOriginalUsd, opts...).ToFunc()
+}
+
+// ByBenefitSavedUsd orders the results by the benefit_saved_usd field.
+func ByBenefitSavedUsd(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBenefitSavedUsd, opts...).ToFunc()
+}
+
+// ByBenefitFundingSource orders the results by the benefit_funding_source field.
+func ByBenefitFundingSource(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBenefitFundingSource, opts...).ToFunc()
 }
 
 // ByStream orders the results by the stream field.

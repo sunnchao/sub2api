@@ -56,23 +56,23 @@
         </p>
       </div>
     </div>
-    <div class="card p-4 flex items-center gap-3">
-      <div class="rounded-lg bg-green-100 p-2 dark:bg-green-900/30 text-green-600">
+    <div class="card usage-cost-card flex items-center gap-3 p-4">
+      <div class="usage-cost-icon rounded-lg bg-green-100 p-2 dark:bg-green-900/30 text-green-600">
         <Icon name="dollar" size="md" />
       </div>
       <div class="min-w-0 flex-1">
         <p class="text-xs font-medium text-gray-500">{{ t('usage.totalCost') }}</p>
-        <p class="text-xl font-bold text-green-600">
-          ${{ (stats?.total_actual_cost || 0).toFixed(4) }}
+        <p class="usage-amount break-words text-xl font-bold tabular-nums text-green-600">
+          ${{ formatCost(stats?.total_actual_cost) }}
         </p>
-        <p class="text-xs text-gray-400">
+        <p class="break-words text-xs text-gray-400">
           <template v-if="showAccountCost && totalAccountCost != null">
-            <span class="text-orange-500">{{ t('usage.accountCost') }} ${{ totalAccountCost.toFixed(4) }}</span>
+            <span class="text-orange-500">{{ t('usage.accountCost') }} ${{ formatUsageUSD(totalAccountCost, 4) }}</span>
             <span> · </span>
           </template>
           <span>
             {{ t('usage.standardCost') }}
-            <span :class="{ 'line-through': strikeStandardCost }">${{ (stats?.total_cost || 0).toFixed(4) }}</span>
+            <span :class="{ 'line-through': strikeStandardCost }">${{ formatCost(stats?.total_cost) }}</span>
           </span>
         </p>
       </div>
@@ -83,6 +83,12 @@
       </div>
       <div><p class="text-xs font-medium text-gray-500">{{ t('usage.avgDuration') }}</p><p class="text-xl font-bold">{{ formatDuration(stats?.average_duration_ms || 0) }}</p></div>
     </div>
+    <UsageBenefitSummary
+      v-if="stats?.benefit"
+      :title="t('benefit.coveredRequests')"
+      :summary="stats.benefit"
+      class="card col-span-full p-4"
+    />
   </div>
 </template>
 
@@ -93,6 +99,8 @@ import type { AdminUsageStatsResponse } from '@/api/admin/usage'
 import type { UsageStatsResponse } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
+import UsageBenefitSummary from '@/components/common/UsageBenefitSummary.vue'
+import { formatBenefitUSD, formatUsageUSD } from '@/utils/usageBenefit'
 
 const props = withDefaults(defineProps<{
   stats: (AdminUsageStatsResponse | UsageStatsResponse) | null
@@ -111,6 +119,7 @@ const totalAccountCost = computed(() => {
 })
 const showAccountCost = computed(() => props.showAccountCost)
 const strikeStandardCost = computed(() => props.strikeStandardCost)
+const formatCost = (amount = 0) => props.stats?.benefit ? formatBenefitUSD(amount) : formatUsageUSD(amount, 4)
 
 const formatDuration = (ms: number) =>
   ms < 1000 ? `${ms.toFixed(0)}ms` : `${(ms / 1000).toFixed(2)}s`
@@ -125,3 +134,19 @@ const formatTokens = (value: number) => {
 const cacheLabel = () => t('usage.cacheTotal')
 const cacheDetailLabel = () => t('usage.cacheBreakdown')
 </script>
+
+<style scoped>
+.usage-cost-card {
+  container-type: inline-size;
+}
+
+@container (max-width: 225px) {
+  .usage-cost-icon {
+    display: none;
+  }
+
+  .usage-amount {
+    font-size: clamp(0.75rem, 10cqw, 1.25rem);
+  }
+}
+</style>

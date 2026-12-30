@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <div class="space-y-5 text-sm text-gray-800 dark:text-gray-100">
+    <div class="min-w-0 space-y-5 text-sm text-gray-800 dark:text-gray-100">
       <div class="flex flex-wrap items-center gap-3">
         <router-link class="btn btn-primary" to="/keys?benefit=1">{{ t('benefit.createKey') }}</router-link>
         <router-link class="btn btn-secondary" to="/keys">{{ t('benefit.reorder') }}</router-link>
@@ -10,7 +10,7 @@
         <p>{{ t('benefit.autoHint') }}</p>
         <p>{{ t('benefit.onlyHint') }}</p>
       </div>
-      <BenefitPanel kind="summary" :key="'summary' + version" />
+      <BenefitPanel kind="summary" :key="'summary' + version" :show-link="false" />
       <section v-for="g in choices" :key="g.id" class="card space-y-4 border-l-4 border-l-amber-400 p-5">
         <h2 class="font-semibold">#{{ g.order_id }} · {{ t('benefit.' + orderBenefitState(g)) }}</h2>
         <p>{{ t('benefit.chooseBy', { date: benefitDate(g.choose_by) }) }}</p>
@@ -32,7 +32,7 @@
           </button>
         </div>
       </section>
-      <section v-for="pack in packs" :key="pack.id" class="card space-y-4 p-5">
+      <section v-for="pack in packs" :key="pack.id" class="card min-w-0 space-y-4 p-5">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 class="text-base font-semibold">{{ pack.scope.name }} · #{{ pack.order_id }}</h2>
@@ -77,11 +77,11 @@
                   :key="entry.id"
                   class="border-b border-gray-100 dark:border-dark-700"
                 >
-                  <td class="py-2 pr-3">{{ benefitDate(entry.created_at) }}</td>
-                  <td>{{ t('benefit.' + entry.action) }}</td>
-                  <td>{{ entry.category ? t('benefit.' + entry.category) : '—' }}</td>
-                  <td>{{ entry.amount.toLocaleString() }}</td>
-                  <td>{{ entry.event }}</td>
+                  <td class="px-3 py-2">{{ benefitDate(entry.created_at) }}</td>
+                  <td class="px-3 py-2">{{ t('benefit.' + entry.action) }}</td>
+                  <td class="px-3 py-2">{{ entry.category ? t('benefit.' + entry.category) : '—' }}</td>
+                  <td class="px-3 py-2">{{ entry.amount.toLocaleString() }}</td>
+                  <td class="select-all px-3 py-2 font-mono text-xs">{{ entry.event }}</td>
                 </tr>
               </tbody>
             </table>
@@ -94,7 +94,7 @@
       <p v-if="!busy && !packs.length && !choices.length" class="card p-8 text-center">
         {{ t('benefit.empty') }}
       </p>
-      <BenefitPanel kind="usage" :key="'usage' + version" expanded />
+      <BenefitPanel kind="usage" :key="'usage' + version" expanded :show-link="false" />
     </div>
   </AppLayout>
 </template>

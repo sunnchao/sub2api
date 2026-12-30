@@ -251,7 +251,14 @@ func (m *MarketingService) List(ctx context.Context, kind string, uid, filter in
 			q = `SELECT e.order_id,CASE WHEN e.state='pending' AND o.paid_at IS NOT NULL THEN 'processing' ELSE e.state END AS state,e.frozen,g.status,g.id AS grant_id FROM marketing_order_events e JOIN payment_orders o ON o.id=e.order_id LEFT JOIN marketing_grants g USING(order_id) WHERE e.user_id=$1 AND (e.state<>'pending' OR o.paid_at IS NOT NULL) AND ($2::bigint=0 OR e.order_id=$2) ORDER BY e.order_id DESC`
 			args = append(args, filter)
 		case "usage":
-			q = `SELECT request_id,api_key_id,group_id,platform,model,state,reserved,consumed,source,original_usd,saved_usd,created_at,command->>'InputTokens' AS input,command->>'OutputTokens' AS output,command->>'CacheReadTokens' AS cache_read,command->>'CacheCreationTokens' AS cache_write FROM token_reservations WHERE user_id=$1 ORDER BY created_at DESC`
+			// Prefer the exact billed cost while the request log is retained. The
+			// independent ledger survives log cleanup and preserves both amounts.
+			q = `SELECT r.request_id, r.api_key_id, r.group_id, r.platform, r.model, r.state, r.reserved, r.consumed,
+    r.source, r.original_usd, r.saved_usd, r.created_at, r.input, r.output, r.cache_read, r.cache_write,
+    r.benefit_funding_source, COALESCE(ul.actual_cost, (r.original_usd - r.saved_usd)::numeric(20,10)) AS actual_cost
+ FROM token_benefit_usage r LEFT JOIN usage_logs ul ON ul.request_id=r.request_id
+    AND ul.api_key_id=r.api_key_id AND ul.user_id=r.user_id AND ul.benefit_settled
+ WHERE r.user_id=$1 ORDER BY r.created_at DESC, r.request_id`
 		case "ledger":
 			q = `SELECT l.id,l.pack_id,l.event,l.action,l.category,l.amount,l.saved_usd,l.created_at
  FROM token_ledger l JOIN token_packs p ON p.id=l.pack_id WHERE p.user_id=$1 AND ($2::bigint=0 OR p.id=$2) ORDER BY l.id DESC`

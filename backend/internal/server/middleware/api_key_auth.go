@@ -279,7 +279,9 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			isStagedFileDelete(c.Request.Method, c.Request.URL.Path)
 
 		chat := c.Request.Method == http.MethodPost && (c.FullPath() == "/v1/chat/completions" || c.FullPath() == "/chat/completions")
-		if apiKey.BenefitOnly() && (!chat || cfg.RunMode == config.RunModeSimple || apiKey.GroupID == nil) {
+		// Only the key's own read-only usage report is available without a pack.
+		usageReport := c.Request.Method == http.MethodGet && c.FullPath() == "/v1/usage"
+		if apiKey.BenefitOnly() && ((!chat && !usageReport) || cfg.RunMode == config.RunModeSimple || apiKey.GroupID == nil) {
 			AbortWithError(c, 403, "BENEFIT_SCOPE", "Benefit keys require an eligible Chat Completions route")
 			return
 		}

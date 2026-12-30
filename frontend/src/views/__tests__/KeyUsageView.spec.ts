@@ -327,6 +327,36 @@ describe('KeyUsageView subscription feature flag', () => {
     return wrapper
   }
 
+  it('shows a dedicated key’s settlement summary and no wallet or subscription panel', async () => {
+    const benefit = {
+      tokens: 25, original_usd: 0.000006468, saved_usd: 0.000006468, net_usd: 0,
+      only_requests: 1, balance_requests: 0, subscription_requests: 0, unknown_requests: 0,
+    }
+    const usage = {
+      requests: 1, input_tokens: 11, output_tokens: 8, cache_read_tokens: 6, cache_creation_tokens: 0,
+      total_tokens: 25, cost: 0.000006468, actual_cost: 0, benefit,
+    }
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        mode: 'benefit_only', status: 'active', isValid: true,
+        usage: { today: usage, total: usage, rpm: 0, tpm: 0 },
+        daily_usage: [{ ...usage, date: '2026-12-31', cache_write_tokens: 0 }],
+        model_stats: [{ ...usage, model: 'deepseek-v4-flash' }],
+      }),
+    } as Response)
+    const wrapper = await mountAndQuery()
+    expect(wrapper.text()).toContain('benefit.dedicated')
+    expect(wrapper.text()).toContain('usage.billingSourceBenefit × 1')
+    expect(wrapper.text()).toContain('benefit.consumed 25')
+    expect(wrapper.text()).toContain('$0.000006468')
+    expect(wrapper.text()).toContain('$0.00000000')
+    expect(wrapper.text()).toContain('deepseek-v4-flash')
+    expect(wrapper.text()).not.toContain('Wallet Balance')
+    expect(wrapper.text()).not.toContain('Subscription Type')
+    wrapper.unmount()
+  })
+
   it('labels the wallet row "Subscription Type" while subscriptions are enabled', async () => {
     const wrapper = await mountAndQuery()
 

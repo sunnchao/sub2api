@@ -19,7 +19,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, image_cache_read_tokens, image_cache_read_cost, audio_input_tokens, audio_input_cost, audio_output_tokens, audio_output_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, user_agent, ip_address, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, video_count, video_resolution, video_duration_seconds, service_tier, reasoning_effort, requested_reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, long_context_billing_applied, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, upstream_request_id, session_id, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, created_at, base_total_cost, base_cost_breakdown, group_selling_applied"
+const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, image_cache_read_tokens, image_cache_read_cost, audio_input_tokens, audio_input_cost, audio_output_tokens, audio_output_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, user_agent, ip_address, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, video_count, video_resolution, video_duration_seconds, service_tier, reasoning_effort, requested_reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, long_context_billing_applied, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, upstream_request_id, session_id, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, created_at, base_total_cost, base_cost_breakdown, group_selling_applied, benefit_tokens, benefit_original_usd, benefit_saved_usd, benefit_funding_source"
 
 func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *service.UsageLog, err error) {
 	query := "SELECT " + usageLogSelectColumns + " FROM usage_logs WHERE id = $1"
@@ -128,8 +128,9 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 	conditions, args = appendRequestTypeOrStreamWhereCondition(conditions, args, filters.RequestType, filters.Stream)
 	conditions, args = appendNativeCompactionV2WhereCondition(conditions, args, filters.NativeCompactionV2, "")
 	if filters.BillingType != nil {
-		conditions = append(conditions, fmt.Sprintf("billing_type = $%d", len(args)+1))
-		args = append(args, int16(*filters.BillingType))
+		condition, arg := usageBillingCondition(len(args)+1, *filters.BillingType, "")
+		conditions = append(conditions, condition)
+		args = append(args, arg)
 	}
 	conditions, args = appendUsageLogBillingModeWhereCondition(conditions, args, filters.BillingMode)
 	if filters.UpstreamModelMismatch != nil {
@@ -560,6 +561,10 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		baseTotalCost             sql.NullFloat64
 		baseCostBreakdown         sql.NullString
 		groupSellingApplied       bool
+		benefitTokens             int64
+		benefitOriginalUSD        float64
+		benefitSavedUSD           float64
+		benefitFundingSource      sql.NullString
 	)
 
 	if err := scanner.Scan(
@@ -637,6 +642,10 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		&baseTotalCost,
 		&baseCostBreakdown,
 		&groupSellingApplied,
+		&benefitTokens,
+		&benefitOriginalUSD,
+		&benefitSavedUSD,
+		&benefitFundingSource,
 	); err != nil {
 		return nil, err
 	}
@@ -673,6 +682,9 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		BaseTotalCost:             nullFloat64Ptr(baseTotalCost),
 		BaseCostBreakdown:         stringFloatMapFromNullJSON(baseCostBreakdown),
 		GroupSellingApplied:       groupSellingApplied,
+		BenefitTokens:             benefitTokens,
+		BenefitOriginalUSD:        benefitOriginalUSD,
+		BenefitSavedUSD:           benefitSavedUSD,
 		RateMultiplier:            rateMultiplier,
 		AccountRateMultiplier:     nullFloat64Ptr(accountRateMultiplier),
 		BillingType:               int8(billingType),
@@ -685,6 +697,9 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		CacheTTLOverridden:        cacheTTLOverridden,
 		LongContextBillingApplied: longContextBillingApplied,
 		CreatedAt:                 createdAt,
+	}
+	if benefitFundingSource.Valid {
+		log.BenefitFundingSource = benefitFundingSource.String
 	}
 	// 先回填 legacy 字段，再基于 legacy + request_type 计算最终请求类型，保证历史数据兼容。
 	log.Stream = stream

@@ -1934,7 +1934,8 @@ func cloneAPIKeyWithGroup(apiKey *service.APIKey, group *service.Group) *service
 // Usage handles getting account balance and usage statistics for CC Switch integration
 // GET /v1/usage
 //
-// Two modes:
+// Response modes:
+//   - benefit_only: The key's own usage, without wallet or subscription details.
 //   - quota_limited: API Key has quota or rate limits configured. Returns key-level limits/usage.
 //   - unrestricted:  No key-level limits. Returns subscription or wallet balance info.
 func (h *GatewayHandler) Usage(c *gin.Context) {
@@ -1968,8 +1969,18 @@ func (h *GatewayHandler) Usage(c *gin.Context) {
 	var modelStats any
 	if h.usageService != nil {
 		if stats, err := h.usageService.GetAPIKeyModelStats(ctx, apiKey.ID, startTime, endTime); err == nil && len(stats) > 0 {
-			modelStats = stats
+			// API keys have the same billing visibility as the user dashboard.
+			modelStats = userModelStatsFromUsageStats(stats)
 		}
+	}
+
+	// Dedicated keys expose their own usage, never the owner's wallet or plans.
+	if apiKey.BenefitOnly() {
+		c.JSON(http.StatusOK, gin.H{
+			"mode": "benefit_only", "isValid": apiKey.IsActive(), "status": apiKey.Status,
+			"usage": usageData, "daily_usage": dailyUsage, "model_stats": modelStats,
+		})
+		return
 	}
 
 	// 判断模式: key 有总额度或速率限制 → quota_limited，否则 → unrestricted
@@ -2011,27 +2022,35 @@ func (h *GatewayHandler) buildUsageData(ctx context.Context, apiKeyID int64) gin
 	if err != nil || dashStats == nil {
 		return nil
 	}
+	today := gin.H{
+		"requests":              dashStats.TodayRequests,
+		"input_tokens":          dashStats.TodayInputTokens,
+		"output_tokens":         dashStats.TodayOutputTokens,
+		"cache_creation_tokens": dashStats.TodayCacheCreationTokens,
+		"cache_read_tokens":     dashStats.TodayCacheReadTokens,
+		"total_tokens":          dashStats.TodayTokens,
+		"cost":                  dashStats.TodayCost,
+		"actual_cost":           dashStats.TodayActualCost,
+	}
+	total := gin.H{
+		"requests":              dashStats.TotalRequests,
+		"input_tokens":          dashStats.TotalInputTokens,
+		"output_tokens":         dashStats.TotalOutputTokens,
+		"cache_creation_tokens": dashStats.TotalCacheCreationTokens,
+		"cache_read_tokens":     dashStats.TotalCacheReadTokens,
+		"total_tokens":          dashStats.TotalTokens,
+		"cost":                  dashStats.TotalCost,
+		"actual_cost":           dashStats.TotalActualCost,
+	}
+	if dashStats.TodayBenefit != nil {
+		today["benefit"] = dashStats.TodayBenefit
+	}
+	if dashStats.TotalBenefit != nil {
+		total["benefit"] = dashStats.TotalBenefit
+	}
 	return gin.H{
-		"today": gin.H{
-			"requests":              dashStats.TodayRequests,
-			"input_tokens":          dashStats.TodayInputTokens,
-			"output_tokens":         dashStats.TodayOutputTokens,
-			"cache_creation_tokens": dashStats.TodayCacheCreationTokens,
-			"cache_read_tokens":     dashStats.TodayCacheReadTokens,
-			"total_tokens":          dashStats.TodayTokens,
-			"cost":                  dashStats.TodayCost,
-			"actual_cost":           dashStats.TodayActualCost,
-		},
-		"total": gin.H{
-			"requests":              dashStats.TotalRequests,
-			"input_tokens":          dashStats.TotalInputTokens,
-			"output_tokens":         dashStats.TotalOutputTokens,
-			"cache_creation_tokens": dashStats.TotalCacheCreationTokens,
-			"cache_read_tokens":     dashStats.TotalCacheReadTokens,
-			"total_tokens":          dashStats.TotalTokens,
-			"cost":                  dashStats.TotalCost,
-			"actual_cost":           dashStats.TotalActualCost,
-		},
+		"today":               today,
+		"total":               total,
 		"average_duration_ms": dashStats.AverageDurationMs,
 		"rpm":                 dashStats.Rpm,
 		"tpm":                 dashStats.Tpm,

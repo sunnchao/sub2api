@@ -421,6 +421,7 @@ func (s *UsageService) GetAPIKeyDailyUsage(ctx context.Context, userID, apiKeyID
 			TotalTokens:      row.TotalTokens,
 			Cost:             row.Cost,
 			ActualCost:       row.ActualCost,
+			Benefit:          row.Benefit,
 		})
 	}
 	return points, nil

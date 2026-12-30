@@ -156,22 +156,25 @@
           <div class="flex flex-col items-start gap-0.5">
             <span
               data-testid="billing-type-badge"
-              class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
-              :class="
-                isSubscriptionBilled(row)
-                  ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'
-                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-              "
+              class="inline-flex items-center whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium"
+              :class="billingBadgeClass(row)"
             >
-              {{ isSubscriptionBilled(row) ? t('usage.billingSourceSubscription') : t('usage.billingSourceBalance') }}
+              {{ t(usageBillingLabelKey(row)) }}
             </span>
             <span
-              v-if="isSubscriptionBilled(row) && getSubscriptionDisplayName(row)"
+              v-if="hasUsageBenefit(row)"
+              data-testid="benefit-tokens-badge"
+              class="whitespace-nowrap text-xs tabular-nums text-amber-700 dark:text-amber-300"
+            >
+              {{ row.benefit_tokens?.toLocaleString() }} Token
+            </span>
+            <span
+              v-if="usageSubscriptionName(row)"
               data-testid="billing-type-subscription-name"
               class="max-w-[160px] truncate text-[11px] text-gray-500 dark:text-gray-400"
-              :title="getSubscriptionDisplayName(row)"
+              :title="usageSubscriptionName(row)"
             >
-              {{ getSubscriptionDisplayName(row) }}
+              {{ usageSubscriptionName(row) }}
             </span>
           </div>
         </template>
@@ -281,7 +284,10 @@
         <template #cell-cost="{ row }">
           <div class="text-sm">
             <div class="flex items-center gap-1.5">
-              <span class="font-medium text-green-600 dark:text-green-400">${{ row.actual_cost?.toFixed(6) || '0.000000' }}</span>
+              <span class="whitespace-nowrap font-medium tabular-nums text-green-600 dark:text-green-400">
+                <template v-if="hasUsageBenefit(row)">{{ t('benefit.netCharge') }} ${{ formatBenefitUSD(row.actual_cost) }}</template>
+                <template v-else>${{ formatUsageUSD(row.actual_cost ?? 0) }}</template>
+              </span>
               <span
                 v-if="row.long_context_billing_applied"
                 data-testid="long-context-billing-marker"
@@ -299,8 +305,12 @@
                 </div>
               </div>
             </div>
+            <div v-if="hasUsageBenefit(row)" class="mt-0.5 whitespace-nowrap text-[11px] tabular-nums text-gray-500 dark:text-gray-400">
+              <div>{{ t('benefit.before') }} ${{ formatBenefitUSD(row.benefit_original_usd ?? 0) }}</div>
+              <div>{{ t('benefit.saving') }} ${{ formatBenefitUSD(row.benefit_saved_usd ?? 0) }}</div>
+            </div>
             <div v-if="showAccountBilling && row.account_rate_multiplier != null" class="mt-0.5 text-[11px] text-orange-500 dark:text-orange-400">
-              A ${{ accountBilledCost(row).toFixed(6) }}
+              A ${{ formatUsageUSD(accountBilledCost(row)) }}
             </div>
           </div>
         </template>
@@ -517,7 +527,7 @@
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.costDetails') }}</div>
             <div v-if="costDetail(tooltipData, 'input_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.inputCost') }}</span>
-              <span class="font-medium text-white">${{ costDetail(tooltipData, 'input_cost').toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ formatBenefitUSD(costDetail(tooltipData, 'input_cost')) }}</span>
             </div>
             <div v-if="costDetail(tooltipData, 'image_input_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageInputCost') }}</span>
@@ -529,7 +539,7 @@
             </div>
             <div v-if="costDetail(tooltipData, 'output_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.outputCost') }}</span>
-              <span class="font-medium text-white">${{ costDetail(tooltipData, 'output_cost').toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ formatBenefitUSD(costDetail(tooltipData, 'output_cost')) }}</span>
             </div>
             <div v-if="costDetail(tooltipData, 'image_output_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageOutputCost') }}</span>
@@ -610,11 +620,11 @@
             </div>
             <div v-if="costDetail(tooltipData, 'cache_creation_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheCreationCost') }}</span>
-              <span class="font-medium text-white">${{ costDetail(tooltipData, 'cache_creation_cost').toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ formatBenefitUSD(costDetail(tooltipData, 'cache_creation_cost')) }}</span>
             </div>
             <div v-if="costDetail(tooltipData, 'cache_read_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheReadCost') }}</span>
-              <span class="font-medium text-white">${{ costDetail(tooltipData, 'cache_read_cost').toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ formatBenefitUSD(costDetail(tooltipData, 'cache_read_cost')) }}</span>
             </div>
             <div v-if="costDetail(tooltipData, 'image_cache_read_cost') > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageCacheReadCost') }}</span>
@@ -632,8 +642,22 @@
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.original') }}</span>
-            <span class="font-medium text-white">${{ baseTotalCost(tooltipData).toFixed(8) }}</span>
+            <span class="font-medium text-white">${{ formatBenefitUSD(baseTotalCost(tooltipData)) }}</span>
           </div>
+          <template v-if="tooltipData && hasUsageBenefit(tooltipData)">
+            <div class="flex items-center justify-between gap-6" data-testid="benefit-cost-details">
+              <span class="text-gray-400">{{ t('benefit.consumed') }}</span>
+              <span class="font-medium text-amber-300">{{ tooltipData.benefit_tokens?.toLocaleString() }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-6">
+              <span class="text-gray-400">{{ t('benefit.before') }}</span>
+              <span class="font-medium text-white">${{ formatBenefitUSD(tooltipData.benefit_original_usd ?? 0) }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-6">
+              <span class="text-gray-400">{{ t('benefit.saving') }}</span>
+              <span class="font-medium text-green-300">${{ formatBenefitUSD(tooltipData.benefit_saved_usd ?? 0) }}</span>
+            </div>
+          </template>
           <div
             v-if="hasGroupSelling(tooltipData)"
             class="flex items-center justify-between gap-6"
@@ -641,7 +665,7 @@
           >
             <span class="text-gray-400">{{ t('usage.groupSelling') }}</span>
             <span class="font-semibold text-amber-300">
-              {{ groupSellingAdjustment(tooltipData) >= 0 ? '+' : '-' }}${{ Math.abs(groupSellingAdjustment(tooltipData)).toFixed(8) }}
+              {{ groupSellingAdjustment(tooltipData) >= 0 ? '+' : '-' }}${{ formatBenefitUSD(Math.abs(groupSellingAdjustment(tooltipData))) }}
               <template v-if="groupSellingMultiplier(tooltipData) != null">
                 (&times;{{ formatMultiplier(groupSellingMultiplier(tooltipData) ?? 0) }})
               </template>
@@ -658,13 +682,13 @@
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">
-              {{ isSubscriptionBilled(tooltipData) ? t('usage.subscriptionBilled') : t('usage.userBilled') }}
+              {{ hasUsageBenefit(tooltipData) ? t('benefit.net') : isSubscriptionBilled(tooltipData) ? t('usage.subscriptionBilled') : t('usage.userBilled') }}
             </span>
             <span
               class="font-semibold"
               :class="isSubscriptionBilled(tooltipData) ? 'text-purple-300' : 'text-green-400'"
             >
-              ${{ tooltipData?.actual_cost?.toFixed(8) || '0.00000000' }}
+              ${{ formatBenefitUSD(tooltipData?.actual_cost ?? 0) }}
             </span>
           </div>
           <!-- Account billing (separated from user billing) -->
@@ -676,13 +700,7 @@
             <div class="flex items-center justify-between gap-6" data-testid="cost-tooltip-account-billed">
               <span class="text-gray-400">{{ t('usage.accountBilled') }}</span>
               <span class="font-semibold text-green-400">
-                ${{ accountBilledCost({
-                  total_cost: tooltipData?.total_cost,
-                  base_total_cost: tooltipData?.base_total_cost,
-                  account_stats_cost: tooltipData?.account_stats_cost,
-                  account_rate_multiplier: tooltipData?.account_rate_multiplier,
-                  group_selling_applied: tooltipData?.group_selling_applied,
-                }).toFixed(8) }}
+                ${{ formatBenefitUSD(accountBilledCost(tooltipData)) }}
               </span>
             </div>
           </template>
@@ -702,6 +720,7 @@ import { getTooltipPosition } from '@/utils/floatingPanel'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
 import { getUsageServiceTierLabel } from '@/utils/usageServiceTier'
+import { formatBenefitUSD, formatUsageUSD, hasUsageBenefit, isSubscriptionBilled, usageBillingLabelKey, usageSubscriptionName } from '@/utils/usageBenefit'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
 import {
   CACHE_RATE_TEXT_CLASSES,
@@ -763,29 +782,20 @@ function groupSellingMultiplier(row: { total_cost?: number | null; base_total_co
   return Number.isFinite(multiplier) ? multiplier : null
 }
 
-function isSubscriptionBilled(row: { billing_type?: number | null } | null | undefined): boolean {
-  return row?.billing_type === 1
+function formatBillingSourceTooltip(row: AdminUsageLog | null): string {
+  if (!row) return ''
+  const source = hasUsageBenefit(row)
+    ? usageBillingLabelKey(row)
+    : isSubscriptionBilled(row) ? 'usage.billingSourceSubscriptionFull' : 'usage.billingSourceBalanceFull'
+  const name = usageSubscriptionName(row)
+  return name ? `${t(source)} (${name})` : t(source)
 }
 
-function getSubscriptionDisplayName(
-  row: { subscription?: { template_name?: string | null } | null; group?: { name?: string | null } | null } | null | undefined
-): string {
-  const templateName = row?.subscription?.template_name?.trim()
-  if (templateName) return templateName
-  const groupName = row?.group?.name?.trim()
-  if (groupName) return groupName
-  return ''
-}
-
-function formatBillingSourceTooltip(
-  row: { billing_type?: number | null; subscription?: { template_name?: string | null } | null; group?: { name?: string | null } | null } | null | undefined
-): string {
-  if (!isSubscriptionBilled(row)) {
-    return t('usage.billingSourceBalanceFull')
-  }
-  const base = t('usage.billingSourceSubscriptionFull')
-  const name = getSubscriptionDisplayName(row)
-  return name ? `${base} (${name})` : base
+function billingBadgeClass(row: AdminUsageLog): string {
+  if (hasUsageBenefit(row)) return 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200'
+  return isSubscriptionBilled(row)
+    ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'
+    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
 }
 
 

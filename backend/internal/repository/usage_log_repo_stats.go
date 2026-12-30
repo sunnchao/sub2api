@@ -644,15 +644,30 @@ func (r *usageLogRepository) GetBatchAPIKeyUsageStats(ctx context.Context, apiKe
 		result[id] = &BatchAPIKeyUsageStats{APIKeyID: id}
 	}
 
+	// Keep the cost scan covered by the existing per-key index. Only the
+	// smaller partial index has to read the extra benefit columns.
 	query := `
-		SELECT
-			api_key_id,
-			COALESCE(SUM(actual_cost) FILTER (WHERE created_at >= $2 AND created_at < $3), 0) as total_cost,
-			COALESCE(SUM(actual_cost) FILTER (WHERE created_at >= $4), 0) as today_cost
-		FROM usage_logs
-		WHERE api_key_id = ANY($1)
-		  AND created_at >= LEAST($2, $4)
-		GROUP BY api_key_id
+		WITH costs AS (
+			SELECT api_key_id,
+				SUM(actual_cost) FILTER (WHERE created_at >= $2 AND created_at < $3) AS total_cost,
+				SUM(actual_cost) FILTER (WHERE created_at >= $4) AS today_cost
+			FROM usage_logs
+			WHERE api_key_id = ANY($1) AND created_at >= LEAST($2, $4)
+			GROUP BY api_key_id
+		), benefits AS (
+			SELECT api_key_id,
+				SUM(benefit_tokens) FILTER (WHERE created_at >= $2 AND created_at < $3) AS total_tokens,
+				SUM(benefit_tokens) FILTER (WHERE created_at >= $4) AS today_tokens,
+				SUM(benefit_saved_usd) FILTER (WHERE created_at >= $2 AND created_at < $3) AS total_saved,
+				SUM(benefit_saved_usd) FILTER (WHERE created_at >= $4) AS today_saved
+			FROM usage_logs
+			WHERE api_key_id = ANY($1) AND created_at >= LEAST($2, $4) AND benefit_tokens > 0
+			GROUP BY api_key_id
+		)
+		SELECT api_key_id, COALESCE(total_cost, 0), COALESCE(today_cost, 0),
+			COALESCE(total_tokens, 0), COALESCE(today_tokens, 0),
+			COALESCE(total_saved, 0), COALESCE(today_saved, 0)
+		FROM costs LEFT JOIN benefits USING (api_key_id)
 	`
 	today := timezone.Today()
 	rows, err := r.sql.QueryContext(ctx, query, pq.Array(normalizedAPIKeyIDs), startTime, endTime, today)
@@ -660,17 +675,13 @@ func (r *usageLogRepository) GetBatchAPIKeyUsageStats(ctx context.Context, apiKe
 		return nil, err
 	}
 	for rows.Next() {
-		var apiKeyID int64
-		var total float64
-		var todayTotal float64
-		if err := rows.Scan(&apiKeyID, &total, &todayTotal); err != nil {
+		stats := &BatchAPIKeyUsageStats{}
+		if err := rows.Scan(&stats.APIKeyID, &stats.TotalActualCost, &stats.TodayActualCost,
+			&stats.TotalBenefitTokens, &stats.TodayBenefitTokens, &stats.TotalBenefitSavedUSD, &stats.TodayBenefitSavedUSD); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		if stats, ok := result[apiKeyID]; ok {
-			stats.TotalActualCost = total
-			stats.TodayActualCost = todayTotal
-		}
+		result[stats.APIKeyID] = stats
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -758,8 +769,9 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 	conditions, args = appendRequestTypeOrStreamWhereCondition(conditions, args, filters.RequestType, filters.Stream)
 	conditions, args = appendNativeCompactionV2WhereCondition(conditions, args, filters.NativeCompactionV2, "")
 	if filters.BillingType != nil {
-		conditions = append(conditions, fmt.Sprintf("billing_type = $%d", len(args)+1))
-		args = append(args, int16(*filters.BillingType))
+		condition, arg := usageBillingCondition(len(args)+1, *filters.BillingType, "")
+		conditions = append(conditions, condition)
+		args = append(args, arg)
 	}
 	conditions, args = appendUsageLogBillingModeWhereCondition(conditions, args, filters.BillingMode)
 	if filters.UpstreamModelMismatch != nil {
@@ -785,7 +797,8 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 				cache_read_tokens,
 				total_cost,
 				actual_cost,
-				`+accountCostSQLExpr("")+` AS account_cost,
+                benefit_tokens, benefit_original_usd, benefit_saved_usd, benefit_funding_source,
+                `+accountCostSQLExpr("")+` AS account_cost,
 				duration_ms
 			FROM usage_logs
 			%s
@@ -803,7 +816,8 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			COALESCE(SUM(total_cost), 0) AS cost,
 			COALESCE(SUM(actual_cost), 0) AS actual_cost,
 			COALESCE(SUM(account_cost), 0) AS account_cost,
-			COALESCE(AVG(duration_ms), 0) AS avg_duration_ms
+			COALESCE(AVG(duration_ms), 0) AS avg_duration_ms,
+            `+usageBenefitSummarySQL+`
 		FROM scoped
 		GROUP BY GROUPING SETS (
 			(),
@@ -823,6 +837,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 
 	for rows.Next() {
 		var (
+			benefit                                                              *usagestats.BenefitSummary
 			inboundGrouped, upstreamGrouped                                      int
 			inboundEndpoint, upstreamEndpoint                                    sql.NullString
 			requests, inputTokens, outputTokens, cacheCreationTokens, cacheReads int64
@@ -842,6 +857,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			&actualCost,
 			&accountCost,
 			&averageDurationMs,
+			benefitSummaryScanner{&benefit},
 		); err != nil {
 			return nil, err
 		}
@@ -851,6 +867,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 		switch {
 		case inboundGrouped == 1 && upstreamGrouped == 1:
 			stats.TotalRequests = requests
+			stats.Benefit = benefit
 			stats.TotalInputTokens = inputTokens
 			stats.TotalOutputTokens = outputTokens
 			stats.TotalCacheCreationTokens = cacheCreationTokens
@@ -943,10 +960,7 @@ func (r *usageLogRepository) getEndpointStatsByColumnWithFilters(ctx context.Con
 	}
 	query, args = appendUsageLogModelQueryFilter(query, args, model, modelSource)
 	query, args = appendRequestTypeOrStreamQueryFilter(query, args, requestType, stream)
-	if billingType != nil {
-		query += fmt.Sprintf(" AND billing_type = $%d", len(args)+1)
-		args = append(args, int16(*billingType))
-	}
+	query, args = appendUsageBillingFilter(query, args, billingType, "")
 	query, args = appendUsageLogBillingModeQueryFilter(query, args, billingMode, "")
 	query += " GROUP BY endpoint ORDER BY requests DESC"
 

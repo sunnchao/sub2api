@@ -250,6 +250,26 @@ func BillingType(v int8) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldBillingType, v))
 }
 
+// BenefitTokens applies equality check predicate on the "benefit_tokens" field. It's identical to BenefitTokensEQ.
+func BenefitTokens(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitTokens, v))
+}
+
+// BenefitOriginalUsd applies equality check predicate on the "benefit_original_usd" field. It's identical to BenefitOriginalUsdEQ.
+func BenefitOriginalUsd(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitOriginalUsd, v))
+}
+
+// BenefitSavedUsd applies equality check predicate on the "benefit_saved_usd" field. It's identical to BenefitSavedUsdEQ.
+func BenefitSavedUsd(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitSavedUsd, v))
+}
+
+// BenefitFundingSource applies equality check predicate on the "benefit_funding_source" field. It's identical to BenefitFundingSourceEQ.
+func BenefitFundingSource(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitFundingSource, v))
+}
+
 // Stream applies equality check predicate on the "stream" field. It's identical to StreamEQ.
 func Stream(v bool) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldStream, v))
@@ -2043,6 +2063,201 @@ func BillingTypeLT(v int8) predicate.UsageLog {
 // BillingTypeLTE applies the LTE predicate on the "billing_type" field.
 func BillingTypeLTE(v int8) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldLTE(FieldBillingType, v))
+}
+
+// BenefitTokensEQ applies the EQ predicate on the "benefit_tokens" field.
+func BenefitTokensEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitTokens, v))
+}
+
+// BenefitTokensNEQ applies the NEQ predicate on the "benefit_tokens" field.
+func BenefitTokensNEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldBenefitTokens, v))
+}
+
+// BenefitTokensIn applies the In predicate on the "benefit_tokens" field.
+func BenefitTokensIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldBenefitTokens, vs...))
+}
+
+// BenefitTokensNotIn applies the NotIn predicate on the "benefit_tokens" field.
+func BenefitTokensNotIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldBenefitTokens, vs...))
+}
+
+// BenefitTokensGT applies the GT predicate on the "benefit_tokens" field.
+func BenefitTokensGT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldBenefitTokens, v))
+}
+
+// BenefitTokensGTE applies the GTE predicate on the "benefit_tokens" field.
+func BenefitTokensGTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldBenefitTokens, v))
+}
+
+// BenefitTokensLT applies the LT predicate on the "benefit_tokens" field.
+func BenefitTokensLT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldBenefitTokens, v))
+}
+
+// BenefitTokensLTE applies the LTE predicate on the "benefit_tokens" field.
+func BenefitTokensLTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldBenefitTokens, v))
+}
+
+// BenefitOriginalUsdEQ applies the EQ predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdEQ(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitOriginalUsd, v))
+}
+
+// BenefitOriginalUsdNEQ applies the NEQ predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdNEQ(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldBenefitOriginalUsd, v))
+}
+
+// BenefitOriginalUsdIn applies the In predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdIn(vs ...float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldBenefitOriginalUsd, vs...))
+}
+
+// BenefitOriginalUsdNotIn applies the NotIn predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdNotIn(vs ...float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldBenefitOriginalUsd, vs...))
+}
+
+// BenefitOriginalUsdGT applies the GT predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdGT(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldBenefitOriginalUsd, v))
+}
+
+// BenefitOriginalUsdGTE applies the GTE predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdGTE(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldBenefitOriginalUsd, v))
+}
+
+// BenefitOriginalUsdLT applies the LT predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdLT(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldBenefitOriginalUsd, v))
+}
+
+// BenefitOriginalUsdLTE applies the LTE predicate on the "benefit_original_usd" field.
+func BenefitOriginalUsdLTE(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldBenefitOriginalUsd, v))
+}
+
+// BenefitSavedUsdEQ applies the EQ predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdEQ(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitSavedUsd, v))
+}
+
+// BenefitSavedUsdNEQ applies the NEQ predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdNEQ(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldBenefitSavedUsd, v))
+}
+
+// BenefitSavedUsdIn applies the In predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdIn(vs ...float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldBenefitSavedUsd, vs...))
+}
+
+// BenefitSavedUsdNotIn applies the NotIn predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdNotIn(vs ...float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldBenefitSavedUsd, vs...))
+}
+
+// BenefitSavedUsdGT applies the GT predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdGT(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldBenefitSavedUsd, v))
+}
+
+// BenefitSavedUsdGTE applies the GTE predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdGTE(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldBenefitSavedUsd, v))
+}
+
+// BenefitSavedUsdLT applies the LT predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdLT(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldBenefitSavedUsd, v))
+}
+
+// BenefitSavedUsdLTE applies the LTE predicate on the "benefit_saved_usd" field.
+func BenefitSavedUsdLTE(v float64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldBenefitSavedUsd, v))
+}
+
+// BenefitFundingSourceEQ applies the EQ predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceNEQ applies the NEQ predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceNEQ(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceIn applies the In predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldBenefitFundingSource, vs...))
+}
+
+// BenefitFundingSourceNotIn applies the NotIn predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceNotIn(vs ...string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldBenefitFundingSource, vs...))
+}
+
+// BenefitFundingSourceGT applies the GT predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceGT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceGTE applies the GTE predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceGTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceLT applies the LT predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceLT(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceLTE applies the LTE predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceLTE(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceContains applies the Contains predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceContains(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContains(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceHasPrefix applies the HasPrefix predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceHasPrefix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasPrefix(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceHasSuffix applies the HasSuffix predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceHasSuffix(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldHasSuffix(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceIsNil applies the IsNil predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldBenefitFundingSource))
+}
+
+// BenefitFundingSourceNotNil applies the NotNil predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldBenefitFundingSource))
+}
+
+// BenefitFundingSourceEqualFold applies the EqualFold predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceEqualFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEqualFold(FieldBenefitFundingSource, v))
+}
+
+// BenefitFundingSourceContainsFold applies the ContainsFold predicate on the "benefit_funding_source" field.
+func BenefitFundingSourceContainsFold(v string) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldContainsFold(FieldBenefitFundingSource, v))
 }
 
 // StreamEQ applies the EQ predicate on the "stream" field.

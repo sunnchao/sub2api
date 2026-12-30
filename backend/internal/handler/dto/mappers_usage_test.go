@@ -8,6 +8,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUsageLogBenefitSnapshotPreservesLegacyShapeAndZeroPrices(t *testing.T) {
+	t.Parallel()
+	for _, tokens := range []int64{0, 25} {
+		log := &service.UsageLog{BenefitTokens: tokens, BenefitFundingSource: "benefit"}
+		for _, dto := range []any{UsageLogFromService(log), UsageLogFromServiceAdmin(log)} {
+			data, err := json.Marshal(dto)
+			require.NoError(t, err)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(data, &fields))
+			if tokens == 0 {
+				for _, key := range []string{"benefit_tokens", "benefit_funding_source", "benefit_original_usd", "benefit_saved_usd"} {
+					require.NotContains(t, fields, key)
+				}
+				continue
+			}
+			require.Equal(t, float64(tokens), fields["benefit_tokens"])
+			require.Equal(t, "benefit", fields["benefit_funding_source"])
+			require.Equal(t, 0.0, fields["benefit_original_usd"])
+			require.Equal(t, 0.0, fields["benefit_saved_usd"])
+		}
+	}
+}
+
 func TestUsageLogFromService_IncludesOpenAIWSMode(t *testing.T) {
 	t.Parallel()
 

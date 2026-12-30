@@ -71,8 +71,8 @@ it('shows the active cleanup scope on open, after edits and on confirmation', as
 
 const sync = ' · usage.type: usage.sync'
 const stream = ' · usage.type: usage.stream'
-const balance = ' · admin.usage.billingType: admin.usage.billingTypeBalance'
-const subscription = ' · admin.usage.billingType: admin.usage.billingTypeSubscription'
+const balance = ' · admin.usage.billingType: benefit.rawBalance'
+const subscription = ' · admin.usage.billingType: benefit.rawSubscription'
 
 it.each<[AdminUsageQueryParams, string, boolean?]>([
   [{}, ''],
@@ -80,6 +80,11 @@ it.each<[AdminUsageQueryParams, string, boolean?]>([
   [{ request_type: 'sync', billing_type: 1 }, sync + subscription, false],
   [{ request_type: 'stream', billing_type: 0 }, stream + balance, true],
   [{ request_type: 'stream', billing_type: 1 }, stream + subscription, true],
+  [{ billing_type: 2 }, ' · admin.usage.billingType: usage.billingSourceBenefit'],
+  [{ billing_type: 3 }, ' · admin.usage.billingType: usage.billingSourceBenefitBalance'],
+  [{ billing_type: 4 }, ' · admin.usage.billingType: usage.billingSourceBenefitSubscription'],
+  [{ billing_type: 5 }, ' · admin.usage.billingType: admin.usage.billingTypeBalance'],
+  [{ billing_type: 6 }, ' · admin.usage.billingType: admin.usage.billingTypeSubscription'],
   [{ stream: false }, sync],
   [{ stream: true }, stream]
 ])('previews and submits cleanup filters %j', async (types, suffix, legacyStream) => {
@@ -99,6 +104,7 @@ it.each<[AdminUsageQueryParams, string, boolean?]>([
   await confirmation.findAll('button').find(button => button.text() === 'admin.usage.cleanup.confirmSubmit')!.trigger('click')
   expect(createCleanupTask).toHaveBeenLastCalledWith({
     start_date: '2026-09-01', end_date: '2026-09-02', timezone, ...filters,
+    ...((types.billing_type ?? 0) >= 2 ? { match_settlement: true } : {}),
     ...(legacyStream === undefined ? {} : { stream: legacyStream })
   })
 })

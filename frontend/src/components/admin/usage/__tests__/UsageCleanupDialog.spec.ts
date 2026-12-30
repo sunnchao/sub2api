@@ -56,10 +56,11 @@ describe('cleanup filters', () => {
     const choices = wrapper.findAll('button[aria-haspopup]').map(button => button.text())
     expect(choices).toHaveLength(4)
     expect(choices).toContain('usage.sync')
-    expect(choices).toContain('admin.usage.billingTypeBalance')
+    expect(choices).toContain('benefit.rawBalance')
   })
 
   it.each([
+    { input: { billing_type: 2 }, expected: { billing_type: 2, match_settlement: true } },
     { input: { request_type: 'sync' as const }, expected: { request_type: 'sync', stream: false } },
     { input: { stream: true }, expected: { stream: true } }
   ])('submits only supported conditions with $input', async ({ input, expected }) => {

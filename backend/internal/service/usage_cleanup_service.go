@@ -76,6 +76,9 @@ func describeUsageCleanupFilters(filters UsageCleanupFilters) string {
 	}
 	if filters.BillingType != nil {
 		parts = append(parts, fmt.Sprintf("billing_type=%d", *filters.BillingType))
+		if filters.MatchSettlement {
+			parts = append(parts, "match_settlement=true")
+		}
 	}
 	return strings.Join(parts, " ")
 }

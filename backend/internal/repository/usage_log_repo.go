@@ -2,12 +2,14 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	gocache "github.com/patrickmn/go-cache"
 )
@@ -57,6 +59,73 @@ func appendRawUsageLogModelWhereCondition(conditions []string, args []any, model
 	conditions = append(conditions, fmt.Sprintf("%s = $%d", rawUsageLogModelColumn, len(args)+1))
 	args = append(args, model)
 	return conditions, args
+}
+
+// Compute a summary in the same aggregation as the request and cost totals.
+// NULL keeps the original payload for keys and time buckets without benefits.
+const usageBenefitSummarySQL = `CASE WHEN SUM(benefit_tokens) > 0 THEN json_build_object(
+    'tokens', SUM(benefit_tokens),
+    'original_usd', SUM(benefit_original_usd) FILTER (WHERE benefit_tokens > 0),
+    'saved_usd', SUM(benefit_saved_usd) FILTER (WHERE benefit_tokens > 0),
+    'net_usd', SUM(actual_cost) FILTER (WHERE benefit_tokens > 0),
+    'only_requests', COUNT(*) FILTER (WHERE benefit_funding_source = 'benefit'),
+    'balance_requests', COUNT(*) FILTER (WHERE benefit_funding_source = 'balance'),
+    'subscription_requests', COUNT(*) FILTER (WHERE benefit_funding_source = 'subscription'),
+    'unknown_requests', COUNT(*) FILTER (WHERE benefit_tokens > 0 AND benefit_funding_source IS NULL)
+) END AS benefit`
+
+type benefitSummaryScanner struct {
+	dest **usagestats.BenefitSummary
+}
+
+func (s benefitSummaryScanner) Scan(value any) error {
+	if value == nil {
+		*s.dest = nil
+		return nil
+	}
+	raw, ok := value.([]byte)
+	if !ok {
+		return fmt.Errorf("invalid benefit summary type %T", value)
+	}
+	return json.Unmarshal(raw, s.dest)
+}
+
+// These are query values, never stored in billing_type. The original 0/1
+// retain their raw semantics for existing API clients and subscription links.
+const (
+	filterBenefitOnly         int8 = 2
+	filterBenefitBalance      int8 = 3
+	filterBenefitSubscription int8 = 4
+	filterBalanceOnly         int8 = 5
+	filterSubscriptionOnly    int8 = 6
+)
+
+func usageBillingCondition(index int, filter int8, prefix string) (string, any) {
+	placeholder := fmt.Sprintf("$%d", index)
+	paid := prefix + "billing_type = " + placeholder
+	benefit := prefix + "benefit_tokens > 0 AND " + prefix + "benefit_funding_source = " + placeholder
+	switch filter {
+	case filterBenefitOnly:
+		return benefit, "benefit"
+	case filterBenefitBalance:
+		return benefit, "balance"
+	case filterBenefitSubscription:
+		return benefit, "subscription"
+	case filterBalanceOnly:
+		return prefix + "benefit_tokens = 0 AND " + paid, service.BillingTypeBalance
+	case filterSubscriptionOnly:
+		return prefix + "benefit_tokens = 0 AND " + paid, service.BillingTypeSubscription
+	default:
+		return paid, filter
+	}
+}
+
+func appendUsageBillingFilter(query string, args []any, filter *int8, prefix string) (string, []any) {
+	if filter == nil {
+		return query, args
+	}
+	condition, arg := usageBillingCondition(len(args)+1, *filter, prefix)
+	return query + " AND " + condition, append(args, arg)
 }
 
 func appendUsageLogBillingModeWhereCondition(conditions []string, args []any, billingMode string) ([]string, []any) {

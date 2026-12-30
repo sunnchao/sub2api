@@ -93,7 +93,18 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		if !created {
 			return nil, service.ErrBenefitCharge
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE usage_logs SET benefit_settled=true WHERE id=$1", cmd.Benefit.Log.ID); err != nil {
+		// Read the reservation just settled by this transaction. Never label a
+		// fully covered request by the paid fallback authorized at admission.
+		var id int64
+		err = tx.QueryRowContext(ctx, `UPDATE usage_logs ul SET
+                benefit_settled = true, benefit_tokens = r.consumed,
+                benefit_original_usd = r.original_usd, benefit_saved_usd = r.saved_usd,
+                benefit_funding_source = r.benefit_funding_source
+            FROM token_benefit_usage r
+            WHERE ul.id = $1 AND r.request_id = ul.request_id AND r.api_key_id = ul.api_key_id
+              AND r.user_id = ul.user_id AND r.state = 'settled'
+            RETURNING ul.id`, cmd.Benefit.Log.ID).Scan(&id)
+		if err != nil {
 			return nil, err
 		}
 	}

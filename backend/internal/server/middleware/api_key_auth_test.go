@@ -1423,6 +1423,37 @@ func TestAPIKeyAuthUsageStillTouchesLastUsed(t *testing.T) {
 	require.Equal(t, 1, touchCalls)
 }
 
+func TestBenefitKeyAllowsOnlyItsReadOnlyUsageReportWithoutAPack(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	user := &service.User{ID: 7, Role: service.RoleUser, Status: service.StatusActive}
+	group := &service.Group{ID: 8, Platform: service.PlatformDeepseek, Status: service.StatusActive}
+	key := &service.APIKey{ID: 100, UserID: user.ID, User: user, GroupID: &group.ID, Group: group,
+		Key: "usage-benefit", Status: service.StatusActive, BenefitMode: "benefit_only"}
+	repo := &stubApiKeyRepo{getByKey: func(context.Context, string) (*service.APIKey, error) {
+		clone := *key
+		return &clone, nil
+	}}
+	cfg := &config.Config{RunMode: config.RunModeStandard}
+	router := newAuthTestRouter(service.NewAPIKeyService(repo, nil, nil, nil, nil, nil, cfg), nil, cfg)
+	router.POST("/v1/usage", func(c *gin.Context) { c.Status(http.StatusOK) })
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{http.MethodGet, "/v1/usage?days=7", http.StatusOK},
+		{http.MethodPost, "/v1/usage", http.StatusForbidden},
+		{http.MethodGet, "/v1/sub2api/billing", http.StatusForbidden},
+		{http.MethodPost, "/v1/messages", http.StatusForbidden},
+		{http.MethodPost, "/v1/responses", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("x-api-key", key.Key)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		require.Equal(t, tc.status, recorder.Code, "%s %s", tc.method, tc.path)
+	}
+}
+
 func TestAPIKeyAuthAllowsBalanceBelowMinimumReserve(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

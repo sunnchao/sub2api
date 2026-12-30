@@ -120,7 +120,7 @@
               <label class="input-label">{{ t('usage.compactionFilter') }}</label>
               <Select v-model="filters.native_compaction_v2" :options="compactionOptions" @change="applyFilters" />
             </div>
-            <div v-if="subscriptionFeatureEnabled" class="w-full sm:w-auto sm:min-w-[200px]">
+            <div v-if="subscriptionFeatureEnabled || usageStats?.benefit || filters.billing_type != null" class="w-full sm:w-auto sm:min-w-[200px]">
               <label class="input-label">{{ t('admin.usage.billingType') }}</label>
               <Select v-model="filters.billing_type" :options="billingTypeOptions" @change="applyFilters" />
             </div>
@@ -234,6 +234,7 @@
 
 <script setup lang="ts">
 import BenefitPanel from '@/components/user/BenefitPanel.vue'
+import { benefitExportValues, formatBenefitUSD, usageBillingLabelKey, usageBillingOptions, usageSubscriptionName } from '@/utils/usageBenefit'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
@@ -414,13 +415,10 @@ const compactionOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.allCompactionTypes') },
   { value: true, label: t('usage.compactionOnly') },
 ])
-// 订阅功能关闭后只剩余额计费，「计费类型」筛选（余额/订阅）失去意义，整块隐藏。
 const subscriptionFeatureEnabled = computed(() => resolveFeatureFlag(appStore.cachedPublicSettings, FeatureFlags.subscription))
-const billingTypeOptions = computed<SelectOption[]>(() => [
-  { value: null, label: t('admin.usage.allBillingTypes') },
-  { value: 0, label: t('admin.usage.billingTypeBalance') },
-  { value: 1, label: t('admin.usage.billingTypeSubscription') },
-])
+const billingTypeOptions = computed<SelectOption[]>(() =>
+  usageBillingOptions(t, subscriptionFeatureEnabled.value, filters.value.billing_type)
+)
 const billingModeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allBillingModes') },
   { value: 'token', label: t('admin.usage.billingModeToken') },
@@ -738,6 +736,11 @@ const exportToCSV = async () => {
       'Original Cost',
       'First Token (ms)',
       'Duration (ms)',
+      'Benefit Tokens',
+      'Benefit Original Cost',
+      'Benefit Saved',
+      'Net Cost',
+      'Request ID',
     ]
     const rows = allLogs.map((log) => [
       log.created_at,
@@ -747,8 +750,8 @@ const exportToCSV = async () => {
       log.inbound_endpoint || '',
       log.ip_address || '',
       getRequestTypeExportText(log),
-      log.billing_type === 1 ? t('usage.billingSourceSubscription') : t('usage.billingSourceBalance'),
-      log.billing_type === 1 ? (log.subscription?.template_name?.trim() || log.group?.name?.trim() || '') : '',
+      t(usageBillingLabelKey(log)),
+      usageSubscriptionName(log),
       getBillingModeLabel(getDisplayBillingMode(log), t),
       log.input_tokens,
       log.output_tokens,
@@ -756,10 +759,12 @@ const exportToCSV = async () => {
       log.cache_creation_tokens,
       formatUsageCacheRateForExport(log),
       log.rate_multiplier,
-      log.actual_cost.toFixed(8),
-      log.total_cost.toFixed(8),
+      formatBenefitUSD(log.actual_cost),
+      formatBenefitUSD(log.total_cost),
       log.first_token_ms ?? '',
       log.duration_ms ?? '',
+      ...benefitExportValues(log, formatBenefitUSD),
+      log.request_id || '',
     ].map(escapeCSVValue))
     const csvContent = [
       headers.map(escapeCSVValue).join(','),
@@ -928,6 +933,8 @@ const getSingleQueryValue = (value: unknown): string | undefined => {
 const applyRouteQueryFilters = () => {
   const query = route?.query
   if (!query) return
+  const keyId = Number(getSingleQueryValue(query.api_key_id))
+  if (Number.isSafeInteger(keyId) && keyId > 0) filters.value.api_key_id = keyId
   const subRaw = getSingleQueryValue(query.subscription_id)
   const btRaw = getSingleQueryValue(query.billing_type)
   const qStart = getSingleQueryValue(query.start_date)
@@ -947,7 +954,7 @@ const applyRouteQueryFilters = () => {
       granularity.value = getGranularityForRange(startDate.value, endDate.value)
     }
   }
-  if (btRaw === '0' || btRaw === '1') {
+  if (btRaw && /^[0-6]$/.test(btRaw)) {
     filters.value.billing_type = Number(btRaw)
   }
   if (qStart) {

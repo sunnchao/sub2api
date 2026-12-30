@@ -1915,6 +1915,10 @@ export interface UsageLog {
   rate_multiplier: number
   long_context_billing_applied: boolean
   billing_type: number
+  benefit_tokens?: number
+  benefit_original_usd?: number
+  benefit_saved_usd?: number
+  benefit_funding_source?: 'benefit' | 'balance' | 'subscription' | null
 
   request_type?: UsageRequestType
   stream: boolean
@@ -2117,7 +2121,19 @@ export interface DashboardStats {
   tpm: number // 近5分钟平均每分钟Token数
 }
 
+export interface BenefitSummary {
+  tokens: number
+  original_usd: number
+  saved_usd: number
+  net_usd: number
+  only_requests: number
+  balance_requests: number
+  subscription_requests: number
+  unknown_requests: number
+}
+
 export interface UsageStatsResponse {
+  benefit?: BenefitSummary
   period?: string
   total_requests: number
   total_input_tokens: number
@@ -2138,6 +2154,7 @@ export interface UsageStatsResponse {
 // ==================== Trend & Chart Types ====================
 
 export interface TrendDataPoint {
+  benefit?: BenefitSummary
   date: string
   requests: number
   input_tokens: number
@@ -2150,6 +2167,7 @@ export interface TrendDataPoint {
 }
 
 export interface ModelStat {
+  benefit?: BenefitSummary
   model: string
   requests: number
   input_tokens: number

@@ -495,6 +495,17 @@ func TestBuildUsageCleanupWhere(t *testing.T) {
 	require.Equal(t, []any{start, end, userID, apiKeyID, accountID, groupID, "gpt-4", stream, billingType}, args)
 }
 
+func TestBuildUsageCleanupWhereUsesExplicitSettlementFilter(t *testing.T) {
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	billingType := filterBenefitOnly
+	where, args := buildUsageCleanupWhere(service.UsageCleanupFilters{
+		StartTime: start, EndTime: end, BillingType: &billingType, MatchSettlement: true,
+	})
+	require.Equal(t, "created_at >= $1 AND created_at <= $2 AND benefit_tokens > 0 AND benefit_funding_source = $3", where)
+	require.Equal(t, []any{start, end, "benefit"}, args)
+}
+
 func TestBuildUsageCleanupWhereRequestTypePriority(t *testing.T) {
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := start.Add(24 * time.Hour)

@@ -211,6 +211,7 @@ import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
 import { listErrorLogs } from '@/api/admin/ops'
 import type { OpsErrorLog } from '@/api/admin/ops'
+import { benefitExportValues, formatBenefitUSD, formatUsageUSD, hasUsageBenefit, usageBillingLabelKey, usageSubscriptionName } from '@/utils/usageBenefit'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'; import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'; import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -613,7 +614,8 @@ const exportToExcel = async () => {
       t('usage.imageInputCost'), t('usage.imageCacheReadCost'), t('usage.imageOutputCost'), t('usage.audioInputCost'), t('usage.audioOutputCost'),
       t('usage.rate'), t('usage.accountMultiplier'), t('usage.original'), t('usage.userBilled'), t('usage.accountBilled'),
       t('usage.firstToken'), t('usage.duration'),
-      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress')
+      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress'),
+      t('benefit.consumed'), t('benefit.original'), t('benefit.saved'), t('benefit.net')
     ]
     const ws = XLSX.utils.aoa_to_sheet([headers])
     while (true) {
@@ -626,17 +628,19 @@ const exportToExcel = async () => {
         log.created_at, log.user?.email || '', log.user?.username?.trim() || '', log.api_key?.name || '', log.account?.name || '', log.model,
         log.upstream_model || log.model, log.upstream_response_model || '', log.upstream_model_mismatch == null ? '' : t(log.upstream_model_mismatch ? 'common.yes' : 'common.no'), formatReasoningEffort(log.reasoning_effort), formatReasoningEffort(log.upstream_reasoning_effort || log.reasoning_effort), log.group?.name || '',
         log.inbound_endpoint || '', log.upstream_endpoint || '', getRequestTypeLabel(log),
-        log.billing_type === 1 ? t('usage.billingSourceSubscription') : t('usage.billingSourceBalance'),
-        log.billing_type === 1 ? (log.subscription?.template_name?.trim() || log.group?.name?.trim() || '') : '',
+        t(usageBillingLabelKey(log)),
+        usageSubscriptionName(log),
         log.input_tokens, log.output_tokens, log.cache_read_tokens, log.cache_creation_tokens, formatUsageCacheRateForExport(log),
         log.image_input_tokens ?? 0, log.image_cache_read_tokens ?? 0, log.image_output_tokens ?? 0, log.audio_input_tokens ?? 0, log.audio_output_tokens ?? 0,
         baseCostDetail(log, 'input_cost'), baseCostDetail(log, 'output_cost'),
         baseCostDetail(log, 'cache_read_cost'), baseCostDetail(log, 'cache_creation_cost'),
         baseCostDetail(log, 'image_input_cost'), baseCostDetail(log, 'image_cache_read_cost'), baseCostDetail(log, 'image_output_cost'), baseCostDetail(log, 'audio_input_cost'), baseCostDetail(log, 'audio_output_cost'),
         log.rate_multiplier?.toPrecision(4) || '1.00', (log.account_rate_multiplier ?? 1).toPrecision(4),
-        log.total_cost?.toFixed(6) || '0.000000', log.actual_cost?.toFixed(6) || '0.000000',
-        accountBilledCost(log).toFixed(6), log.first_token_ms ?? '', log.duration_ms,
-        log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || ''
+        hasUsageBenefit(log) ? formatBenefitUSD(log.total_cost ?? 0) : formatUsageUSD(log.total_cost ?? 0),
+        hasUsageBenefit(log) ? formatBenefitUSD(log.actual_cost ?? 0) : formatUsageUSD(log.actual_cost ?? 0),
+        formatUsageUSD(accountBilledCost(log)), log.first_token_ms ?? '', log.duration_ms,
+        log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || '',
+        ...benefitExportValues(log)
       ])
       if (rows.length) {
         XLSX.utils.sheet_add_aoa(ws, rows, { origin: -1 })

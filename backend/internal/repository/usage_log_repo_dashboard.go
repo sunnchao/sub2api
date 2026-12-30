@@ -412,7 +412,8 @@ func (r *usageLogRepository) GetUserDashboardStats(ctx context.Context, userID i
 			COALESCE(SUM(cache_read_tokens), 0) as total_cache_read_tokens,
 			COALESCE(SUM(total_cost), 0) as total_cost,
 			COALESCE(SUM(actual_cost), 0) as total_actual_cost,
-			COALESCE(AVG(duration_ms), 0) as avg_duration_ms
+			COALESCE(AVG(duration_ms), 0) as avg_duration_ms,
+            ` + usageBenefitSummarySQL + `
 		FROM usage_logs
 		WHERE user_id = $1
 	`
@@ -429,6 +430,7 @@ func (r *usageLogRepository) GetUserDashboardStats(ctx context.Context, userID i
 		&stats.TotalCost,
 		&stats.TotalActualCost,
 		&stats.AverageDurationMs,
+		benefitSummaryScanner{&stats.TotalBenefit},
 	); err != nil {
 		return nil, err
 	}
@@ -443,7 +445,8 @@ func (r *usageLogRepository) GetUserDashboardStats(ctx context.Context, userID i
 			COALESCE(SUM(cache_creation_tokens), 0) as today_cache_creation_tokens,
 			COALESCE(SUM(cache_read_tokens), 0) as today_cache_read_tokens,
 			COALESCE(SUM(total_cost), 0) as today_cost,
-			COALESCE(SUM(actual_cost), 0) as today_actual_cost
+			COALESCE(SUM(actual_cost), 0) as today_actual_cost,
+            ` + usageBenefitSummarySQL + `
 		FROM usage_logs
 		WHERE user_id = $1 AND created_at >= $2
 	`
@@ -459,6 +462,7 @@ func (r *usageLogRepository) GetUserDashboardStats(ctx context.Context, userID i
 		&stats.TodayCacheReadTokens,
 		&stats.TodayCost,
 		&stats.TodayActualCost,
+		benefitSummaryScanner{&stats.TodayBenefit},
 	); err != nil {
 		return nil, err
 	}
@@ -564,7 +568,8 @@ func (r *usageLogRepository) GetAPIKeyDashboardStats(ctx context.Context, apiKey
 			COALESCE(SUM(cache_read_tokens), 0) as total_cache_read_tokens,
 			COALESCE(SUM(total_cost), 0) as total_cost,
 			COALESCE(SUM(actual_cost), 0) as total_actual_cost,
-			COALESCE(AVG(duration_ms), 0) as avg_duration_ms
+			COALESCE(AVG(duration_ms), 0) as avg_duration_ms,
+            ` + usageBenefitSummarySQL + `
 		FROM usage_logs
 		WHERE api_key_id = $1
 	`
@@ -581,6 +586,7 @@ func (r *usageLogRepository) GetAPIKeyDashboardStats(ctx context.Context, apiKey
 		&stats.TotalCost,
 		&stats.TotalActualCost,
 		&stats.AverageDurationMs,
+		benefitSummaryScanner{&stats.TotalBenefit},
 	); err != nil {
 		return nil, err
 	}
@@ -595,7 +601,8 @@ func (r *usageLogRepository) GetAPIKeyDashboardStats(ctx context.Context, apiKey
 			COALESCE(SUM(cache_creation_tokens), 0) as today_cache_creation_tokens,
 			COALESCE(SUM(cache_read_tokens), 0) as today_cache_read_tokens,
 			COALESCE(SUM(total_cost), 0) as today_cost,
-			COALESCE(SUM(actual_cost), 0) as today_actual_cost
+			COALESCE(SUM(actual_cost), 0) as today_actual_cost,
+            ` + usageBenefitSummarySQL + `
 		FROM usage_logs
 		WHERE api_key_id = $1 AND created_at >= $2
 	`
@@ -611,6 +618,7 @@ func (r *usageLogRepository) GetAPIKeyDashboardStats(ctx context.Context, apiKey
 		&stats.TodayCacheReadTokens,
 		&stats.TodayCost,
 		&stats.TodayActualCost,
+		benefitSummaryScanner{&stats.TodayBenefit},
 	); err != nil {
 		return nil, err
 	}

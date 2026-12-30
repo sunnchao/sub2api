@@ -1468,6 +1468,69 @@ describe('UsageTable billing source column and cost tooltip', () => {
     expect(balTooltip.text()).toContain('usage.billingSourceBalanceFull')
     expect(wrapper.text()).toContain('User billed')
   })
+
+  it.each([
+    ['benefit', 'usage.billingSourceBenefit'],
+    ['balance', 'usage.billingSourceBenefitBalance'],
+    ['subscription', 'usage.billingSourceBenefitSubscription'],
+  ] as const)('shows the committed source and exact benefit amount for %s', async (source, expectedLabel) => {
+    const full = source === 'benefit'
+    const row = {
+      ...baseImageRow,
+      request_id: 'req-benefit-mix',
+      model: 'deepseek-v4-flash',
+      billing_type: source === 'balance' ? 0 : 1,
+      subscription: { template_name: 'Test plan' },
+      billing_mode: 'token',
+      image_count: 0,
+      input_tokens: full ? 11 : 3000,
+      cache_read_tokens: full ? 6 : 0,
+      output_tokens: full ? 8 : 5000,
+      input_cost: full ? 0.00000165 : 0.00045,
+      cache_read_cost: full ? 0.000000018 : 0,
+      output_cost: full ? 0.0000048 : 0.003,
+      benefit_tokens: full ? 25 : 5000,
+      benefit_original_usd: full ? 0.000006468 : 0.00345,
+      benefit_saved_usd: full ? 0.000006468 : 0.00165,
+      benefit_funding_source: source,
+      actual_cost: full ? 0 : 0.0018,
+      total_cost: full ? 0.000006468 : 0.00345,
+    }
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [row],
+        loading: false,
+        columns: [
+          { key: 'billing_type', label: 'Billing Source' },
+          { key: 'cost', label: 'Cost' },
+        ],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStubWithBillingType,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const cell = wrapper.get('[data-request-id="req-benefit-mix"]')
+    expect(cell.get('[data-testid="billing-type-badge"]').text()).toBe(expectedLabel)
+    expect(cell.get('[data-testid="benefit-tokens-badge"]').text().replaceAll(',', '')).toContain(String(row.benefit_tokens))
+
+    await cell.get('.group.relative').trigger('mouseenter')
+    const detail = wrapper.get('[data-testid="benefit-cost-details"]')
+    expect(detail.text().replaceAll(',', '')).toContain(String(row.benefit_tokens))
+    expect(cell.text()).toContain(full ? '0.000006468' : '0.00345000')
+    expect(cell.text()).toContain(full ? '0.000006468' : '0.00165000')
+    expect(cell.text()).toContain(row.actual_cost.toFixed(8))
+    expect(wrapper.text().includes('Test plan')).toBe(source === 'subscription')
+    if (full) {
+      expect(wrapper.text()).toContain('Cache Read Cost$0.000000018')
+      expect(wrapper.get('[data-testid="cost-tooltip-account-billed"]').text()).toContain('$0.000006468')
+    }
+  })
 })
 
 describe('UsageTable cache rate column and token tooltip', () => {

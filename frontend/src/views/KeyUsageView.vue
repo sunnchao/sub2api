@@ -287,6 +287,18 @@
                 <div class="text-sm font-semibold tabular-nums text-gray-900 dark:text-white">{{ cell.value }}</div>
               </div>
             </div>
+            <UsageBenefitSummary
+              v-if="resultData.usage?.today?.benefit"
+              :title="t('benefit.todayCovered')"
+              :summary="resultData.usage.today.benefit"
+              class="border-t border-gray-100 px-5 py-4 dark:border-dark-800"
+            />
+            <UsageBenefitSummary
+              v-if="resultData.usage?.total?.benefit"
+              :title="t('benefit.totalCovered')"
+              :summary="resultData.usage.total.benefit"
+              class="border-t border-gray-100 px-5 py-4 dark:border-dark-800"
+            />
           </div>
 
           <!-- Daily Usage Table -->
@@ -311,7 +323,7 @@
               </div>
             </div>
             <div v-if="dailyUsageRows.length > 0" class="overflow-x-auto">
-              <table class="w-full">
+              <table class="w-full min-w-max whitespace-nowrap">
                 <thead>
                   <tr class="border-b border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-950">
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">{{ t('keyUsage.date') }}</th>
@@ -335,7 +347,12 @@
                     <td class="px-4 py-3 text-sm tabular-nums text-right text-gray-700 dark:text-dark-200">{{ fmtNum(row.output_tokens) }}</td>
                     <td class="px-4 py-3 text-sm tabular-nums text-right text-gray-700 dark:text-dark-200">{{ fmtNum(row.cache_read_tokens) }}</td>
                     <td class="px-4 py-3 text-sm tabular-nums text-right text-gray-700 dark:text-dark-200">{{ fmtNum(row.cache_write_tokens) }}</td>
-                    <td class="px-4 py-3 text-sm tabular-nums text-right font-medium text-gray-900 dark:text-white">{{ usd(row.actual_cost != null ? row.actual_cost : row.cost) }}</td>
+                    <td class="whitespace-nowrap px-4 py-3 text-sm tabular-nums text-right font-medium text-gray-900 dark:text-white">
+                      {{ usageCharge(row) }}
+                      <p v-if="row.benefit" class="text-xs text-amber-700 dark:text-amber-300">
+                        {{ t('benefit.consumed') }} {{ fmtNum(row.benefit.tokens) }} · {{ t('benefit.saving') }} ${{ formatBenefitUSD(row.benefit.saved_usd) }}
+                      </p>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -354,7 +371,7 @@
               <h3 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">{{ t('keyUsage.modelStats') }}</h3>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full">
+              <table class="w-full min-w-max whitespace-nowrap">
                 <thead>
                   <tr class="border-b border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-950">
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">{{ t('keyUsage.model') }}</th>
@@ -380,7 +397,12 @@
                     <td class="px-4 py-3 text-sm tabular-nums text-right text-gray-700 dark:text-dark-200">{{ fmtNum(m.cache_creation_tokens) }}</td>
                     <td class="px-4 py-3 text-sm tabular-nums text-right text-gray-700 dark:text-dark-200">{{ fmtNum(m.cache_read_tokens) }}</td>
                     <td class="px-4 py-3 text-sm tabular-nums text-right text-gray-700 dark:text-dark-200">{{ fmtNum(m.total_tokens) }}</td>
-                    <td class="px-4 py-3 text-sm tabular-nums text-right font-medium text-gray-900 dark:text-white">{{ usd(m.actual_cost != null ? m.actual_cost : m.cost) }}</td>
+                    <td class="whitespace-nowrap px-4 py-3 text-sm tabular-nums text-right font-medium text-gray-900 dark:text-white">
+                      {{ usageCharge(m) }}
+                      <p v-if="m.benefit" class="text-xs text-amber-700 dark:text-amber-300">
+                        {{ t('benefit.consumed') }} {{ fmtNum(m.benefit.tokens) }} · {{ t('benefit.saving') }} ${{ formatBenefitUSD(m.benefit.saved_usd) }}
+                      </p>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -426,6 +448,9 @@ import Icon from '@/components/icons/Icon.vue'
 import { buildGatewayUrl } from '@/api/client'
 import { formatDateLocalInput, formatDateTimeToMinute } from '@/utils/format'
 import { sanitizeUrl } from '@/utils/url'
+import UsageBenefitSummary from '@/components/common/UsageBenefitSummary.vue'
+import { formatBenefitUSD } from '@/utils/usageBenefit'
+import type { BenefitSummary } from '@/types'
 
 const { t, locale } = useI18n()
 const appStore = useAppStore()
@@ -593,7 +618,7 @@ const statusInfo = computed(() => {
   const data = resultData.value
   if (!data) return null
 
-  if (data.mode === 'quota_limited') {
+  if (data.mode === 'quota_limited' || data.mode === 'benefit_only') {
     const isValid = data.isValid !== false
     const statusMap: Record<string, string> = {
       active: 'Active',
@@ -601,7 +626,7 @@ const statusInfo = computed(() => {
       expired: 'Expired',
     }
     return {
-      label: t('keyUsage.quotaMode'),
+      label: data.mode === 'benefit_only' ? t('benefit.dedicated') : t('keyUsage.quotaMode'),
       statusText: statusMap[data.status] || data.status || 'Unknown',
       isActive: isValid && data.status === 'active',
     }
@@ -618,6 +643,7 @@ const ringItems = computed<RingItem[]>(() => {
   const data = resultData.value
   if (!data) return []
 
+  if (data.mode === 'benefit_only') return []
   const items: RingItem[] = []
 
   if (data.mode === 'quota_limited') {
@@ -691,7 +717,7 @@ function getUsageColor(pct: number): string {
 
 const detailRows = computed<DetailRow[]>(() => {
   const data = resultData.value
-  if (!data) return []
+  if (!data || data.mode === 'benefit_only') return []
 
   const rows: DetailRow[] = []
   const ICON_SHIELD = '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'
@@ -837,7 +863,7 @@ const usageStatCells = computed<StatCell[]>(() => {
     { label: t('keyUsage.todayTokens'), value: fmtNum(today.total_tokens) },
     { label: t('keyUsage.todayCacheCreation'), value: fmtNum(today.cache_creation_tokens) },
     { label: t('keyUsage.todayCacheRead'), value: fmtNum(today.cache_read_tokens) },
-    { label: t('keyUsage.todayCost'), value: usd(today.actual_cost) },
+    { label: t('keyUsage.todayCost'), value: usageCharge(today) },
     { label: t('keyUsage.rpmTpm'), value: `${usage.rpm || 0} / ${usage.tpm || 0}` },
     { label: t('keyUsage.totalRequests'), value: fmtNum(total.requests) },
     { label: t('keyUsage.totalInputTokens'), value: fmtNum(total.input_tokens) },
@@ -845,7 +871,7 @@ const usageStatCells = computed<StatCell[]>(() => {
     { label: t('keyUsage.totalTokensLabel'), value: fmtNum(total.total_tokens) },
     { label: t('keyUsage.totalCacheCreation'), value: fmtNum(total.cache_creation_tokens) },
     { label: t('keyUsage.totalCacheRead'), value: fmtNum(total.cache_read_tokens) },
-    { label: t('keyUsage.totalCost'), value: usd(total.actual_cost) },
+    { label: t('keyUsage.totalCost'), value: usageCharge(total) },
     { label: t('keyUsage.avgDuration'), value: usage.average_duration_ms ? `${Math.round(usage.average_duration_ms)} ms` : '-' },
   ]
 })
@@ -854,6 +880,7 @@ const usageStatCells = computed<StatCell[]>(() => {
 const modelStats = computed<any[]>(() => resultData.value?.model_stats || [])
 
 interface DailyUsageRow {
+  benefit?: BenefitSummary
   date: string
   requests: number
   input_tokens: number
@@ -872,6 +899,11 @@ const dailyUsageRows = computed<DailyUsageRow[]>(() => {
 const showDailyUsage = computed(() => Boolean(resultData.value && Array.isArray(resultData.value.daily_usage)))
 
 // ==================== Utility Functions ====================
+
+function usageCharge(row: Pick<DailyUsageRow, 'actual_cost' | 'cost' | 'benefit'>): string {
+  const amount = row.actual_cost ?? row.cost
+  return row.benefit || (amount > 0 && amount < 0.01) ? '$' + formatBenefitUSD(amount) : usd(amount)
+}
 
 function usd(value: number | null | undefined): string {
   if (value == null) return '-'

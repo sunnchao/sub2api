@@ -123,7 +123,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { PaymentOrder } from '@/types/payment'
 import { statusBadgeClass, canRefund as canRefundStatus, formatOrderDateTime } from '@/components/payment/orderUtils'
-import { currencySymbol } from '@/components/payment/currency'
+import { currencySymbol, paymentBaseAmount } from '@/components/payment/currency'
 
 const { t } = useI18n()
 
@@ -136,19 +136,14 @@ const creditedAmountSymbol = currencySymbol('USD')
 
 const paymentAmountSymbol = computed(() => currencySymbol(props.order?.currency))
 
-/** 充值金额 (base amount before fee) = pay_amount - fee = pay_amount / (1 + fee_rate/100) */
 const baseAmount = computed(() => {
   if (!props.order) return 0
-  const feeRate = Number(props.order.fee_rate) || 0
-  if (feeRate <= 0) return props.order.pay_amount
-  return props.order.pay_amount / (1 + feeRate / 100)
+  return paymentBaseAmount(props.order.pay_amount, props.order.fee_rate, props.order.currency)
 })
 
 /** 手续费 = pay_amount - baseAmount */
 const feeAmount = computed(() => {
   if (!props.order) return 0
-  const feeRate = Number(props.order.fee_rate) || 0
-  if (feeRate <= 0) return 0
   return props.order.pay_amount - baseAmount.value
 })
 

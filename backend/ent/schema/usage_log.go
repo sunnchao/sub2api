@@ -143,6 +143,10 @@ func (UsageLog) Fields() []ent.Field {
 		// 其他字段
 		field.Int8("billing_type").
 			Default(0),
+		field.Int64("benefit_tokens").Default(0),
+		field.Float("benefit_original_usd").Default(0).SchemaType(map[string]string{dialect.Postgres: "numeric(24,12)"}),
+		field.Float("benefit_saved_usd").Default(0).SchemaType(map[string]string{dialect.Postgres: "numeric(24,12)"}),
+		field.String("benefit_funding_source").Optional().Nillable(),
 		field.Bool("stream").
 			Default(false),
 		field.Int("duration_ms").

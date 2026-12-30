@@ -729,6 +729,15 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 	if requestedModel == "" {
 		requestedModel = l.Model
 	}
+	var benefit *UsageBenefitSnapshot
+	if l.BenefitTokens > 0 {
+		benefit = &UsageBenefitSnapshot{
+			BenefitTokens:        l.BenefitTokens,
+			BenefitOriginalUSD:   l.BenefitOriginalUSD,
+			BenefitSavedUSD:      l.BenefitSavedUSD,
+			BenefitFundingSource: l.BenefitFundingSource,
+		}
+	}
 	return UsageLog{
 		ID:                        l.ID,
 		UserID:                    l.UserID,
@@ -761,6 +770,7 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		BaseCostBreakdown:         l.BaseCostBreakdown,
 		GroupSellingApplied:       l.GroupSellingApplied,
 		BillingType:               l.BillingType,
+		UsageBenefitSnapshot:      benefit,
 		RequestType:               requestType.String(),
 		Stream:                    stream,
 		OpenAIWSMode:              openAIWSMode,
@@ -894,16 +904,17 @@ func UsageCleanupTaskFromService(task *service.UsageCleanupTask) *UsageCleanupTa
 		ID:     task.ID,
 		Status: task.Status,
 		Filters: UsageCleanupFilters{
-			StartTime:   task.Filters.StartTime,
-			EndTime:     task.Filters.EndTime,
-			UserID:      task.Filters.UserID,
-			APIKeyID:    task.Filters.APIKeyID,
-			AccountID:   task.Filters.AccountID,
-			GroupID:     task.Filters.GroupID,
-			Model:       task.Filters.Model,
-			RequestType: requestTypeStringPtr(task.Filters.RequestType),
-			Stream:      task.Filters.Stream,
-			BillingType: task.Filters.BillingType,
+			StartTime:       task.Filters.StartTime,
+			EndTime:         task.Filters.EndTime,
+			UserID:          task.Filters.UserID,
+			APIKeyID:        task.Filters.APIKeyID,
+			AccountID:       task.Filters.AccountID,
+			GroupID:         task.Filters.GroupID,
+			Model:           task.Filters.Model,
+			RequestType:     requestTypeStringPtr(task.Filters.RequestType),
+			Stream:          task.Filters.Stream,
+			BillingType:     task.Filters.BillingType,
+			MatchSettlement: task.Filters.MatchSettlement,
 		},
 		CreatedBy:    task.CreatedBy,
 		DeletedRows:  task.DeletedRows,

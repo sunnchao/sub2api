@@ -2272,56 +2272,68 @@ func init() {
 	usagelogDescBillingType := usagelogFields[38].Descriptor()
 	// usagelog.DefaultBillingType holds the default value on creation for the billing_type field.
 	usagelog.DefaultBillingType = usagelogDescBillingType.Default.(int8)
+	// usagelogDescBenefitTokens is the schema descriptor for benefit_tokens field.
+	usagelogDescBenefitTokens := usagelogFields[39].Descriptor()
+	// usagelog.DefaultBenefitTokens holds the default value on creation for the benefit_tokens field.
+	usagelog.DefaultBenefitTokens = usagelogDescBenefitTokens.Default.(int64)
+	// usagelogDescBenefitOriginalUsd is the schema descriptor for benefit_original_usd field.
+	usagelogDescBenefitOriginalUsd := usagelogFields[40].Descriptor()
+	// usagelog.DefaultBenefitOriginalUsd holds the default value on creation for the benefit_original_usd field.
+	usagelog.DefaultBenefitOriginalUsd = usagelogDescBenefitOriginalUsd.Default.(float64)
+	// usagelogDescBenefitSavedUsd is the schema descriptor for benefit_saved_usd field.
+	usagelogDescBenefitSavedUsd := usagelogFields[41].Descriptor()
+	// usagelog.DefaultBenefitSavedUsd holds the default value on creation for the benefit_saved_usd field.
+	usagelog.DefaultBenefitSavedUsd = usagelogDescBenefitSavedUsd.Default.(float64)
 	// usagelogDescStream is the schema descriptor for stream field.
-	usagelogDescStream := usagelogFields[39].Descriptor()
+	usagelogDescStream := usagelogFields[43].Descriptor()
 	// usagelog.DefaultStream holds the default value on creation for the stream field.
 	usagelog.DefaultStream = usagelogDescStream.Default.(bool)
 	// usagelogDescUserAgent is the schema descriptor for user_agent field.
-	usagelogDescUserAgent := usagelogFields[42].Descriptor()
+	usagelogDescUserAgent := usagelogFields[46].Descriptor()
 	// usagelog.UserAgentValidator is a validator for the "user_agent" field. It is called by the builders before save.
 	usagelog.UserAgentValidator = usagelogDescUserAgent.Validators[0].(func(string) error)
 	// usagelogDescIPAddress is the schema descriptor for ip_address field.
-	usagelogDescIPAddress := usagelogFields[43].Descriptor()
+	usagelogDescIPAddress := usagelogFields[47].Descriptor()
 	// usagelog.IPAddressValidator is a validator for the "ip_address" field. It is called by the builders before save.
 	usagelog.IPAddressValidator = usagelogDescIPAddress.Validators[0].(func(string) error)
 	// usagelogDescImageCount is the schema descriptor for image_count field.
-	usagelogDescImageCount := usagelogFields[44].Descriptor()
+	usagelogDescImageCount := usagelogFields[48].Descriptor()
 	// usagelog.DefaultImageCount holds the default value on creation for the image_count field.
 	usagelog.DefaultImageCount = usagelogDescImageCount.Default.(int)
 	// usagelogDescImageSize is the schema descriptor for image_size field.
-	usagelogDescImageSize := usagelogFields[45].Descriptor()
+	usagelogDescImageSize := usagelogFields[49].Descriptor()
 	// usagelog.ImageSizeValidator is a validator for the "image_size" field. It is called by the builders before save.
 	usagelog.ImageSizeValidator = usagelogDescImageSize.Validators[0].(func(string) error)
 	// usagelogDescImageInputSize is the schema descriptor for image_input_size field.
-	usagelogDescImageInputSize := usagelogFields[46].Descriptor()
+	usagelogDescImageInputSize := usagelogFields[50].Descriptor()
 	// usagelog.ImageInputSizeValidator is a validator for the "image_input_size" field. It is called by the builders before save.
 	usagelog.ImageInputSizeValidator = usagelogDescImageInputSize.Validators[0].(func(string) error)
 	// usagelogDescImageOutputSize is the schema descriptor for image_output_size field.
-	usagelogDescImageOutputSize := usagelogFields[47].Descriptor()
+	usagelogDescImageOutputSize := usagelogFields[51].Descriptor()
 	// usagelog.ImageOutputSizeValidator is a validator for the "image_output_size" field. It is called by the builders before save.
 	usagelog.ImageOutputSizeValidator = usagelogDescImageOutputSize.Validators[0].(func(string) error)
 	// usagelogDescImageSizeSource is the schema descriptor for image_size_source field.
-	usagelogDescImageSizeSource := usagelogFields[48].Descriptor()
+	usagelogDescImageSizeSource := usagelogFields[52].Descriptor()
 	// usagelog.ImageSizeSourceValidator is a validator for the "image_size_source" field. It is called by the builders before save.
 	usagelog.ImageSizeSourceValidator = usagelogDescImageSizeSource.Validators[0].(func(string) error)
 	// usagelogDescVideoCount is the schema descriptor for video_count field.
-	usagelogDescVideoCount := usagelogFields[50].Descriptor()
+	usagelogDescVideoCount := usagelogFields[54].Descriptor()
 	// usagelog.DefaultVideoCount holds the default value on creation for the video_count field.
 	usagelog.DefaultVideoCount = usagelogDescVideoCount.Default.(int)
 	// usagelogDescVideoResolution is the schema descriptor for video_resolution field.
-	usagelogDescVideoResolution := usagelogFields[51].Descriptor()
+	usagelogDescVideoResolution := usagelogFields[55].Descriptor()
 	// usagelog.VideoResolutionValidator is a validator for the "video_resolution" field. It is called by the builders before save.
 	usagelog.VideoResolutionValidator = usagelogDescVideoResolution.Validators[0].(func(string) error)
 	// usagelogDescCacheTTLOverridden is the schema descriptor for cache_ttl_overridden field.
-	usagelogDescCacheTTLOverridden := usagelogFields[53].Descriptor()
+	usagelogDescCacheTTLOverridden := usagelogFields[57].Descriptor()
 	// usagelog.DefaultCacheTTLOverridden holds the default value on creation for the cache_ttl_overridden field.
 	usagelog.DefaultCacheTTLOverridden = usagelogDescCacheTTLOverridden.Default.(bool)
 	// usagelogDescCreatedAt is the schema descriptor for created_at field.
-	usagelogDescCreatedAt := usagelogFields[54].Descriptor()
+	usagelogDescCreatedAt := usagelogFields[58].Descriptor()
 	// usagelog.DefaultCreatedAt holds the default value on creation for the created_at field.
 	usagelog.DefaultCreatedAt = usagelogDescCreatedAt.Default.(func() time.Time)
 	// usagelogDescGroupSellingApplied is the schema descriptor for group_selling_applied field.
-	usagelogDescGroupSellingApplied := usagelogFields[57].Descriptor()
+	usagelogDescGroupSellingApplied := usagelogFields[61].Descriptor()
 	// usagelog.DefaultGroupSellingApplied holds the default value on creation for the group_selling_applied field.
 	usagelog.DefaultGroupSellingApplied = usagelogDescGroupSellingApplied.Default.(bool)
 	userMixin := schema.User{}.Mixin()

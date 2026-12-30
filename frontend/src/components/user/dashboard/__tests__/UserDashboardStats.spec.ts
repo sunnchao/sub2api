@@ -82,6 +82,17 @@ function cardPlatforms(w: VueWrapper): string[] {
 }
 
 describe('UserDashboardStats 按平台拆分', () => {
+  it('保留全额抵扣的标准金额及普通请求的小额实付', () => {
+    const w = mountStats(makeStats({
+      today_cost: 0.000013008, today_actual_cost: 0,
+      total_cost: 0.000019476, total_actual_cost: 0.000006468,
+      by_platform: [usage('deepseek', 0.000006468)],
+    }))
+    expect(w.text()).toContain('$0.000013008')
+    expect(w.text()).toContain('$0.000019476')
+    expect(w.get('[data-platform="deepseek"]').text()).toContain('$0.000006468')
+  })
+
   it('只有用量的平台才产生卡片；三档全空的限额记录不产生卡片', () => {
     const w = mountStats(
       makeStats({ total_actual_cost: 0.03, today_actual_cost: 0.03, by_platform: [usage('grok', 0.03)] }),

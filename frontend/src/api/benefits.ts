@@ -87,6 +87,8 @@ export interface BenefitUsage {
   original_usd: number
   saved_usd: number
   source: string
+  benefit_funding_source?: 'benefit' | 'balance' | 'subscription' | null
+  actual_cost?: number
   input: string
   output: string
   cache_read: string

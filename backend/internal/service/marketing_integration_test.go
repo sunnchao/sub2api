@@ -38,15 +38,17 @@ func TestMarketingLifecycle(t *testing.T) {
 	}
 	exec(`CREATE TABLE users (id bigint PRIMARY KEY,status text DEFAULT 'active',deleted_at timestamptz);
  CREATE TABLE groups (id bigint PRIMARY KEY,status text DEFAULT 'active',deleted_at timestamptz);
- CREATE TABLE usage_logs (id bigint PRIMARY KEY);
+ CREATE TABLE usage_logs (id bigint PRIMARY KEY, request_id text, user_id bigint, api_key_id bigint, actual_cost numeric(20,10));
  CREATE TABLE api_keys(id bigint PRIMARY KEY,user_id bigint,group_id bigint,status text DEFAULT 'active',deleted_at timestamptz,expires_at timestamptz,quota int DEFAULT 0,quota_used int DEFAULT 0);
  CREATE TABLE api_key_groups(api_key_id bigint,group_id bigint);
  CREATE TABLE payment_orders(id bigint PRIMARY KEY,created_at timestamptz DEFAULT now(),user_id bigint,order_type text DEFAULT 'balance',status text DEFAULT 'PAID',amount numeric DEFAULT 100,pay_amount numeric DEFAULT 100,refund_amount numeric DEFAULT 0,paid_at timestamptz DEFAULT now(),completed_at timestamptz,expires_at timestamptz DEFAULT now()+interval '1 hour',payment_type text DEFAULT 'alipay',payment_trade_no text DEFAULT 'fixture',out_trade_no text DEFAULT 'local');
  INSERT INTO users(id) SELECT generate_series(1,10); INSERT INTO groups(id) VALUES(3),(4);
  INSERT INTO payment_orders(id,user_id,status,completed_at) VALUES(1,1,'REFUNDED',now());`)
-	migration, err := migrations.FS.ReadFile("274_marketing_token_benefits.sql")
-	require.NoError(t, err)
-	exec(string(migration))
+	for _, name := range []string{"274_marketing_token_benefits.sql", "275_usage_benefit_billing_snapshot.sql"} {
+		migration, err := migrations.FS.ReadFile(name)
+		require.NoError(t, err)
+		exec(string(migration))
+	}
 	require.EqualValues(t, 1, number("SELECT order_id FROM marketing_first_payments WHERE user_id=1"))
 	require.Zero(t, number("SELECT count(*) FROM marketing_order_events"))
 	m := &MarketingService{BenefitStore: &BenefitStore{db: db}}

@@ -7,6 +7,7 @@ import { apiClient } from './client'
 import type {
   UsageLog,
   UsageQueryParams,
+  BenefitSummary,
   UsageStatsResponse,
   PaginatedResponse,
   TrendDataPoint,
@@ -31,6 +32,8 @@ export interface PlatformDashboardStats {
 }
 
 export interface UserDashboardStats {
+  total_benefit?: BenefitSummary
+  today_benefit?: BenefitSummary
   total_api_keys: number
   active_api_keys: number
   total_requests: number
@@ -85,6 +88,7 @@ export interface ModelStatsResponse {
 }
 
 export interface ApiKeyDailyUsagePoint {
+  benefit?: BenefitSummary
   date: string
   requests: number
   input_tokens: number
@@ -325,6 +329,10 @@ export async function getDashboardSnapshotV2(
 }
 
 export interface BatchApiKeyUsageStats {
+  total_benefit_tokens?: number
+  today_benefit_tokens?: number
+  total_benefit_saved_usd?: number
+  today_benefit_saved_usd?: number
   api_key_id: number
   today_actual_cost: number
   total_actual_cost: number

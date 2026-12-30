@@ -79,6 +79,9 @@ const messages: Record<string, string> = {
   'usage.billingSource': 'Billing Source',
   'usage.billingSourceBalance': 'Balance',
   'usage.billingSourceSubscription': 'Subscription',
+  'usage.billingSourceBenefit': 'Benefit',
+  'usage.billingSourceBenefitBalance': 'Benefit + Balance',
+  'usage.billingSourceBenefitSubscription': 'Benefit + Subscription',
   'usage.subscriptionFilter': 'Subscription',
   'usage.allSubscriptions': 'All Subscriptions',
   'common.refresh': 'Refresh',
@@ -447,6 +450,18 @@ describe('user UsageView', () => {
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
   })
 
+  it.each([0, 1, 2, 3, 4, 5, 6])('passes key and source filter %i to every usage query', async billingType => {
+    routeState.query = { api_key_id: '4', billing_type: String(billingType) }
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const params = expect.objectContaining({ api_key_id: 4, billing_type: billingType })
+    expect(query).toHaveBeenCalledWith(params, expect.anything())
+    expect(getStats).toHaveBeenCalledWith(params)
+    expect(getDashboardModels).toHaveBeenCalledWith(params)
+    expect(getDashboardSnapshotV2).toHaveBeenCalledWith(params)
+    wrapper.unmount()
+  })
+
   it('exports csv with current filters and without admin-only fields', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
@@ -481,8 +496,8 @@ describe('user UsageView', () => {
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
     expect(csvContent.slice(1)).toBe([
-      'Time,API Key Name,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Type,Subscription,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Cache Rate,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
-      '2026-03-08T00:00:00Z,demo-key,gpt-5.4,-,,203.0.113.10,Sync,Balance,,Token,4057,101,278272,4,98.6%,1,0.09288300,0.09288300,12,345',
+      'Time,API Key Name,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Type,Subscription,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Cache Rate,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms),Benefit Tokens,Benefit Original Cost,Benefit Saved,Net Cost,Request ID',
+      '2026-03-08T00:00:00Z,demo-key,gpt-5.4,-,,203.0.113.10,Sync,Balance,,Token,4057,101,278272,4,98.6%,1,0.09288300,0.09288300,12,345,0,,0.00000000,0.09288300,req-user-export',
     ].join('\n'))
     expect(csvContent).toContain('IP Address')
     expect(csvContent).toContain('203.0.113.10')
@@ -500,7 +515,7 @@ describe('user UsageView', () => {
 
   it('keeps formula-injection protection for dangerous exported values', async () => {
     query.mockResolvedValue({
-      items: [{ ...usageLog, api_key: { name: '-1+1' } }],
+      items: [{ ...usageLog, api_key: { name: '-1+1' }, request_id: '=1+1' }],
       total: 1,
       pages: 1,
     })
@@ -522,6 +537,7 @@ describe('user UsageView', () => {
     await (wrapper.vm as any).exportToCSV()
 
     expect(csvContent).toContain(',"\'-1+1",gpt-5.4,-,')
+    expect(csvContent).toContain(',"\'=1+1"')
     expect(showSuccess).toHaveBeenCalled()
 
     window.URL.createObjectURL = originalCreateObjectURL
@@ -748,8 +764,16 @@ describe('UsageView subscription feature flag', () => {
         billing_type: 1,
         subscription_id: 77,
         subscription: { id: 77, template_name: 'Token Plan Pro' },
+      }, {
+        ...usageLog, billing_type: 1, subscription_id: 77, subscription: { template_name: 'Token Plan Pro' },
+        request_id: 'req-mixed', benefit_funding_source: 'subscription', benefit_tokens: 5000,
+        benefit_original_usd: 0.00345, benefit_saved_usd: 0.00165, actual_cost: 0.0018,
+      }, {
+        ...usageLog, billing_type: 1, subscription_id: 77, subscription: { template_name: 'Unused plan' },
+        request_id: 'req-full', benefit_funding_source: 'benefit', benefit_tokens: 25,
+        benefit_original_usd: 0.000006468, benefit_saved_usd: 0.000006468, actual_cost: 0,
       }],
-      total: 1,
+      total: 3,
       pages: 1,
     })
 
@@ -781,6 +805,11 @@ describe('UsageView subscription feature flag', () => {
     await (wrapper.vm as any).exportToCSV()
 
     expect(csvContent).toContain(',Subscription,Token Plan Pro,Token,')
+    expect(csvContent).toContain(',Benefit + Subscription,Token Plan Pro,Token,')
+    expect(csvContent).toContain(',5000,0.00345000,0.00165000,0.00180000,req-mixed')
+    expect(csvContent).toContain(',Benefit,,Token,')
+    expect(csvContent).toContain(',25,0.000006468,0.000006468,0.00000000,req-full')
+    expect(csvContent).not.toContain('Unused plan')
     expect(csvContent).not.toContain('#77')
 
     window.URL.createObjectURL = originalCreateObjectURL

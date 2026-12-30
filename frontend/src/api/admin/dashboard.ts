@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import type { BatchApiKeysUsageResponse } from '../usage'
 import type {
   DashboardStats,
   TrendDataPoint,
@@ -305,15 +306,7 @@ export async function getBatchUsersUsage(userIds: number[]): Promise<BatchUsersU
   return data
 }
 
-export interface BatchApiKeyUsageStats {
-  api_key_id: number
-  today_actual_cost: number
-  total_actual_cost: number
-}
-
-export interface BatchApiKeysUsageResponse {
-  stats: Record<string, BatchApiKeyUsageStats>
-}
+export type { BatchApiKeyUsageStats, BatchApiKeysUsageResponse } from '../usage'
 
 /**
  * Get batch usage stats for multiple API keys

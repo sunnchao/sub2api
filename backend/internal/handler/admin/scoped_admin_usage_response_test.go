@@ -38,6 +38,7 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 				ID: 12, UserID: 7, APIKeyID: 8, AccountID: 11, RequestID: "request-public",
 				RequestedModel: "requested-model", Model: "effective-model",
 				InputTokens: 123, OutputTokens: 456, TotalCost: 1.25, ActualCost: 1,
+				BenefitTokens: 25, BenefitOriginalUSD: 1.25, BenefitSavedUSD: .25, BenefitFundingSource: "balance",
 				BaseTotalCost:       &baseTotalCost,
 				BaseCostBreakdown:   map[string]float64{"input_cost": 1.0},
 				GroupSellingApplied: true,
@@ -67,6 +68,10 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 			require.JSONEq(t, `123`, string(item["input_tokens"]))
 			require.JSONEq(t, `456`, string(item["output_tokens"]))
 			require.JSONEq(t, `1.25`, string(item["total_cost"]))
+			require.JSONEq(t, `25`, string(item["benefit_tokens"]))
+			require.JSONEq(t, `1.25`, string(item["benefit_original_usd"]))
+			require.JSONEq(t, `0.25`, string(item["benefit_saved_usd"]))
+			require.JSONEq(t, `"balance"`, string(item["benefit_funding_source"]))
 			require.JSONEq(t, `"requested-model"`, string(item["model"]))
 			require.JSONEq(t, `8`, string(item["api_key_id"]))
 			require.JSONEq(t, `1`, string(item["base_total_cost"]))

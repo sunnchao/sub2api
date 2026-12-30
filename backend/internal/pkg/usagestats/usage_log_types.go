@@ -79,31 +79,46 @@ type DashboardStats struct {
 	Tpm int64 `json:"tpm"` // 近5分钟平均每分钟Token数
 }
 
+// BenefitSummary covers only requests that actually consumed benefit tokens.
+// A single key, model or day may include several different funding sources.
+type BenefitSummary struct {
+	Tokens               int64   `json:"tokens"`
+	OriginalUSD          float64 `json:"original_usd"`
+	SavedUSD             float64 `json:"saved_usd"`
+	NetUSD               float64 `json:"net_usd"`
+	OnlyRequests         int64   `json:"only_requests"`
+	BalanceRequests      int64   `json:"balance_requests"`
+	SubscriptionRequests int64   `json:"subscription_requests"`
+	UnknownRequests      int64   `json:"unknown_requests"`
+}
+
 // TrendDataPoint represents a single point in trend data
 type TrendDataPoint struct {
-	Date                string  `json:"date"`
-	Requests            int64   `json:"requests"`
-	InputTokens         int64   `json:"input_tokens"`
-	OutputTokens        int64   `json:"output_tokens"`
-	CacheCreationTokens int64   `json:"cache_creation_tokens"`
-	CacheReadTokens     int64   `json:"cache_read_tokens"`
-	TotalTokens         int64   `json:"total_tokens"`
-	Cost                float64 `json:"cost"`        // 标准计费
-	ActualCost          float64 `json:"actual_cost"` // 实际扣除
+	Date                string          `json:"date"`
+	Requests            int64           `json:"requests"`
+	InputTokens         int64           `json:"input_tokens"`
+	OutputTokens        int64           `json:"output_tokens"`
+	CacheCreationTokens int64           `json:"cache_creation_tokens"`
+	CacheReadTokens     int64           `json:"cache_read_tokens"`
+	TotalTokens         int64           `json:"total_tokens"`
+	Cost                float64         `json:"cost"`        // 标准计费
+	ActualCost          float64         `json:"actual_cost"` // 实际扣除
+	Benefit             *BenefitSummary `json:"benefit,omitempty"`
 }
 
 // ModelStat represents usage statistics for a single model
 type ModelStat struct {
-	Model               string  `json:"model"`
-	Requests            int64   `json:"requests"`
-	InputTokens         int64   `json:"input_tokens"`
-	OutputTokens        int64   `json:"output_tokens"`
-	CacheCreationTokens int64   `json:"cache_creation_tokens"`
-	CacheReadTokens     int64   `json:"cache_read_tokens"`
-	TotalTokens         int64   `json:"total_tokens"`
-	Cost                float64 `json:"cost"`         // 标准计费
-	ActualCost          float64 `json:"actual_cost"`  // 实际扣除
-	AccountCost         float64 `json:"account_cost"` // 账号成本
+	Model               string          `json:"model"`
+	Requests            int64           `json:"requests"`
+	InputTokens         int64           `json:"input_tokens"`
+	OutputTokens        int64           `json:"output_tokens"`
+	CacheCreationTokens int64           `json:"cache_creation_tokens"`
+	CacheReadTokens     int64           `json:"cache_read_tokens"`
+	TotalTokens         int64           `json:"total_tokens"`
+	Cost                float64         `json:"cost"`         // 标准计费
+	ActualCost          float64         `json:"actual_cost"`  // 实际扣除
+	AccountCost         float64         `json:"account_cost"` // 账号成本
+	Benefit             *BenefitSummary `json:"benefit,omitempty"`
 }
 
 // EndpointStat represents usage statistics for a single request endpoint.
@@ -209,15 +224,16 @@ type APIKeyUsageTrendPoint struct {
 
 // APIKeyDailyUsagePoint represents one day of usage for a single API key.
 type APIKeyDailyUsagePoint struct {
-	Date             string  `json:"date"`
-	Requests         int64   `json:"requests"`
-	InputTokens      int64   `json:"input_tokens"`
-	OutputTokens     int64   `json:"output_tokens"`
-	CacheReadTokens  int64   `json:"cache_read_tokens"`
-	CacheWriteTokens int64   `json:"cache_write_tokens"`
-	TotalTokens      int64   `json:"total_tokens"`
-	Cost             float64 `json:"cost"`        // 标准计费
-	ActualCost       float64 `json:"actual_cost"` // 实际扣除
+	Date             string          `json:"date"`
+	Requests         int64           `json:"requests"`
+	InputTokens      int64           `json:"input_tokens"`
+	OutputTokens     int64           `json:"output_tokens"`
+	CacheReadTokens  int64           `json:"cache_read_tokens"`
+	CacheWriteTokens int64           `json:"cache_write_tokens"`
+	TotalTokens      int64           `json:"total_tokens"`
+	Cost             float64         `json:"cost"`        // 标准计费
+	ActualCost       float64         `json:"actual_cost"` // 实际扣除
+	Benefit          *BenefitSummary `json:"benefit,omitempty"`
 }
 
 // UserDashboardStats 用户仪表盘统计
@@ -254,7 +270,9 @@ type UserDashboardStats struct {
 	Tpm int64 `json:"tpm"` // 近5分钟平均每分钟Token数
 
 	// 按"有效平台"维度拆分（与 ops 路径口径一致：group.platform 优先，否则 account.platform）
-	ByPlatform []PlatformDashboardStats `json:"by_platform,omitempty"`
+	ByPlatform   []PlatformDashboardStats `json:"by_platform,omitempty"`
+	TodayBenefit *BenefitSummary          `json:"today_benefit,omitempty"`
+	TotalBenefit *BenefitSummary          `json:"total_benefit,omitempty"`
 }
 
 // PlatformDashboardStats 单个平台的用量明细。
@@ -293,20 +311,21 @@ type UsageLogFilters struct {
 
 // UsageStats represents usage statistics
 type UsageStats struct {
-	TotalRequests            int64          `json:"total_requests"`
-	TotalInputTokens         int64          `json:"total_input_tokens"`
-	TotalOutputTokens        int64          `json:"total_output_tokens"`
-	TotalCacheTokens         int64          `json:"total_cache_tokens"`
-	TotalCacheCreationTokens int64          `json:"total_cache_creation_tokens"`
-	TotalCacheReadTokens     int64          `json:"total_cache_read_tokens"`
-	TotalTokens              int64          `json:"total_tokens"`
-	TotalCost                float64        `json:"total_cost"`
-	TotalActualCost          float64        `json:"total_actual_cost"`
-	TotalAccountCost         *float64       `json:"total_account_cost,omitempty"`
-	AverageDurationMs        float64        `json:"average_duration_ms"`
-	Endpoints                []EndpointStat `json:"endpoints,omitempty"`
-	UpstreamEndpoints        []EndpointStat `json:"upstream_endpoints,omitempty"`
-	EndpointPaths            []EndpointStat `json:"endpoint_paths,omitempty"`
+	TotalRequests            int64           `json:"total_requests"`
+	TotalInputTokens         int64           `json:"total_input_tokens"`
+	TotalOutputTokens        int64           `json:"total_output_tokens"`
+	TotalCacheTokens         int64           `json:"total_cache_tokens"`
+	TotalCacheCreationTokens int64           `json:"total_cache_creation_tokens"`
+	TotalCacheReadTokens     int64           `json:"total_cache_read_tokens"`
+	TotalTokens              int64           `json:"total_tokens"`
+	TotalCost                float64         `json:"total_cost"`
+	TotalActualCost          float64         `json:"total_actual_cost"`
+	TotalAccountCost         *float64        `json:"total_account_cost,omitempty"`
+	AverageDurationMs        float64         `json:"average_duration_ms"`
+	Endpoints                []EndpointStat  `json:"endpoints,omitempty"`
+	UpstreamEndpoints        []EndpointStat  `json:"upstream_endpoints,omitempty"`
+	EndpointPaths            []EndpointStat  `json:"endpoint_paths,omitempty"`
+	Benefit                  *BenefitSummary `json:"benefit,omitempty"`
 }
 
 // PlatformUsage 表示某用户/某 API key 在单个"有效平台"维度的用量明细。
@@ -327,9 +346,13 @@ type BatchUserUsageStats struct {
 
 // BatchAPIKeyUsageStats represents usage stats for a single API key
 type BatchAPIKeyUsageStats struct {
-	APIKeyID        int64   `json:"api_key_id"`
-	TodayActualCost float64 `json:"today_actual_cost"`
-	TotalActualCost float64 `json:"total_actual_cost"`
+	APIKeyID             int64   `json:"api_key_id"`
+	TodayActualCost      float64 `json:"today_actual_cost"`
+	TotalActualCost      float64 `json:"total_actual_cost"`
+	TodayBenefitTokens   int64   `json:"today_benefit_tokens,omitempty"`
+	TotalBenefitTokens   int64   `json:"total_benefit_tokens,omitempty"`
+	TodayBenefitSavedUSD float64 `json:"today_benefit_saved_usd,omitempty"`
+	TotalBenefitSavedUSD float64 `json:"total_benefit_saved_usd,omitempty"`
 }
 
 // AccountUsageHistory represents daily usage history for an account

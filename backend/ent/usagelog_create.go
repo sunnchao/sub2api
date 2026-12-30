@@ -533,6 +533,62 @@ func (_c *UsageLogCreate) SetNillableBillingType(v *int8) *UsageLogCreate {
 	return _c
 }
 
+// SetBenefitTokens sets the "benefit_tokens" field.
+func (_c *UsageLogCreate) SetBenefitTokens(v int64) *UsageLogCreate {
+	_c.mutation.SetBenefitTokens(v)
+	return _c
+}
+
+// SetNillableBenefitTokens sets the "benefit_tokens" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableBenefitTokens(v *int64) *UsageLogCreate {
+	if v != nil {
+		_c.SetBenefitTokens(*v)
+	}
+	return _c
+}
+
+// SetBenefitOriginalUsd sets the "benefit_original_usd" field.
+func (_c *UsageLogCreate) SetBenefitOriginalUsd(v float64) *UsageLogCreate {
+	_c.mutation.SetBenefitOriginalUsd(v)
+	return _c
+}
+
+// SetNillableBenefitOriginalUsd sets the "benefit_original_usd" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableBenefitOriginalUsd(v *float64) *UsageLogCreate {
+	if v != nil {
+		_c.SetBenefitOriginalUsd(*v)
+	}
+	return _c
+}
+
+// SetBenefitSavedUsd sets the "benefit_saved_usd" field.
+func (_c *UsageLogCreate) SetBenefitSavedUsd(v float64) *UsageLogCreate {
+	_c.mutation.SetBenefitSavedUsd(v)
+	return _c
+}
+
+// SetNillableBenefitSavedUsd sets the "benefit_saved_usd" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableBenefitSavedUsd(v *float64) *UsageLogCreate {
+	if v != nil {
+		_c.SetBenefitSavedUsd(*v)
+	}
+	return _c
+}
+
+// SetBenefitFundingSource sets the "benefit_funding_source" field.
+func (_c *UsageLogCreate) SetBenefitFundingSource(v string) *UsageLogCreate {
+	_c.mutation.SetBenefitFundingSource(v)
+	return _c
+}
+
+// SetNillableBenefitFundingSource sets the "benefit_funding_source" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableBenefitFundingSource(v *string) *UsageLogCreate {
+	if v != nil {
+		_c.SetBenefitFundingSource(*v)
+	}
+	return _c
+}
+
 // SetStream sets the "stream" field.
 func (_c *UsageLogCreate) SetStream(v bool) *UsageLogCreate {
 	_c.mutation.SetStream(v)
@@ -935,6 +991,18 @@ func (_c *UsageLogCreate) defaults() {
 		v := usagelog.DefaultBillingType
 		_c.mutation.SetBillingType(v)
 	}
+	if _, ok := _c.mutation.BenefitTokens(); !ok {
+		v := usagelog.DefaultBenefitTokens
+		_c.mutation.SetBenefitTokens(v)
+	}
+	if _, ok := _c.mutation.BenefitOriginalUsd(); !ok {
+		v := usagelog.DefaultBenefitOriginalUsd
+		_c.mutation.SetBenefitOriginalUsd(v)
+	}
+	if _, ok := _c.mutation.BenefitSavedUsd(); !ok {
+		v := usagelog.DefaultBenefitSavedUsd
+		_c.mutation.SetBenefitSavedUsd(v)
+	}
 	if _, ok := _c.mutation.Stream(); !ok {
 		v := usagelog.DefaultStream
 		_c.mutation.SetStream(v)
@@ -1086,6 +1154,15 @@ func (_c *UsageLogCreate) check() error {
 	}
 	if _, ok := _c.mutation.BillingType(); !ok {
 		return &ValidationError{Name: "billing_type", err: errors.New(`ent: missing required field "UsageLog.billing_type"`)}
+	}
+	if _, ok := _c.mutation.BenefitTokens(); !ok {
+		return &ValidationError{Name: "benefit_tokens", err: errors.New(`ent: missing required field "UsageLog.benefit_tokens"`)}
+	}
+	if _, ok := _c.mutation.BenefitOriginalUsd(); !ok {
+		return &ValidationError{Name: "benefit_original_usd", err: errors.New(`ent: missing required field "UsageLog.benefit_original_usd"`)}
+	}
+	if _, ok := _c.mutation.BenefitSavedUsd(); !ok {
+		return &ValidationError{Name: "benefit_saved_usd", err: errors.New(`ent: missing required field "UsageLog.benefit_saved_usd"`)}
 	}
 	if _, ok := _c.mutation.Stream(); !ok {
 		return &ValidationError{Name: "stream", err: errors.New(`ent: missing required field "UsageLog.stream"`)}
@@ -1311,6 +1388,22 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.BillingType(); ok {
 		_spec.SetField(usagelog.FieldBillingType, field.TypeInt8, value)
 		_node.BillingType = value
+	}
+	if value, ok := _c.mutation.BenefitTokens(); ok {
+		_spec.SetField(usagelog.FieldBenefitTokens, field.TypeInt64, value)
+		_node.BenefitTokens = value
+	}
+	if value, ok := _c.mutation.BenefitOriginalUsd(); ok {
+		_spec.SetField(usagelog.FieldBenefitOriginalUsd, field.TypeFloat64, value)
+		_node.BenefitOriginalUsd = value
+	}
+	if value, ok := _c.mutation.BenefitSavedUsd(); ok {
+		_spec.SetField(usagelog.FieldBenefitSavedUsd, field.TypeFloat64, value)
+		_node.BenefitSavedUsd = value
+	}
+	if value, ok := _c.mutation.BenefitFundingSource(); ok {
+		_spec.SetField(usagelog.FieldBenefitFundingSource, field.TypeString, value)
+		_node.BenefitFundingSource = &value
 	}
 	if value, ok := _c.mutation.Stream(); ok {
 		_spec.SetField(usagelog.FieldStream, field.TypeBool, value)
@@ -2200,6 +2293,78 @@ func (u *UsageLogUpsert) UpdateBillingType() *UsageLogUpsert {
 // AddBillingType adds v to the "billing_type" field.
 func (u *UsageLogUpsert) AddBillingType(v int8) *UsageLogUpsert {
 	u.Add(usagelog.FieldBillingType, v)
+	return u
+}
+
+// SetBenefitTokens sets the "benefit_tokens" field.
+func (u *UsageLogUpsert) SetBenefitTokens(v int64) *UsageLogUpsert {
+	u.Set(usagelog.FieldBenefitTokens, v)
+	return u
+}
+
+// UpdateBenefitTokens sets the "benefit_tokens" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateBenefitTokens() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldBenefitTokens)
+	return u
+}
+
+// AddBenefitTokens adds v to the "benefit_tokens" field.
+func (u *UsageLogUpsert) AddBenefitTokens(v int64) *UsageLogUpsert {
+	u.Add(usagelog.FieldBenefitTokens, v)
+	return u
+}
+
+// SetBenefitOriginalUsd sets the "benefit_original_usd" field.
+func (u *UsageLogUpsert) SetBenefitOriginalUsd(v float64) *UsageLogUpsert {
+	u.Set(usagelog.FieldBenefitOriginalUsd, v)
+	return u
+}
+
+// UpdateBenefitOriginalUsd sets the "benefit_original_usd" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateBenefitOriginalUsd() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldBenefitOriginalUsd)
+	return u
+}
+
+// AddBenefitOriginalUsd adds v to the "benefit_original_usd" field.
+func (u *UsageLogUpsert) AddBenefitOriginalUsd(v float64) *UsageLogUpsert {
+	u.Add(usagelog.FieldBenefitOriginalUsd, v)
+	return u
+}
+
+// SetBenefitSavedUsd sets the "benefit_saved_usd" field.
+func (u *UsageLogUpsert) SetBenefitSavedUsd(v float64) *UsageLogUpsert {
+	u.Set(usagelog.FieldBenefitSavedUsd, v)
+	return u
+}
+
+// UpdateBenefitSavedUsd sets the "benefit_saved_usd" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateBenefitSavedUsd() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldBenefitSavedUsd)
+	return u
+}
+
+// AddBenefitSavedUsd adds v to the "benefit_saved_usd" field.
+func (u *UsageLogUpsert) AddBenefitSavedUsd(v float64) *UsageLogUpsert {
+	u.Add(usagelog.FieldBenefitSavedUsd, v)
+	return u
+}
+
+// SetBenefitFundingSource sets the "benefit_funding_source" field.
+func (u *UsageLogUpsert) SetBenefitFundingSource(v string) *UsageLogUpsert {
+	u.Set(usagelog.FieldBenefitFundingSource, v)
+	return u
+}
+
+// UpdateBenefitFundingSource sets the "benefit_funding_source" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateBenefitFundingSource() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldBenefitFundingSource)
+	return u
+}
+
+// ClearBenefitFundingSource clears the value of the "benefit_funding_source" field.
+func (u *UsageLogUpsert) ClearBenefitFundingSource() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldBenefitFundingSource)
 	return u
 }
 
@@ -3366,6 +3531,90 @@ func (u *UsageLogUpsertOne) AddBillingType(v int8) *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) UpdateBillingType() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateBillingType()
+	})
+}
+
+// SetBenefitTokens sets the "benefit_tokens" field.
+func (u *UsageLogUpsertOne) SetBenefitTokens(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitTokens(v)
+	})
+}
+
+// AddBenefitTokens adds v to the "benefit_tokens" field.
+func (u *UsageLogUpsertOne) AddBenefitTokens(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBenefitTokens(v)
+	})
+}
+
+// UpdateBenefitTokens sets the "benefit_tokens" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateBenefitTokens() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitTokens()
+	})
+}
+
+// SetBenefitOriginalUsd sets the "benefit_original_usd" field.
+func (u *UsageLogUpsertOne) SetBenefitOriginalUsd(v float64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitOriginalUsd(v)
+	})
+}
+
+// AddBenefitOriginalUsd adds v to the "benefit_original_usd" field.
+func (u *UsageLogUpsertOne) AddBenefitOriginalUsd(v float64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBenefitOriginalUsd(v)
+	})
+}
+
+// UpdateBenefitOriginalUsd sets the "benefit_original_usd" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateBenefitOriginalUsd() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitOriginalUsd()
+	})
+}
+
+// SetBenefitSavedUsd sets the "benefit_saved_usd" field.
+func (u *UsageLogUpsertOne) SetBenefitSavedUsd(v float64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitSavedUsd(v)
+	})
+}
+
+// AddBenefitSavedUsd adds v to the "benefit_saved_usd" field.
+func (u *UsageLogUpsertOne) AddBenefitSavedUsd(v float64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBenefitSavedUsd(v)
+	})
+}
+
+// UpdateBenefitSavedUsd sets the "benefit_saved_usd" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateBenefitSavedUsd() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitSavedUsd()
+	})
+}
+
+// SetBenefitFundingSource sets the "benefit_funding_source" field.
+func (u *UsageLogUpsertOne) SetBenefitFundingSource(v string) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitFundingSource(v)
+	})
+}
+
+// UpdateBenefitFundingSource sets the "benefit_funding_source" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateBenefitFundingSource() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitFundingSource()
+	})
+}
+
+// ClearBenefitFundingSource clears the value of the "benefit_funding_source" field.
+func (u *UsageLogUpsertOne) ClearBenefitFundingSource() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearBenefitFundingSource()
 	})
 }
 
@@ -4753,6 +5002,90 @@ func (u *UsageLogUpsertBulk) AddBillingType(v int8) *UsageLogUpsertBulk {
 func (u *UsageLogUpsertBulk) UpdateBillingType() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateBillingType()
+	})
+}
+
+// SetBenefitTokens sets the "benefit_tokens" field.
+func (u *UsageLogUpsertBulk) SetBenefitTokens(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitTokens(v)
+	})
+}
+
+// AddBenefitTokens adds v to the "benefit_tokens" field.
+func (u *UsageLogUpsertBulk) AddBenefitTokens(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBenefitTokens(v)
+	})
+}
+
+// UpdateBenefitTokens sets the "benefit_tokens" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateBenefitTokens() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitTokens()
+	})
+}
+
+// SetBenefitOriginalUsd sets the "benefit_original_usd" field.
+func (u *UsageLogUpsertBulk) SetBenefitOriginalUsd(v float64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitOriginalUsd(v)
+	})
+}
+
+// AddBenefitOriginalUsd adds v to the "benefit_original_usd" field.
+func (u *UsageLogUpsertBulk) AddBenefitOriginalUsd(v float64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBenefitOriginalUsd(v)
+	})
+}
+
+// UpdateBenefitOriginalUsd sets the "benefit_original_usd" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateBenefitOriginalUsd() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitOriginalUsd()
+	})
+}
+
+// SetBenefitSavedUsd sets the "benefit_saved_usd" field.
+func (u *UsageLogUpsertBulk) SetBenefitSavedUsd(v float64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitSavedUsd(v)
+	})
+}
+
+// AddBenefitSavedUsd adds v to the "benefit_saved_usd" field.
+func (u *UsageLogUpsertBulk) AddBenefitSavedUsd(v float64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddBenefitSavedUsd(v)
+	})
+}
+
+// UpdateBenefitSavedUsd sets the "benefit_saved_usd" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateBenefitSavedUsd() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitSavedUsd()
+	})
+}
+
+// SetBenefitFundingSource sets the "benefit_funding_source" field.
+func (u *UsageLogUpsertBulk) SetBenefitFundingSource(v string) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetBenefitFundingSource(v)
+	})
+}
+
+// UpdateBenefitFundingSource sets the "benefit_funding_source" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateBenefitFundingSource() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateBenefitFundingSource()
+	})
+}
+
+// ClearBenefitFundingSource clears the value of the "benefit_funding_source" field.
+func (u *UsageLogUpsertBulk) ClearBenefitFundingSource() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearBenefitFundingSource()
 	})
 }
 

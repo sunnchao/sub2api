@@ -190,15 +190,22 @@ type UsageLog struct {
 	// 仅未命中分组售价的历史行回退 total_cost）
 	AccountStatsCost *float64
 
-	BillingType        int8
-	RequestType        RequestType
-	Stream             bool
-	OpenAIWSMode       bool
-	NativeCompactionV2 bool
-	DurationMs         *int
-	FirstTokenMs       *int
-	UserAgent          *string
-	IPAddress          *string
+	BillingType int8
+	// BenefitTokens and BenefitSavedUSD record the committed benefit portion of
+	// this request. FundingSource is benefit, balance, or subscription when a
+	// benefit actually covered tokens and remains empty for ordinary requests.
+	BenefitTokens        int64
+	BenefitOriginalUSD   float64
+	BenefitSavedUSD      float64
+	BenefitFundingSource string
+	RequestType          RequestType
+	Stream               bool
+	OpenAIWSMode         bool
+	NativeCompactionV2   bool
+	DurationMs           *int
+	FirstTokenMs         *int
+	UserAgent            *string
+	IPAddress            *string
 	// SessionID is the explicit client-provided request correlation identifier
 	// (e.g. the session_id / X-Session-Id headers). Nil when the client sent no
 	// valid session header. It is never derived from prompt_cache_key or content.

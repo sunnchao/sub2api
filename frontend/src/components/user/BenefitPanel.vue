@@ -1,6 +1,6 @@
 <template>
-  <section v-if="visible" class="card space-y-3 p-4 text-sm text-gray-700 dark:text-gray-200">
-    <router-link class="font-semibold text-primary-600 dark:text-primary-400" to="/benefits"
+  <section v-if="visible" class="card min-w-0 space-y-3 p-4 text-sm text-gray-700 dark:text-gray-200">
+    <router-link v-if="showLink" class="font-semibold text-primary-600 dark:text-primary-400" to="/benefits"
       >{{ t('benefit.title') }} →</router-link
     >
     <p v-if="order">{{ t('benefit.' + orderBenefitState(order)) }}</p>
@@ -8,47 +8,43 @@
       <div v-for="key in summaryFields" :key="key">
         <div class="text-xs text-gray-500 dark:text-gray-400">{{ t('benefit.' + key) }}</div>
         <strong class="text-lg">{{
-          (summary[key] || 0).toLocaleString(undefined, { maximumFractionDigits: 8 })
+          (summary[key] || 0).toLocaleString(undefined, { maximumFractionDigits: 12 })
         }}</strong>
       </div>
     </div>
     <details v-if="usage.length || offset" :open="expanded">
       <summary class="cursor-pointer font-medium">{{ t('benefit.usage') }}</summary>
-      <div class="overflow-x-auto">
-        <table class="w-full whitespace-nowrap text-left tabular-nums">
-          <thead>
+      <div class="mt-2 overflow-x-auto">
+        <table class="block w-full text-left tabular-nums min-[1800px]:table min-[1800px]:whitespace-nowrap">
+          <thead class="hidden min-[1800px]:table-header-group">
             <tr>
-              <th v-for="field in fields" :key="field" class="p-2 text-xs text-gray-500">
+              <th v-for="field in fields" :key="field" class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
                 {{ t('benefit.' + field) }}
               </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody class="block min-[1800px]:table-row-group">
             <tr
-              v-for="row in usage"
+              v-for="row in usageRows"
               :key="row.request_id"
-              class="border-t border-gray-100 dark:border-dark-700"
+              class="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-gray-100 py-3 dark:border-dark-700 sm:grid-cols-4 sm:gap-4 min-[1350px]:grid-cols-8 min-[1800px]:table-row"
             >
-              <td class="p-2">{{ benefitDate(row.created_at) }}</td>
-              <td>{{ row.model }}</td>
-              <td>{{ row.input || '—' }}</td>
-              <td>{{ row.cache_write || '—' }}</td>
-              <td>{{ row.cache_read || '—' }}</td>
-              <td>{{ row.output || '—' }}</td>
-              <td>{{ row.consumed.toLocaleString() }}</td>
-              <td>{{ row.original_usd }}</td>
-              <td>{{ row.saved_usd }}</td>
-              <td>{{ Number((row.original_usd - row.saved_usd).toFixed(12)) }}</td>
-              <td>
-                {{
-                  t(
-                    'benefit.' +
-                      (row.state === 'settled' && row.saved_usd === row.original_usd ? 'benefit' : row.source)
-                  )
-                }}
+              <td
+                v-for="field in fields"
+                :key="field"
+                :data-field="field"
+                class="min-w-0 break-words min-[1800px]:px-3 min-[1800px]:py-2"
+                :class="{
+                  'col-span-2': field === 'created_at' || field === 'model' || field === 'request_id',
+                  'font-medium': field === 'model' || field === 'source',
+                  'select-all break-all whitespace-normal font-mono text-xs min-[1800px]:min-w-[12rem] min-[1800px]:max-w-[22rem]': field === 'request_id'
+                }"
+              >
+                <span class="block font-sans text-xs font-normal text-gray-500 dark:text-gray-400 min-[1800px]:hidden">
+                  {{ t('benefit.' + field) }}
+                </span>
+                {{ row[field] }}
               </td>
-              <td>{{ t('benefit.' + row.state) }}</td>
-              <td>{{ row.request_id }}</td>
             </tr>
           </tbody>
         </table>
@@ -73,7 +69,14 @@ import {
   type BenefitOrder,
   type BenefitUsage
 } from '@/api/benefits'
-const props = defineProps<{ kind: 'order' | 'summary' | 'usage'; orderId?: number; expanded?: boolean }>()
+import { formatBenefitUSD, usageBillingLabelKey } from '@/utils/usageBenefit'
+
+const props = withDefaults(defineProps<{
+  kind: 'order' | 'summary' | 'usage'
+  orderId?: number
+  expanded?: boolean
+  showLink?: boolean
+}>(), { showLink: true })
 const { t } = useI18n()
 const summaryFields = ['available', 'used', 'held', 'saved']
 const fields = [
@@ -90,7 +93,7 @@ const fields = [
   'source',
   'state',
   'request_id'
-]
+] as const
 const order = ref<BenefitOrder>(),
   summary = ref<Record<string, number>>(),
   usage = ref<BenefitUsage[]>([]),
@@ -98,6 +101,32 @@ const order = ref<BenefitOrder>(),
 const visible = computed(
   () => order.value || usage.value.length > 0 || offset.value > 0 || summary.value?.used != null
 )
+const usageRows = computed(() => usage.value.map(row => {
+  const settled = row.state === 'settled'
+  const source = settled && row.consumed > 0
+    ? t(usageBillingLabelKey({
+        benefit_tokens: row.consumed,
+        benefit_funding_source: row.benefit_funding_source,
+        billing_type: 0
+      }))
+    : '—'
+  return {
+    created_at: benefitDate(row.created_at),
+    model: row.model,
+    input: row.input ?? '—',
+    cache_write: row.cache_write ?? '—',
+    cache_read: row.cache_read ?? '—',
+    output: row.output ?? '—',
+    consumed: settled ? row.consumed.toLocaleString() : '—',
+    original: settled ? formatBenefitUSD(row.original_usd) : '—',
+    saved: settled ? formatBenefitUSD(row.saved_usd) : '—',
+    net: settled ? formatBenefitUSD(row.actual_cost ?? row.original_usd - row.saved_usd) : '—',
+    source,
+    state: t('benefit.' + row.state),
+    request_id: row.request_id
+  }
+}))
+
 async function page(start: number) {
   usage.value = await benefits<BenefitUsage>('usage', undefined, start)
   offset.value = start

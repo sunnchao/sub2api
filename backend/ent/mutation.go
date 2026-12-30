@@ -46210,6 +46210,13 @@ type UsageLogMutation struct {
 	addaccount_rate_multiplier   *float64
 	billing_type                 *int8
 	addbilling_type              *int8
+	benefit_tokens               *int64
+	addbenefit_tokens            *int64
+	benefit_original_usd         *float64
+	addbenefit_original_usd      *float64
+	benefit_saved_usd            *float64
+	addbenefit_saved_usd         *float64
+	benefit_funding_source       *string
 	stream                       *bool
 	duration_ms                  *int
 	addduration_ms               *int
@@ -48378,6 +48385,223 @@ func (m *UsageLogMutation) ResetBillingType() {
 	m.addbilling_type = nil
 }
 
+// SetBenefitTokens sets the "benefit_tokens" field.
+func (m *UsageLogMutation) SetBenefitTokens(i int64) {
+	m.benefit_tokens = &i
+	m.addbenefit_tokens = nil
+}
+
+// BenefitTokens returns the value of the "benefit_tokens" field in the mutation.
+func (m *UsageLogMutation) BenefitTokens() (r int64, exists bool) {
+	v := m.benefit_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBenefitTokens returns the old "benefit_tokens" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldBenefitTokens(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBenefitTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBenefitTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBenefitTokens: %w", err)
+	}
+	return oldValue.BenefitTokens, nil
+}
+
+// AddBenefitTokens adds i to the "benefit_tokens" field.
+func (m *UsageLogMutation) AddBenefitTokens(i int64) {
+	if m.addbenefit_tokens != nil {
+		*m.addbenefit_tokens += i
+	} else {
+		m.addbenefit_tokens = &i
+	}
+}
+
+// AddedBenefitTokens returns the value that was added to the "benefit_tokens" field in this mutation.
+func (m *UsageLogMutation) AddedBenefitTokens() (r int64, exists bool) {
+	v := m.addbenefit_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetBenefitTokens resets all changes to the "benefit_tokens" field.
+func (m *UsageLogMutation) ResetBenefitTokens() {
+	m.benefit_tokens = nil
+	m.addbenefit_tokens = nil
+}
+
+// SetBenefitOriginalUsd sets the "benefit_original_usd" field.
+func (m *UsageLogMutation) SetBenefitOriginalUsd(f float64) {
+	m.benefit_original_usd = &f
+	m.addbenefit_original_usd = nil
+}
+
+// BenefitOriginalUsd returns the value of the "benefit_original_usd" field in the mutation.
+func (m *UsageLogMutation) BenefitOriginalUsd() (r float64, exists bool) {
+	v := m.benefit_original_usd
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBenefitOriginalUsd returns the old "benefit_original_usd" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldBenefitOriginalUsd(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBenefitOriginalUsd is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBenefitOriginalUsd requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBenefitOriginalUsd: %w", err)
+	}
+	return oldValue.BenefitOriginalUsd, nil
+}
+
+// AddBenefitOriginalUsd adds f to the "benefit_original_usd" field.
+func (m *UsageLogMutation) AddBenefitOriginalUsd(f float64) {
+	if m.addbenefit_original_usd != nil {
+		*m.addbenefit_original_usd += f
+	} else {
+		m.addbenefit_original_usd = &f
+	}
+}
+
+// AddedBenefitOriginalUsd returns the value that was added to the "benefit_original_usd" field in this mutation.
+func (m *UsageLogMutation) AddedBenefitOriginalUsd() (r float64, exists bool) {
+	v := m.addbenefit_original_usd
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetBenefitOriginalUsd resets all changes to the "benefit_original_usd" field.
+func (m *UsageLogMutation) ResetBenefitOriginalUsd() {
+	m.benefit_original_usd = nil
+	m.addbenefit_original_usd = nil
+}
+
+// SetBenefitSavedUsd sets the "benefit_saved_usd" field.
+func (m *UsageLogMutation) SetBenefitSavedUsd(f float64) {
+	m.benefit_saved_usd = &f
+	m.addbenefit_saved_usd = nil
+}
+
+// BenefitSavedUsd returns the value of the "benefit_saved_usd" field in the mutation.
+func (m *UsageLogMutation) BenefitSavedUsd() (r float64, exists bool) {
+	v := m.benefit_saved_usd
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBenefitSavedUsd returns the old "benefit_saved_usd" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldBenefitSavedUsd(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBenefitSavedUsd is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBenefitSavedUsd requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBenefitSavedUsd: %w", err)
+	}
+	return oldValue.BenefitSavedUsd, nil
+}
+
+// AddBenefitSavedUsd adds f to the "benefit_saved_usd" field.
+func (m *UsageLogMutation) AddBenefitSavedUsd(f float64) {
+	if m.addbenefit_saved_usd != nil {
+		*m.addbenefit_saved_usd += f
+	} else {
+		m.addbenefit_saved_usd = &f
+	}
+}
+
+// AddedBenefitSavedUsd returns the value that was added to the "benefit_saved_usd" field in this mutation.
+func (m *UsageLogMutation) AddedBenefitSavedUsd() (r float64, exists bool) {
+	v := m.addbenefit_saved_usd
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetBenefitSavedUsd resets all changes to the "benefit_saved_usd" field.
+func (m *UsageLogMutation) ResetBenefitSavedUsd() {
+	m.benefit_saved_usd = nil
+	m.addbenefit_saved_usd = nil
+}
+
+// SetBenefitFundingSource sets the "benefit_funding_source" field.
+func (m *UsageLogMutation) SetBenefitFundingSource(s string) {
+	m.benefit_funding_source = &s
+}
+
+// BenefitFundingSource returns the value of the "benefit_funding_source" field in the mutation.
+func (m *UsageLogMutation) BenefitFundingSource() (r string, exists bool) {
+	v := m.benefit_funding_source
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBenefitFundingSource returns the old "benefit_funding_source" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldBenefitFundingSource(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBenefitFundingSource is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBenefitFundingSource requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBenefitFundingSource: %w", err)
+	}
+	return oldValue.BenefitFundingSource, nil
+}
+
+// ClearBenefitFundingSource clears the value of the "benefit_funding_source" field.
+func (m *UsageLogMutation) ClearBenefitFundingSource() {
+	m.benefit_funding_source = nil
+	m.clearedFields[usagelog.FieldBenefitFundingSource] = struct{}{}
+}
+
+// BenefitFundingSourceCleared returns if the "benefit_funding_source" field was cleared in this mutation.
+func (m *UsageLogMutation) BenefitFundingSourceCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldBenefitFundingSource]
+	return ok
+}
+
+// ResetBenefitFundingSource resets all changes to the "benefit_funding_source" field.
+func (m *UsageLogMutation) ResetBenefitFundingSource() {
+	m.benefit_funding_source = nil
+	delete(m.clearedFields, usagelog.FieldBenefitFundingSource)
+}
+
 // SetStream sets the "stream" field.
 func (m *UsageLogMutation) SetStream(b bool) {
 	m.stream = &b
@@ -49524,7 +49748,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 58)
+	fields := make([]string, 0, 62)
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -49641,6 +49865,18 @@ func (m *UsageLogMutation) Fields() []string {
 	}
 	if m.billing_type != nil {
 		fields = append(fields, usagelog.FieldBillingType)
+	}
+	if m.benefit_tokens != nil {
+		fields = append(fields, usagelog.FieldBenefitTokens)
+	}
+	if m.benefit_original_usd != nil {
+		fields = append(fields, usagelog.FieldBenefitOriginalUsd)
+	}
+	if m.benefit_saved_usd != nil {
+		fields = append(fields, usagelog.FieldBenefitSavedUsd)
+	}
+	if m.benefit_funding_source != nil {
+		fields = append(fields, usagelog.FieldBenefitFundingSource)
 	}
 	if m.stream != nil {
 		fields = append(fields, usagelog.FieldStream)
@@ -49785,6 +50021,14 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.AccountRateMultiplier()
 	case usagelog.FieldBillingType:
 		return m.BillingType()
+	case usagelog.FieldBenefitTokens:
+		return m.BenefitTokens()
+	case usagelog.FieldBenefitOriginalUsd:
+		return m.BenefitOriginalUsd()
+	case usagelog.FieldBenefitSavedUsd:
+		return m.BenefitSavedUsd()
+	case usagelog.FieldBenefitFundingSource:
+		return m.BenefitFundingSource()
 	case usagelog.FieldStream:
 		return m.Stream()
 	case usagelog.FieldDurationMs:
@@ -49910,6 +50154,14 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldAccountRateMultiplier(ctx)
 	case usagelog.FieldBillingType:
 		return m.OldBillingType(ctx)
+	case usagelog.FieldBenefitTokens:
+		return m.OldBenefitTokens(ctx)
+	case usagelog.FieldBenefitOriginalUsd:
+		return m.OldBenefitOriginalUsd(ctx)
+	case usagelog.FieldBenefitSavedUsd:
+		return m.OldBenefitSavedUsd(ctx)
+	case usagelog.FieldBenefitFundingSource:
+		return m.OldBenefitFundingSource(ctx)
 	case usagelog.FieldStream:
 		return m.OldStream(ctx)
 	case usagelog.FieldDurationMs:
@@ -50230,6 +50482,34 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetBillingType(v)
 		return nil
+	case usagelog.FieldBenefitTokens:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBenefitTokens(v)
+		return nil
+	case usagelog.FieldBenefitOriginalUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBenefitOriginalUsd(v)
+		return nil
+	case usagelog.FieldBenefitSavedUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBenefitSavedUsd(v)
+		return nil
+	case usagelog.FieldBenefitFundingSource:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBenefitFundingSource(v)
+		return nil
 	case usagelog.FieldStream:
 		v, ok := value.(bool)
 		if !ok {
@@ -50443,6 +50723,15 @@ func (m *UsageLogMutation) AddedFields() []string {
 	if m.addbilling_type != nil {
 		fields = append(fields, usagelog.FieldBillingType)
 	}
+	if m.addbenefit_tokens != nil {
+		fields = append(fields, usagelog.FieldBenefitTokens)
+	}
+	if m.addbenefit_original_usd != nil {
+		fields = append(fields, usagelog.FieldBenefitOriginalUsd)
+	}
+	if m.addbenefit_saved_usd != nil {
+		fields = append(fields, usagelog.FieldBenefitSavedUsd)
+	}
 	if m.addduration_ms != nil {
 		fields = append(fields, usagelog.FieldDurationMs)
 	}
@@ -50517,6 +50806,12 @@ func (m *UsageLogMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedAccountRateMultiplier()
 	case usagelog.FieldBillingType:
 		return m.AddedBillingType()
+	case usagelog.FieldBenefitTokens:
+		return m.AddedBenefitTokens()
+	case usagelog.FieldBenefitOriginalUsd:
+		return m.AddedBenefitOriginalUsd()
+	case usagelog.FieldBenefitSavedUsd:
+		return m.AddedBenefitSavedUsd()
 	case usagelog.FieldDurationMs:
 		return m.AddedDurationMs()
 	case usagelog.FieldFirstTokenMs:
@@ -50706,6 +51001,27 @@ func (m *UsageLogMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddBillingType(v)
 		return nil
+	case usagelog.FieldBenefitTokens:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddBenefitTokens(v)
+		return nil
+	case usagelog.FieldBenefitOriginalUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddBenefitOriginalUsd(v)
+		return nil
+	case usagelog.FieldBenefitSavedUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddBenefitSavedUsd(v)
+		return nil
 	case usagelog.FieldDurationMs:
 		v, ok := value.(int)
 		if !ok {
@@ -50788,6 +51104,9 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(usagelog.FieldAccountRateMultiplier) {
 		fields = append(fields, usagelog.FieldAccountRateMultiplier)
+	}
+	if m.FieldCleared(usagelog.FieldBenefitFundingSource) {
+		fields = append(fields, usagelog.FieldBenefitFundingSource)
 	}
 	if m.FieldCleared(usagelog.FieldDurationMs) {
 		fields = append(fields, usagelog.FieldDurationMs)
@@ -50874,6 +51193,9 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldAccountRateMultiplier:
 		m.ClearAccountRateMultiplier()
+		return nil
+	case usagelog.FieldBenefitFundingSource:
+		m.ClearBenefitFundingSource()
 		return nil
 	case usagelog.FieldDurationMs:
 		m.ClearDurationMs()
@@ -51038,6 +51360,18 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldBillingType:
 		m.ResetBillingType()
+		return nil
+	case usagelog.FieldBenefitTokens:
+		m.ResetBenefitTokens()
+		return nil
+	case usagelog.FieldBenefitOriginalUsd:
+		m.ResetBenefitOriginalUsd()
+		return nil
+	case usagelog.FieldBenefitSavedUsd:
+		m.ResetBenefitSavedUsd()
+		return nil
+	case usagelog.FieldBenefitFundingSource:
+		m.ResetBenefitFundingSource()
 		return nil
 	case usagelog.FieldStream:
 		m.ResetStream()

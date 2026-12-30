@@ -581,6 +581,19 @@ describe('PaymentResultView', () => {
     expect(wrapper.text()).toContain('payment.result.success')
   })
 
+  it('matches the fee-inclusive recharge preview when a rounded-up fee reaches the threshold', async () => {
+    routeState.query = { order_id: '42' }
+    pollOrderStatus.mockResolvedValue({
+      ...orderFactory('COMPLETED'), amount: 98.03, pay_amount: 100, fee_rate: 2, currency: 'CNY',
+    })
+    const wrapper = mount(PaymentResultView, { global: { stubs: { OrderStatusBadge: true, BenefitPanel: true } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain(formatPaymentAmount(98.03, 'CNY'))
+    expect(wrapper.text()).toContain(formatPaymentAmount(1.97, 'CNY'))
+    expect(wrapper.text()).toContain(formatPaymentAmount(100, 'CNY'))
+    wrapper.unmount()
+  })
+
   it('uses the currency returned by the order API when rendering amounts', async () => {
     routeState.query = {
       resume_token: 'resume-hkd',

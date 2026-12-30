@@ -617,6 +617,15 @@ type BatchUpdateRedeemCodesRequest struct {
 	Fields BatchUpdateRedeemCodeFields `json:"fields" binding:"required"`
 }
 
+// UsageBenefitSnapshot is embedded only for requests that consumed tokens.
+// Zero-valued amounts remain meaningful on a discounted or free model.
+type UsageBenefitSnapshot struct {
+	BenefitTokens        int64   `json:"benefit_tokens"`
+	BenefitOriginalUSD   float64 `json:"benefit_original_usd"`
+	BenefitSavedUSD      float64 `json:"benefit_saved_usd"`
+	BenefitFundingSource string  `json:"benefit_funding_source,omitempty"`
+}
+
 // UsageLog 是普通用户接口使用的 usage log DTO（不包含管理员字段）。
 type UsageLog struct {
 	ID        int64  `json:"id"`
@@ -666,7 +675,8 @@ type UsageLog struct {
 	BaseCostBreakdown         map[string]float64 `json:"base_cost_breakdown"`
 	GroupSellingApplied       bool               `json:"group_selling_applied"`
 
-	BillingType  int8   `json:"billing_type"`
+	BillingType int8 `json:"billing_type"`
+	*UsageBenefitSnapshot
 	RequestType  string `json:"request_type"`
 	Stream       bool   `json:"stream"`
 	OpenAIWSMode bool   `json:"openai_ws_mode"`
@@ -754,16 +764,17 @@ type AdminUsageLog struct {
 }
 
 type UsageCleanupFilters struct {
-	StartTime   time.Time `json:"start_time"`
-	EndTime     time.Time `json:"end_time"`
-	UserID      *int64    `json:"user_id,omitempty"`
-	APIKeyID    *int64    `json:"api_key_id,omitempty"`
-	AccountID   *int64    `json:"account_id,omitempty"`
-	GroupID     *int64    `json:"group_id,omitempty"`
-	Model       *string   `json:"model,omitempty"`
-	RequestType *string   `json:"request_type,omitempty"`
-	Stream      *bool     `json:"stream,omitempty"`
-	BillingType *int8     `json:"billing_type,omitempty"`
+	StartTime       time.Time `json:"start_time"`
+	EndTime         time.Time `json:"end_time"`
+	UserID          *int64    `json:"user_id,omitempty"`
+	APIKeyID        *int64    `json:"api_key_id,omitempty"`
+	AccountID       *int64    `json:"account_id,omitempty"`
+	GroupID         *int64    `json:"group_id,omitempty"`
+	Model           *string   `json:"model,omitempty"`
+	RequestType     *string   `json:"request_type,omitempty"`
+	Stream          *bool     `json:"stream,omitempty"`
+	BillingType     *int8     `json:"billing_type,omitempty"`
+	MatchSettlement bool      `json:"match_settlement,omitempty"`
 }
 
 type UsageCleanupTask struct {

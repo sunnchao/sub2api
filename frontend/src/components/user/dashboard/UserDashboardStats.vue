@@ -49,14 +49,14 @@
     </div>
 
     <!-- Today Cost -->
-    <div class="card p-4">
+    <div class="card p-4 [container-type:inline-size]">
       <div class="flex items-center gap-3">
-        <div class="rounded-lg bg-purple-100 p-2 dark:bg-purple-900/30">
+        <div class="cost-icon rounded-lg bg-purple-100 p-2 dark:bg-purple-900/30">
           <Icon name="dollar" size="md" class="text-purple-600 dark:text-purple-400" :stroke-width="2" />
         </div>
-        <div>
+        <div class="min-w-0 break-words tabular-nums">
           <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('dashboard.todayCost') }}</p>
-          <p class="text-xl font-bold text-gray-900 dark:text-white">
+          <p class="cost-amount text-xl font-bold text-gray-900 dark:text-white">
             <span class="text-purple-600 dark:text-purple-400" :title="t('dashboard.actual')">${{ formatCost(stats?.today_actual_cost || 0) }}</span>
             <span class="text-sm font-normal text-gray-400 dark:text-gray-500" :title="t('dashboard.standard')"> / ${{ formatCost(stats?.today_cost || 0) }}</span>
           </p>
@@ -240,6 +240,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
+import { formatUsageUSD } from '@/utils/usageBenefit'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { listPlatforms, platformDisplayName } from '@/constants/platformCatalog'
 import { platformBorderClass, platformIconClass } from '@/utils/platformColors'
@@ -400,7 +401,7 @@ const formatBalance = (b: number) =>
   }).format(b)
 
 const formatNumber = (n: number) => n.toLocaleString()
-const formatCost = (c: number) => c.toFixed(4)
+const formatCost = (c: number) => formatUsageUSD(c, 4)
 const formatTokens = (t: number) => {
   if (t >= 1_000_000) return `${(t / 1_000_000).toFixed(1)}M`
   if (t >= 1000) return `${(t / 1000).toFixed(1)}K`
@@ -408,3 +409,15 @@ const formatTokens = (t: number) => {
 }
 const formatDuration = (ms: number) => ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms.toFixed(0)}ms`
 </script>
+
+<style scoped>
+@container (max-width: 205px) {
+  .cost-icon {
+    display: none;
+  }
+
+  .cost-amount {
+    font-size: clamp(0.75rem, 10cqw, 1.25rem);
+  }
+}
+</style>

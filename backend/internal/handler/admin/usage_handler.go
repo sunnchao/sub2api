@@ -44,17 +44,18 @@ func NewUsageHandler(
 
 // CreateUsageCleanupTaskRequest represents cleanup task creation request
 type CreateUsageCleanupTaskRequest struct {
-	StartDate   string  `json:"start_date"`
-	EndDate     string  `json:"end_date"`
-	UserID      *int64  `json:"user_id"`
-	APIKeyID    *int64  `json:"api_key_id"`
-	AccountID   *int64  `json:"account_id"`
-	GroupID     *int64  `json:"group_id"`
-	Model       *string `json:"model"`
-	RequestType *string `json:"request_type"`
-	Stream      *bool   `json:"stream"`
-	BillingType *int8   `json:"billing_type"`
-	Timezone    string  `json:"timezone"`
+	StartDate       string  `json:"start_date"`
+	EndDate         string  `json:"end_date"`
+	UserID          *int64  `json:"user_id"`
+	APIKeyID        *int64  `json:"api_key_id"`
+	AccountID       *int64  `json:"account_id"`
+	GroupID         *int64  `json:"group_id"`
+	Model           *string `json:"model"`
+	RequestType     *string `json:"request_type"`
+	Stream          *bool   `json:"stream"`
+	BillingType     *int8   `json:"billing_type"`
+	MatchSettlement bool    `json:"match_settlement"`
+	Timezone        string  `json:"timezone"`
 }
 
 // List handles listing all usage records with filters
@@ -541,16 +542,17 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 	}
 
 	filters := service.UsageCleanupFilters{
-		StartTime:   startTime,
-		EndTime:     endTime,
-		UserID:      req.UserID,
-		APIKeyID:    req.APIKeyID,
-		AccountID:   req.AccountID,
-		GroupID:     req.GroupID,
-		Model:       req.Model,
-		RequestType: requestType,
-		Stream:      stream,
-		BillingType: req.BillingType,
+		StartTime:       startTime,
+		EndTime:         endTime,
+		UserID:          req.UserID,
+		APIKeyID:        req.APIKeyID,
+		AccountID:       req.AccountID,
+		GroupID:         req.GroupID,
+		Model:           req.Model,
+		RequestType:     requestType,
+		Stream:          stream,
+		BillingType:     req.BillingType,
+		MatchSettlement: req.MatchSettlement,
 	}
 
 	var userID any

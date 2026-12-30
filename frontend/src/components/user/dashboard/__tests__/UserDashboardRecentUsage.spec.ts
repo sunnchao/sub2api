@@ -6,7 +6,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key,
+      t: (key: string, params?: { count: string }) => params ? key + ' ' + params.count : key,
     }),
   }
 })
@@ -62,6 +62,19 @@ function mountCard(logs: UsageLog[]) {
 }
 
 describe('UserDashboardRecentUsage standard price', () => {
+  it('distinguishes 19 input/output tokens from a 25-token deduction that includes 6 cached reads', () => {
+    const wrapper = mountCard([makeLog({
+      input_tokens: 11, output_tokens: 8, cache_read_tokens: 6,
+      total_cost: 0.000006468, actual_cost: 0, billing_type: 1,
+      benefit_tokens: 25, benefit_funding_source: 'benefit',
+    })])
+    expect(wrapper.text()).toContain('19 tokens')
+    expect(wrapper.text()).toContain('dashboard.cachedTokensExcluded 6')
+    expect(wrapper.text()).toContain('usage.billingSourceBenefit · 25 Token')
+    expect(wrapper.text()).toContain('$0.000006468')
+    expect(wrapper.text()).not.toContain('usage.billingSourceSubscription')
+  })
+
   it('shows the customer standard total including group selling', () => {
     const wrapper = mountCard([
       makeLog({

@@ -1063,6 +1063,35 @@ describe('admin UsageView Excel export', () => {
 		expect(saveAs).toHaveBeenCalledTimes(1)
 	})
 
+	it('exports the settled source and numeric benefit amounts with the original request identifier', async () => {
+		exportList.mockResolvedValueOnce({
+			items: [{
+				billing_type: 0, request_id: 'req-wallet', benefit_tokens: 5000, benefit_funding_source: 'balance',
+				benefit_original_usd: 0.00345, benefit_saved_usd: 0.00165, actual_cost: 0.0018,
+			}, {
+				billing_type: 1, request_id: 'req-full', benefit_tokens: 25, benefit_funding_source: 'benefit',
+				benefit_original_usd: 0.000006468, benefit_saved_usd: 0.000006468, actual_cost: 0, total_cost: 0.000006468,
+				subscription: { template_name: 'Unused plan' },
+			}],
+			total: 2,
+		})
+		const wrapper = mountRouteFilteredUsageView()
+		;(wrapper.vm as any).filters.billing_type = 3
+		await (wrapper.vm as any).exportToExcel()
+		expect(exportList).toHaveBeenCalledWith(expect.objectContaining({ billing_type: 3 }), expect.anything())
+		const headers = aoaToSheet.mock.calls[0][0][0]
+		const [mixed, full] = sheetAddAoa.mock.calls[0][1]
+		expect(headers.slice(-4)).toEqual(['benefit.consumed', 'benefit.original', 'benefit.saved', 'benefit.net'])
+		expect(mixed).toHaveLength(headers.length)
+		expect(mixed).toContain('usage.billingSourceBenefitBalance')
+		expect(mixed).toContain('req-wallet')
+		expect(mixed.slice(-4)).toEqual([5000, 0.00345, 0.00165, 0.0018])
+		expect(full).toContain('usage.billingSourceBenefit')
+		expect(full).not.toContain('Unused plan')
+		expect(full[headers.indexOf('usage.accountBilled')]).toBe('0.000006468')
+		expect(full.slice(-4)).toEqual([25, 0.000006468, 0.000006468, 0])
+	})
+
 	it('exports numeric cost components for image and text-only requests', async () => {
 		exportList.mockResolvedValueOnce({
 			items: [

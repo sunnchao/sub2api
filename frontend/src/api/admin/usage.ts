@@ -5,11 +5,12 @@
 
 import { apiClient } from '../client'
 import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
-import type { EndpointStat } from '@/types'
+import type { BenefitSummary, EndpointStat } from '@/types'
 
 // ==================== Types ====================
 
 export interface AdminUsageStatsResponse {
+  benefit?: BenefitSummary
   total_requests: number
   total_input_tokens: number
   total_output_tokens: number
@@ -49,6 +50,7 @@ export interface UsageCleanupFilters {
   request_type?: UsageRequestType | null
   stream?: boolean | null
   billing_type?: number | null
+  match_settlement?: boolean
 }
 
 export interface UsageCleanupTask {
@@ -77,6 +79,7 @@ export interface CreateUsageCleanupTaskRequest {
   request_type?: UsageRequestType | null
   stream?: boolean | null
   billing_type?: number | null
+  match_settlement?: boolean
   timezone?: string
 }
 

@@ -261,6 +261,7 @@ const mountView = async () => {
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
+        RouterLink: { name: 'RouterLink', props: ['to'], template: '<a><slot /></a>' },
         TablePageLayout: TablePageLayoutStub,
         DataTable: DataTableStub,
         Pagination: PaginationStub,
@@ -1038,6 +1039,24 @@ describe('user KeysView column settings', () => {
   })
 
   describe('usage stats loading', () => {
+    it('shows the actual paid amount and benefit totals with an exact key usage link', async () => {
+      getDashboardApiKeysUsage.mockResolvedValueOnce({
+        stats: { 1: {
+          api_key_id: 1, today_actual_cost: 0, total_actual_cost: 0.0018,
+          today_benefit_tokens: 25, today_benefit_saved_usd: 0.000006468,
+          total_benefit_tokens: 5025, total_benefit_saved_usd: 0.001656468,
+        } },
+      })
+      const wrapper = await mountView()
+      const usage = wrapper.get('[data-test="usage"]')
+      expect(usage.text()).toContain('$0.00000000')
+      expect(usage.text()).toContain('$0.00180000')
+      expect(usage.text()).toContain('$0.000006468')
+      expect(usage.text()).toContain('$0.001656468')
+      expect(usage.text().replaceAll(',', '')).toContain('5025')
+      expect(usage.getComponent({ name: 'RouterLink' }).props('to')).toEqual({ path: '/usage', query: { api_key_id: 1 } })
+    })
+
     it('renders the key list without waiting for slow usage stats', async () => {
       let resolveUsage!: (value: { stats: Record<string, unknown> }) => void
       getDashboardApiKeysUsage.mockReturnValue(new Promise((resolve) => { resolveUsage = resolve }))

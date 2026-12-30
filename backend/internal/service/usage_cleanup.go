@@ -36,6 +36,8 @@ type UsageCleanupFilters struct {
 	RequestType *int16    `json:"request_type,omitempty"`
 	Stream      *bool     `json:"stream,omitempty"`
 	BillingType *int8     `json:"billing_type,omitempty"`
+	// Old tasks always used the raw billing_type column, including unknown values.
+	MatchSettlement bool `json:"match_settlement,omitempty"`
 }
 
 // UsageCleanupTask 表示使用记录清理任务

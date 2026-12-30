@@ -107,7 +107,7 @@ func expandGroupCandidates(
 	if (hasBenefit || apiKey.BenefitOnly()) && subLookupErr != nil {
 		return nil, nil, &multiGroupAuthError{Status: http.StatusServiceUnavailable, Code: "BENEFIT_UNAVAILABLE", Message: "Subscription eligibility unavailable"}
 	}
-	if apiKey.BenefitOnly() && !hasBenefit {
+	if apiKey.BenefitOnly() && !skipBilling && !hasBenefit {
 		return nil, activeSubs, &multiGroupAuthError{Status: 429, Code: "BENEFIT_BUDGET", Message: "No usable token pack in this group"}
 	}
 	if simpleMode || skipBilling {

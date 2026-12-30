@@ -38,7 +38,7 @@
         <Doughnut :data="chartData" :options="doughnutOptions" />
       </div>
       <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
-        <table class="w-full text-xs">
+        <table class="w-full min-w-max whitespace-nowrap text-xs tabular-nums [&_td+td]:pl-3 [&_th+th]:pl-3">
           <thead>
             <tr class="text-gray-500 dark:text-gray-400">
               <th class="pb-2 text-left">{{ t('admin.dashboard.group') }}</th>
@@ -110,6 +110,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { formatUsageUSD } from '@/utils/usageBenefit'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
 import { Doughnut } from 'vue-chartjs'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -262,6 +263,6 @@ const formatCost = (value: number | null | undefined): string => {
   } else if (safeValue >= 0.01) {
     return safeValue.toFixed(3)
   }
-  return safeValue.toFixed(4)
+  return formatUsageUSD(safeValue, 4)
 }
 </script>

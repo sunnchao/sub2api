@@ -40,6 +40,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { formatUsageUSD } from '@/utils/usageBenefit'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import type { UserBreakdownItem } from '@/types'
 
@@ -68,6 +69,6 @@ const formatCost = (value: number | undefined | null): string => {
   if (value >= 1000) return (value / 1000).toFixed(2) + 'K'
   if (value >= 1) return value.toFixed(2)
   if (value >= 0.01) return value.toFixed(3)
-  return value.toFixed(4)
+  return formatUsageUSD(value, 4)
 }
 </script>

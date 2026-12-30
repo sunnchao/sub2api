@@ -373,7 +373,11 @@ func buildUsageCleanupWhere(filters service.UsageCleanupFilters) (string, []any)
 		args = append(args, *filters.Stream)
 		idx++
 	}
-	if filters.BillingType != nil {
+	if filters.BillingType != nil && filters.MatchSettlement {
+		condition, arg := usageBillingCondition(idx, *filters.BillingType, "")
+		conditions = append(conditions, condition)
+		args = append(args, arg)
+	} else if filters.BillingType != nil {
 		conditions = append(conditions, fmt.Sprintf("billing_type = $%d", idx))
 		args = append(args, *filters.BillingType)
 	}

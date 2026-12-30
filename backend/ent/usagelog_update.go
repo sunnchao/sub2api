@@ -812,6 +812,89 @@ func (_u *UsageLogUpdate) AddBillingType(v int8) *UsageLogUpdate {
 	return _u
 }
 
+// SetBenefitTokens sets the "benefit_tokens" field.
+func (_u *UsageLogUpdate) SetBenefitTokens(v int64) *UsageLogUpdate {
+	_u.mutation.ResetBenefitTokens()
+	_u.mutation.SetBenefitTokens(v)
+	return _u
+}
+
+// SetNillableBenefitTokens sets the "benefit_tokens" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableBenefitTokens(v *int64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetBenefitTokens(*v)
+	}
+	return _u
+}
+
+// AddBenefitTokens adds value to the "benefit_tokens" field.
+func (_u *UsageLogUpdate) AddBenefitTokens(v int64) *UsageLogUpdate {
+	_u.mutation.AddBenefitTokens(v)
+	return _u
+}
+
+// SetBenefitOriginalUsd sets the "benefit_original_usd" field.
+func (_u *UsageLogUpdate) SetBenefitOriginalUsd(v float64) *UsageLogUpdate {
+	_u.mutation.ResetBenefitOriginalUsd()
+	_u.mutation.SetBenefitOriginalUsd(v)
+	return _u
+}
+
+// SetNillableBenefitOriginalUsd sets the "benefit_original_usd" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableBenefitOriginalUsd(v *float64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetBenefitOriginalUsd(*v)
+	}
+	return _u
+}
+
+// AddBenefitOriginalUsd adds value to the "benefit_original_usd" field.
+func (_u *UsageLogUpdate) AddBenefitOriginalUsd(v float64) *UsageLogUpdate {
+	_u.mutation.AddBenefitOriginalUsd(v)
+	return _u
+}
+
+// SetBenefitSavedUsd sets the "benefit_saved_usd" field.
+func (_u *UsageLogUpdate) SetBenefitSavedUsd(v float64) *UsageLogUpdate {
+	_u.mutation.ResetBenefitSavedUsd()
+	_u.mutation.SetBenefitSavedUsd(v)
+	return _u
+}
+
+// SetNillableBenefitSavedUsd sets the "benefit_saved_usd" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableBenefitSavedUsd(v *float64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetBenefitSavedUsd(*v)
+	}
+	return _u
+}
+
+// AddBenefitSavedUsd adds value to the "benefit_saved_usd" field.
+func (_u *UsageLogUpdate) AddBenefitSavedUsd(v float64) *UsageLogUpdate {
+	_u.mutation.AddBenefitSavedUsd(v)
+	return _u
+}
+
+// SetBenefitFundingSource sets the "benefit_funding_source" field.
+func (_u *UsageLogUpdate) SetBenefitFundingSource(v string) *UsageLogUpdate {
+	_u.mutation.SetBenefitFundingSource(v)
+	return _u
+}
+
+// SetNillableBenefitFundingSource sets the "benefit_funding_source" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableBenefitFundingSource(v *string) *UsageLogUpdate {
+	if v != nil {
+		_u.SetBenefitFundingSource(*v)
+	}
+	return _u
+}
+
+// ClearBenefitFundingSource clears the value of the "benefit_funding_source" field.
+func (_u *UsageLogUpdate) ClearBenefitFundingSource() *UsageLogUpdate {
+	_u.mutation.ClearBenefitFundingSource()
+	return _u
+}
+
 // SetStream sets the "stream" field.
 func (_u *UsageLogUpdate) SetStream(v bool) *UsageLogUpdate {
 	_u.mutation.SetStream(v)
@@ -1556,6 +1639,30 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedBillingType(); ok {
 		_spec.AddField(usagelog.FieldBillingType, field.TypeInt8, value)
+	}
+	if value, ok := _u.mutation.BenefitTokens(); ok {
+		_spec.SetField(usagelog.FieldBenefitTokens, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedBenefitTokens(); ok {
+		_spec.AddField(usagelog.FieldBenefitTokens, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.BenefitOriginalUsd(); ok {
+		_spec.SetField(usagelog.FieldBenefitOriginalUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedBenefitOriginalUsd(); ok {
+		_spec.AddField(usagelog.FieldBenefitOriginalUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.BenefitSavedUsd(); ok {
+		_spec.SetField(usagelog.FieldBenefitSavedUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedBenefitSavedUsd(); ok {
+		_spec.AddField(usagelog.FieldBenefitSavedUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.BenefitFundingSource(); ok {
+		_spec.SetField(usagelog.FieldBenefitFundingSource, field.TypeString, value)
+	}
+	if _u.mutation.BenefitFundingSourceCleared() {
+		_spec.ClearField(usagelog.FieldBenefitFundingSource, field.TypeString)
 	}
 	if value, ok := _u.mutation.Stream(); ok {
 		_spec.SetField(usagelog.FieldStream, field.TypeBool, value)
@@ -2613,6 +2720,89 @@ func (_u *UsageLogUpdateOne) AddBillingType(v int8) *UsageLogUpdateOne {
 	return _u
 }
 
+// SetBenefitTokens sets the "benefit_tokens" field.
+func (_u *UsageLogUpdateOne) SetBenefitTokens(v int64) *UsageLogUpdateOne {
+	_u.mutation.ResetBenefitTokens()
+	_u.mutation.SetBenefitTokens(v)
+	return _u
+}
+
+// SetNillableBenefitTokens sets the "benefit_tokens" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableBenefitTokens(v *int64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetBenefitTokens(*v)
+	}
+	return _u
+}
+
+// AddBenefitTokens adds value to the "benefit_tokens" field.
+func (_u *UsageLogUpdateOne) AddBenefitTokens(v int64) *UsageLogUpdateOne {
+	_u.mutation.AddBenefitTokens(v)
+	return _u
+}
+
+// SetBenefitOriginalUsd sets the "benefit_original_usd" field.
+func (_u *UsageLogUpdateOne) SetBenefitOriginalUsd(v float64) *UsageLogUpdateOne {
+	_u.mutation.ResetBenefitOriginalUsd()
+	_u.mutation.SetBenefitOriginalUsd(v)
+	return _u
+}
+
+// SetNillableBenefitOriginalUsd sets the "benefit_original_usd" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableBenefitOriginalUsd(v *float64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetBenefitOriginalUsd(*v)
+	}
+	return _u
+}
+
+// AddBenefitOriginalUsd adds value to the "benefit_original_usd" field.
+func (_u *UsageLogUpdateOne) AddBenefitOriginalUsd(v float64) *UsageLogUpdateOne {
+	_u.mutation.AddBenefitOriginalUsd(v)
+	return _u
+}
+
+// SetBenefitSavedUsd sets the "benefit_saved_usd" field.
+func (_u *UsageLogUpdateOne) SetBenefitSavedUsd(v float64) *UsageLogUpdateOne {
+	_u.mutation.ResetBenefitSavedUsd()
+	_u.mutation.SetBenefitSavedUsd(v)
+	return _u
+}
+
+// SetNillableBenefitSavedUsd sets the "benefit_saved_usd" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableBenefitSavedUsd(v *float64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetBenefitSavedUsd(*v)
+	}
+	return _u
+}
+
+// AddBenefitSavedUsd adds value to the "benefit_saved_usd" field.
+func (_u *UsageLogUpdateOne) AddBenefitSavedUsd(v float64) *UsageLogUpdateOne {
+	_u.mutation.AddBenefitSavedUsd(v)
+	return _u
+}
+
+// SetBenefitFundingSource sets the "benefit_funding_source" field.
+func (_u *UsageLogUpdateOne) SetBenefitFundingSource(v string) *UsageLogUpdateOne {
+	_u.mutation.SetBenefitFundingSource(v)
+	return _u
+}
+
+// SetNillableBenefitFundingSource sets the "benefit_funding_source" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableBenefitFundingSource(v *string) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetBenefitFundingSource(*v)
+	}
+	return _u
+}
+
+// ClearBenefitFundingSource clears the value of the "benefit_funding_source" field.
+func (_u *UsageLogUpdateOne) ClearBenefitFundingSource() *UsageLogUpdateOne {
+	_u.mutation.ClearBenefitFundingSource()
+	return _u
+}
+
 // SetStream sets the "stream" field.
 func (_u *UsageLogUpdateOne) SetStream(v bool) *UsageLogUpdateOne {
 	_u.mutation.SetStream(v)
@@ -3387,6 +3577,30 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if value, ok := _u.mutation.AddedBillingType(); ok {
 		_spec.AddField(usagelog.FieldBillingType, field.TypeInt8, value)
+	}
+	if value, ok := _u.mutation.BenefitTokens(); ok {
+		_spec.SetField(usagelog.FieldBenefitTokens, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedBenefitTokens(); ok {
+		_spec.AddField(usagelog.FieldBenefitTokens, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.BenefitOriginalUsd(); ok {
+		_spec.SetField(usagelog.FieldBenefitOriginalUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedBenefitOriginalUsd(); ok {
+		_spec.AddField(usagelog.FieldBenefitOriginalUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.BenefitSavedUsd(); ok {
+		_spec.SetField(usagelog.FieldBenefitSavedUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedBenefitSavedUsd(); ok {
+		_spec.AddField(usagelog.FieldBenefitSavedUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.BenefitFundingSource(); ok {
+		_spec.SetField(usagelog.FieldBenefitFundingSource, field.TypeString, value)
+	}
+	if _u.mutation.BenefitFundingSourceCleared() {
+		_spec.ClearField(usagelog.FieldBenefitFundingSource, field.TypeString)
 	}
 	if value, ok := _u.mutation.Stream(); ok {
 		_spec.SetField(usagelog.FieldStream, field.TypeBool, value)

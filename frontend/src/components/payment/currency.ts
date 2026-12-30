@@ -42,6 +42,18 @@ function paymentCurrencyFractionDigits(currency: string): number {
   }
 }
 
+// The payment service rounds the fee up to a whole minor unit. Recovering
+// the pre-fee price therefore requires rounding down, even at a tier boundary.
+export function paymentBaseAmount(paid: number, feeRate: number, currency?: string | null): number {
+  if (!(feeRate > 0)) return paid
+  const factor = 10 ** paymentCurrencyFractionDigits(normalizePaymentCurrency(currency))
+  const minorUnits = Math.round(paid * factor)
+  // Fee percentages are stored with four decimals. Integer arithmetic avoids
+  // losing a cent for exact multiples such as 100.00 plus a 3% fee.
+  const rateUnits = Math.round(feeRate * 10_000)
+  return Math.floor((minorUnits * 1_000_000) / (1_000_000 + rateUnits)) / factor
+}
+
 export function formatPaymentAmount(amount: number, currency?: string | null, locale?: string): string {
   const normalized = normalizePaymentCurrency(currency)
   const fractionDigits = paymentCurrencyFractionDigits(normalized)

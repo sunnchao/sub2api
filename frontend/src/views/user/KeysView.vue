@@ -250,10 +250,14 @@
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
                 <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
-                  ${{ usageStats[row.id].today_actual_cost.toFixed(4) }}
+                  ${{ usageStats[row.id].today_benefit_tokens ? formatBenefitUSD(usageStats[row.id].today_actual_cost) : formatUsageUSD(usageStats[row.id].today_actual_cost, 4) }}
                 </span>
                 <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
+              <p v-if="!usageLoading && usageStats[row.id]?.today_benefit_tokens" class="whitespace-nowrap text-xs tabular-nums text-amber-700 dark:text-amber-300">
+                {{ t('benefit.consumed') }} {{ usageStats[row.id].today_benefit_tokens?.toLocaleString() }}
+                · {{ t('benefit.saving') }} ${{ formatBenefitUSD(usageStats[row.id].today_benefit_saved_usd ?? 0) }}
+              </p>
               <div class="mt-0.5 flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{{ t('keys.total') }}:</span>
                 <span
@@ -261,10 +265,19 @@
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
                 <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
-                  ${{ usageStats[row.id].total_actual_cost.toFixed(4) }}
+                  ${{ usageStats[row.id].total_benefit_tokens ? formatBenefitUSD(usageStats[row.id].total_actual_cost) : formatUsageUSD(usageStats[row.id].total_actual_cost, 4) }}
                 </span>
                 <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
+              <template v-if="!usageLoading && usageStats[row.id]?.total_benefit_tokens">
+                <p class="whitespace-nowrap text-xs tabular-nums text-amber-700 dark:text-amber-300">
+                  {{ t('benefit.consumed') }} {{ usageStats[row.id].total_benefit_tokens?.toLocaleString() }}
+                  · {{ t('benefit.saving') }} ${{ formatBenefitUSD(usageStats[row.id].total_benefit_saved_usd ?? 0) }}
+                </p>
+                <router-link class="text-xs text-primary-600 hover:underline dark:text-primary-400" :to="{ path: '/usage', query: { api_key_id: row.id } }">
+                  {{ t('benefit.viewUsage') }}
+                </router-link>
+              </template>
               <!-- Quota progress (if quota is set) -->
               <div v-if="row.quota > 0" class="mt-1.5">
                 <div class="flex items-center gap-1.5">
@@ -1436,6 +1449,7 @@ import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
 	import type { ApiKey, Group, PublicSettings, SubscriptionType, GroupPlatform, UpdateApiKeyRequest } from '@/types'
 import type { Column } from '@/components/common/types'
 import type { BatchApiKeyUsageStats } from '@/api/usage'
+import { formatBenefitUSD, formatUsageUSD } from '@/utils/usageBenefit'
 import { formatDateTime } from '@/utils/format'
 import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'

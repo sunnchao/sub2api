@@ -44,6 +44,25 @@ const stats = {
 }
 
 describe('UsageStatsCards', () => {
+  it('preserves ordinary sub-cent totals and shows a separate benefit-only subtotal', async () => {
+    const amounts = { ...stats, total_actual_cost: 0.000006468, total_cost: 0.000006468 }
+    const wrapper = mount(UsageStatsCards, {
+      props: { stats: amounts, showAccountCost: false },
+      global: { stubs: { Icon: true, Teleport: true } },
+    })
+    expect(wrapper.text()).toContain('$0.000006468')
+    expect(wrapper.text()).not.toContain('benefit.coveredRequests')
+    const benefit = {
+      tokens: 25, original_usd: 0.000006468, saved_usd: 0.000006468, net_usd: 0,
+      only_requests: 1, balance_requests: 0, subscription_requests: 0, unknown_requests: 0,
+    }
+    await wrapper.setProps({ stats: { ...amounts, total_actual_cost: 0, benefit } })
+    expect(wrapper.text()).toContain('usage.billingSourceBenefit × 1')
+    expect(wrapper.text()).toContain('benefit.saving$0.000006468')
+    expect(wrapper.text()).toContain('benefit.netCharge$0.00000000')
+    expect(wrapper.text()).not.toContain('usage.billingSourceBenefitBalance')
+  })
+
   it('shows cache token breakdown values', () => {
     const wrapper = mount(UsageStatsCards, {
       props: {

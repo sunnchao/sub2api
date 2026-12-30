@@ -122,6 +122,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
+import { usageBillingOptions } from '@/utils/usageBenefit'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -345,6 +346,7 @@ const cleanupPayload = computed<CreateUsageCleanupTaskRequest | null>(() => {
   }
   if (localFilters.value.billing_type !== null && localFilters.value.billing_type !== undefined) {
     payload.billing_type = localFilters.value.billing_type
+    if (payload.billing_type >= 2) payload.match_settlement = true
   }
 
   return payload
@@ -354,7 +356,7 @@ const cleanupScope = computed(() => {
   const payload = cleanupPayload.value
   if (!payload) return t('admin.usage.cleanup.missingRange')
   const hasRequestType = payload.request_type != null || payload.stream != null
-  const billingTypes = [t('admin.usage.billingTypeBalance'), t('admin.usage.billingTypeSubscription')]
+  const billingType = usageBillingOptions(t, true, payload.billing_type).find(option => option.value === payload.billing_type)
   return [
     `${t('admin.usage.cleanup.range')}: ${payload.start_date} – ${payload.end_date} (${payload.timezone})`,
     `${t('usage.model')}: ${payload.model?.trim() || t('admin.usage.allModels')}`,
@@ -363,7 +365,7 @@ const cleanupScope = computed(() => {
     payload.account_id && `${t('admin.usage.account')} #${payload.account_id}`,
     payload.group_id && `${t('admin.usage.group')} #${payload.group_id}`,
     hasRequestType && `${t('usage.type')}: ${t(requestTypeLabelKey(resolveUsageRequestType(payload)))}`,
-    payload.billing_type != null && `${t('admin.usage.billingType')}: ${billingTypes[payload.billing_type] ?? payload.billing_type}`
+    payload.billing_type != null && `${t('admin.usage.billingType')}: ${billingType?.label ?? payload.billing_type}`
   ].filter(Boolean).join(' · ')
 })
 

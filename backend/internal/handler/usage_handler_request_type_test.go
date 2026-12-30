@@ -65,6 +65,10 @@ func (s *userUsageRepoCapture) GetModelStatsWithFilters(ctx context.Context, sta
 	return s.modelStats, nil
 }
 
+func (s *userUsageRepoCapture) GetAPIKeyDashboardStats(context.Context, int64) (*usagestats.UserDashboardStats, error) {
+	return &usagestats.UserDashboardStats{}, nil
+}
+
 func (s *userUsageRepoCapture) GetGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, accountID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]usagestats.GroupStat, error) {
 	s.groupFilters = usagestats.UsageLogFilters{
 		UserID:      userID,
@@ -222,6 +226,10 @@ func TestUserUsageListKeepsUserBillingAndIPWithoutAdminCostFields(t *testing.T) 
 			CacheReadCost:         0.04,
 			TotalCost:             0.10,
 			ActualCost:            0.08,
+			BenefitTokens:         5000,
+			BenefitFundingSource:  "balance",
+			BenefitOriginalUSD:    0.10,
+			BenefitSavedUSD:       0.02,
 			RateMultiplier:        0.8,
 			IPAddress:             &ipAddress,
 			UpstreamModel:         &upstreamModel,
@@ -245,6 +253,10 @@ func TestUserUsageListKeepsUserBillingAndIPWithoutAdminCostFields(t *testing.T) 
 	require.Contains(t, body, `"cache_read_cost":0.04`)
 	require.Contains(t, body, `"total_cost":0.1`)
 	require.Contains(t, body, `"actual_cost":0.08`)
+	require.Contains(t, body, `"benefit_tokens":5000`)
+	require.Contains(t, body, `"benefit_funding_source":"balance"`)
+	require.Contains(t, body, `"benefit_original_usd":0.1`)
+	require.Contains(t, body, `"benefit_saved_usd":0.02`)
 	require.Contains(t, body, `"rate_multiplier":0.8`)
 	require.Contains(t, body, `"native_compaction_v2":true`)
 	require.Contains(t, body, `"ip_address":"203.0.113.10"`)
