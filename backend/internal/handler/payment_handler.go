@@ -51,40 +51,40 @@ func (h *PaymentHandler) GetPlans(c *gin.Context) {
 	}
 	// Enrich plans with group platform for frontend color coding
 	type planWithPlatform struct {
-		ID                    int64              `json:"id"`
-		GroupID               int64              `json:"group_id"`
+		ID                    int64                             `json:"id"`
+		GroupID               int64                             `json:"group_id"`
 		GroupIDs              []int64                           `json:"group_ids,omitempty"`
 		Groups                []planGroupSummary                `json:"groups,omitempty"`
 		DisplayGroupIDs       []int64                           `json:"display_group_ids"`
 		DisplayGroups         []service.PlanDisplayGroupSummary `json:"display_groups"`
 		TemplateID            *int64                            `json:"template_id,omitempty"`
-		TemplateName          string             `json:"template_name,omitempty"`
-		GroupPlatform         string             `json:"group_platform"`
-		GroupName             string             `json:"group_name"`
-		GroupSubscriptionType string             `json:"group_subscription_type,omitempty"`
-		GroupStatus           string             `json:"group_status,omitempty"`
-		RateMultiplier        float64            `json:"rate_multiplier"`
-		PeakRateEnabled       bool               `json:"peak_rate_enabled"`
-		PeakStart             string             `json:"peak_start"`
-		PeakEnd               string             `json:"peak_end"`
-		PeakRateMultiplier    float64            `json:"peak_rate_multiplier"`
-		DailyLimitUSD         *float64           `json:"daily_limit_usd,omitempty"`
-		WeeklyLimitUSD        *float64           `json:"weekly_limit_usd,omitempty"`
-		MonthlyLimitUSD       *float64           `json:"monthly_limit_usd,omitempty"`
-		HourlyLimitUSD        *float64           `json:"hourly_limit_usd,omitempty"`
-		HourlyWindowHours     int                `json:"hourly_window_hours,omitempty"`
-		ModelScopes           []string           `json:"supported_model_scopes,omitempty"`
-		Name                  string             `json:"name"`
-		Description           string             `json:"description"`
-		Price                 float64            `json:"price"`
-		OriginalPrice         *float64           `json:"original_price,omitempty"`
-		Currency              string             `json:"currency,omitempty"`
-		ValidityDays          int                `json:"validity_days"`
-		ValidityUnit          string             `json:"validity_unit"`
-		Features              string             `json:"features"`
-		ProductName           string             `json:"product_name"`
-		ForSale               bool               `json:"for_sale"`
-		SortOrder             int                `json:"sort_order"`
+		TemplateName          string                            `json:"template_name,omitempty"`
+		GroupPlatform         string                            `json:"group_platform"`
+		GroupName             string                            `json:"group_name"`
+		GroupSubscriptionType string                            `json:"group_subscription_type,omitempty"`
+		GroupStatus           string                            `json:"group_status,omitempty"`
+		RateMultiplier        float64                           `json:"rate_multiplier"`
+		PeakRateEnabled       bool                              `json:"peak_rate_enabled"`
+		PeakStart             string                            `json:"peak_start"`
+		PeakEnd               string                            `json:"peak_end"`
+		PeakRateMultiplier    float64                           `json:"peak_rate_multiplier"`
+		DailyLimitUSD         *float64                          `json:"daily_limit_usd,omitempty"`
+		WeeklyLimitUSD        *float64                          `json:"weekly_limit_usd,omitempty"`
+		MonthlyLimitUSD       *float64                          `json:"monthly_limit_usd,omitempty"`
+		HourlyLimitUSD        *float64                          `json:"hourly_limit_usd,omitempty"`
+		HourlyWindowHours     int                               `json:"hourly_window_hours,omitempty"`
+		ModelScopes           []string                          `json:"supported_model_scopes,omitempty"`
+		Name                  string                            `json:"name"`
+		Description           string                            `json:"description"`
+		Price                 float64                           `json:"price"`
+		OriginalPrice         *float64                          `json:"original_price,omitempty"`
+		Currency              string                            `json:"currency,omitempty"`
+		ValidityDays          int                               `json:"validity_days"`
+		ValidityUnit          string                            `json:"validity_unit"`
+		Features              string                            `json:"features"`
+		ProductName           string                            `json:"product_name"`
+		ForSale               bool                              `json:"for_sale"`
+		SortOrder             int                               `json:"sort_order"`
 	}
 	acceptLanguage := c.GetHeader("Accept-Language")
 	planTemplates := h.configService.GetPlanTemplateMap(c.Request.Context(), plans)
@@ -229,7 +229,9 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		}
 	}
 
+	hasBenefits := h.paymentService != nil && h.paymentService.Marketing != nil && h.paymentService.Marketing.HasActiveCampaign(ctx)
 	response.Success(c, checkoutInfoResponse{
+		HasBenefits:                   hasBenefits,
 		Methods:                       limitsResp.Methods,
 		GlobalMin:                     limitsResp.GlobalMin,
 		GlobalMax:                     limitsResp.GlobalMax,
@@ -253,25 +255,26 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 }
 
 type checkoutInfoResponse struct {
-	Methods                       map[string]service.MethodLimits `json:"methods"`
-	GlobalMin                     float64                         `json:"global_min"`
+	HasBenefits                   bool                              `json:"has_benefits,omitempty"`
+	Methods                       map[string]service.MethodLimits   `json:"methods"`
+	GlobalMin                     float64                           `json:"global_min"`
 	GlobalMax                     float64                           `json:"global_max"`
 	Plans                         []checkoutPlan                    `json:"plans"`
 	PlanDisplayGroups             []service.PlanDisplayGroupSummary `json:"plan_display_groups"`
 	BalanceDisabled               bool                              `json:"balance_disabled"`
-	BalanceRechargeMultiplier     float64                         `json:"balance_recharge_multiplier"`
-	SubscriptionUSDToCNYRate      float64                         `json:"subscription_usd_to_cny_rate"`
-	RechargeFeeRate               float64                         `json:"recharge_fee_rate"`
-	RechargeBonusTiers            []service.RechargeBonusTier     `json:"recharge_bonus_tiers"`
-	RechargeBonusMode             string                          `json:"recharge_bonus_mode"`
-	RechargeBonusNotice           string                          `json:"recharge_bonus_notice"`
-	HelpText                      string                          `json:"help_text"`
-	HelpImageURL                  string                          `json:"help_image_url"`
-	StripePublishableKey          string                          `json:"stripe_publishable_key"`
-	AlipayForceQRCode             bool                            `json:"alipay_force_qrcode"`
-	AlipayMobilePrecreateDeepLink bool                            `json:"alipay_mobile_precreate_deep_link"`
-	RechargeTermsRequired         bool                            `json:"recharge_terms_required"`
-	RechargeTermsConfirmedAt      string                          `json:"recharge_terms_confirmed_at,omitempty"`
+	BalanceRechargeMultiplier     float64                           `json:"balance_recharge_multiplier"`
+	SubscriptionUSDToCNYRate      float64                           `json:"subscription_usd_to_cny_rate"`
+	RechargeFeeRate               float64                           `json:"recharge_fee_rate"`
+	RechargeBonusTiers            []service.RechargeBonusTier       `json:"recharge_bonus_tiers"`
+	RechargeBonusMode             string                            `json:"recharge_bonus_mode"`
+	RechargeBonusNotice           string                            `json:"recharge_bonus_notice"`
+	HelpText                      string                            `json:"help_text"`
+	HelpImageURL                  string                            `json:"help_image_url"`
+	StripePublishableKey          string                            `json:"stripe_publishable_key"`
+	AlipayForceQRCode             bool                              `json:"alipay_force_qrcode"`
+	AlipayMobilePrecreateDeepLink bool                              `json:"alipay_mobile_precreate_deep_link"`
+	RechargeTermsRequired         bool                              `json:"recharge_terms_required"`
+	RechargeTermsConfirmedAt      string                            `json:"recharge_terms_confirmed_at,omitempty"`
 }
 
 type confirmPaymentTermsResponse struct {
@@ -347,38 +350,38 @@ func buildPlanGroupSummaries(groupIDs []int64, groupInfo map[int64]service.PlanG
 }
 
 type checkoutPlan struct {
-	ID                    int64              `json:"id"`
-	GroupID               int64              `json:"group_id"`
+	ID                    int64                             `json:"id"`
+	GroupID               int64                             `json:"group_id"`
 	GroupIDs              []int64                           `json:"group_ids,omitempty"`
 	Groups                []planGroupSummary                `json:"groups,omitempty"`
 	DisplayGroupIDs       []int64                           `json:"display_group_ids"`
 	DisplayGroups         []service.PlanDisplayGroupSummary `json:"display_groups"`
 	TemplateID            *int64                            `json:"template_id,omitempty"`
-	TemplateName          string             `json:"template_name,omitempty"`
-	GroupPlatform         string             `json:"group_platform"`
-	GroupName             string             `json:"group_name"`
-	GroupSubscriptionType string             `json:"group_subscription_type,omitempty"`
-	GroupStatus           string             `json:"group_status,omitempty"`
-	RateMultiplier        float64            `json:"rate_multiplier"`
-	PeakRateEnabled       bool               `json:"peak_rate_enabled"`
-	PeakStart             string             `json:"peak_start"`
-	PeakEnd               string             `json:"peak_end"`
-	PeakRateMultiplier    float64            `json:"peak_rate_multiplier"`
-	DailyLimitUSD         *float64           `json:"daily_limit_usd"`
-	WeeklyLimitUSD        *float64           `json:"weekly_limit_usd"`
-	MonthlyLimitUSD       *float64           `json:"monthly_limit_usd"`
-	HourlyLimitUSD        *float64           `json:"hourly_limit_usd"`
-	HourlyWindowHours     int                `json:"hourly_window_hours"`
-	ModelScopes           []string           `json:"supported_model_scopes"`
-	Name                  string             `json:"name"`
-	Description           string             `json:"description"`
-	Price                 float64            `json:"price"`
-	OriginalPrice         *float64           `json:"original_price,omitempty"`
-	Currency              string             `json:"currency,omitempty"`
-	ValidityDays          int                `json:"validity_days"`
-	ValidityUnit          string             `json:"validity_unit"`
-	Features              []string           `json:"features"`
-	ProductName           string             `json:"product_name"`
+	TemplateName          string                            `json:"template_name,omitempty"`
+	GroupPlatform         string                            `json:"group_platform"`
+	GroupName             string                            `json:"group_name"`
+	GroupSubscriptionType string                            `json:"group_subscription_type,omitempty"`
+	GroupStatus           string                            `json:"group_status,omitempty"`
+	RateMultiplier        float64                           `json:"rate_multiplier"`
+	PeakRateEnabled       bool                              `json:"peak_rate_enabled"`
+	PeakStart             string                            `json:"peak_start"`
+	PeakEnd               string                            `json:"peak_end"`
+	PeakRateMultiplier    float64                           `json:"peak_rate_multiplier"`
+	DailyLimitUSD         *float64                          `json:"daily_limit_usd"`
+	WeeklyLimitUSD        *float64                          `json:"weekly_limit_usd"`
+	MonthlyLimitUSD       *float64                          `json:"monthly_limit_usd"`
+	HourlyLimitUSD        *float64                          `json:"hourly_limit_usd"`
+	HourlyWindowHours     int                               `json:"hourly_window_hours"`
+	ModelScopes           []string                          `json:"supported_model_scopes"`
+	Name                  string                            `json:"name"`
+	Description           string                            `json:"description"`
+	Price                 float64                           `json:"price"`
+	OriginalPrice         *float64                          `json:"original_price,omitempty"`
+	Currency              string                            `json:"currency,omitempty"`
+	ValidityDays          int                               `json:"validity_days"`
+	ValidityUnit          string                            `json:"validity_unit"`
+	Features              []string                          `json:"features"`
+	ProductName           string                            `json:"product_name"`
 }
 
 // parseFeatures splits a newline-separated features string into a string slice.
@@ -411,6 +414,8 @@ func (h *PaymentHandler) GetLimits(c *gin.Context) {
 
 // CreateOrderRequest is the request body for creating a payment order.
 type CreateOrderRequest struct {
+	BenefitRevision      string  `json:"benefit_revision"`
+	ExpectedPayCents     int64   `json:"expected_pay_cents"`
 	Amount               float64 `json:"amount"`
 	PaymentType          string  `json:"payment_type" binding:"required"`
 	OpenID               string  `json:"openid"`
@@ -456,6 +461,8 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		mobile = *req.IsMobile
 	}
 	result, err := h.paymentService.CreateOrder(c.Request.Context(), service.CreateOrderRequest{
+		BenefitRevision:      req.BenefitRevision,
+		ExpectedPayCents:     req.ExpectedPayCents,
 		UserID:               subject.UserID,
 		Amount:               req.Amount,
 		PaymentType:          req.PaymentType,

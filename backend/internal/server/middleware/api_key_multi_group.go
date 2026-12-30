@@ -277,6 +277,9 @@ func resolveMultiGroupCandidatesWithSubs(
 	for _, gid := range orderedIDs {
 		group := groupByID[gid]
 		groupCands, groupSubs, groupErr := expandGroupCandidates(ctx, apiKey, group, subscriptionService, cfg, skipBilling, billingInfoRequest)
+		if groupErr != nil && groupErr.Code == "BENEFIT_UNAVAILABLE" {
+			return nil, nil, groupErr
+		}
 		if len(groupSubs) > 0 {
 			allActiveSubs = append(allActiveSubs, groupSubs...)
 		}

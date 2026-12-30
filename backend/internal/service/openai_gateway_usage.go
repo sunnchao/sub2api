@@ -271,6 +271,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		return errors.New("openai usage result is nil")
 	}
 	apiKey := input.APIKey
+	if result.Benefit != nil && !result.benefitMetered {
+		return ErrBenefitCharge
+	}
+	if apiKey.BenefitOnly() && result.Benefit == nil {
+		return ErrBenefitCharge
+	}
 	user := input.User
 	account := input.Account
 	subscription := input.Subscription
@@ -385,7 +391,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		pricingAt,
 	)
 	if err != nil {
-		if !isUsagePricingUnavailableError(err) {
+		if result.Benefit != nil || !isUsagePricingUnavailableError(err) {
 			return err
 		}
 		// 定价缺失回到既有的全平台 fail-open 设计：零成本落账 + Warn 告警。
@@ -548,6 +554,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		// Keep the image cache split in the existing usage_logs JSONB payload.
 		imageSizeBreakdown["image_cache_read_tokens"] = result.Usage.ImageCacheReadTokens
 	}
+	if result.Benefit != nil {
+		requestID = result.Benefit.Request
+	}
 	usageLog := &UsageLog{
 		UserID:                   user.ID,
 		APIKeyID:                 apiKey.ID,
@@ -695,6 +704,14 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
+	var benefit *BenefitCharge
+	if result.Benefit != nil {
+		usageLog.CacheCreationTokens = tokens.CacheCreationTokens
+		benefit, err = priceBenefit(result.Benefit, usageLog, cost)
+		if err != nil {
+			return err
+		}
+	}
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && !simpleModeKeyRateLimitOnly {
 		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")
@@ -703,7 +720,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		return nil
 	}
 
-	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
+	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{Benefit: benefit,
 		Cost:                       cost,
 		BaseTotalCost:              usageLog.BaseTotalCost,
 		User:                       user,
@@ -718,6 +735,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		SimpleModeKeyRateLimitOnly: simpleModeKeyRateLimitOnly,
 	}, s.billingDeps(), s.usageBillingRepo)
 
+	if benefit != nil {
+		return billingErr
+	}
 	if billingErr != nil {
 		usageLog.ActualCost = 0
 		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")

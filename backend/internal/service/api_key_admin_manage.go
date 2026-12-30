@@ -19,6 +19,7 @@ var (
 
 // AdminCreateAPIKeyInput represents an administrator creating an API key for a target user.
 type AdminCreateAPIKeyInput struct {
+	BenefitMode   string
 	Name          string
 	GroupID       *int64
 	GroupIDs      []int64
@@ -97,6 +98,12 @@ func (s *APIKeyService) AdminCreateForUser(ctx context.Context, userID int64, re
 	if userID <= 0 {
 		return nil, infraerrors.BadRequest("INVALID_USER_ID", "invalid user ID")
 	}
+	if req.BenefitMode == "" {
+		req.BenefitMode = "auto"
+	}
+	if req.BenefitMode != "auto" && req.BenefitMode != "benefit_only" {
+		return nil, invalidBenefit("Invalid API key mode")
+	}
 	name, err := validateAdminCreateAPIKeyInput(req)
 	if err != nil {
 		return nil, err
@@ -160,6 +167,7 @@ func (s *APIKeyService) AdminCreateForUser(ctx context.Context, userID int64, re
 	}
 
 	apiKey := &APIKey{
+		BenefitMode: req.BenefitMode,
 		UserID:      userID,
 		Key:         key,
 		Name:        html.EscapeString(name),

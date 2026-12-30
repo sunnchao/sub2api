@@ -78,7 +78,7 @@ func TestBatchImageServicesWireTokenCacheAndBillingCacheRaceFree(t *testing.T) {
 func TestProvideBillingCacheServiceWiresExpiringServiceAndRepo(t *testing.T) {
 	cfg := &config.Config{}
 	expSvc := NewExpiringBalanceService(nil)
-	svc := ProvideBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil, nil, expSvc)
+	svc := ProvideBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil, nil, expSvc, nil)
 	defer svc.Stop()
 	require.Equal(t, expSvc, svc.expiringBalanceSvc)
 }

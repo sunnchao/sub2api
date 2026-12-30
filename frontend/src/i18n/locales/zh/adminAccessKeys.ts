@@ -226,6 +226,11 @@ export default {
       "label": "读取全站用量明细及用户用量",
       "category": "报表"
     },
+    "marketing_dread": {"label": "读取营销活动、发放记录与统计", "category": "财务"},
+    "marketing_dwrite": {"label": "编辑营销草稿和模板", "category": "财务"},
+    "marketing_dpublish": {"label": "发布、暂停与结束营销活动", "category": "财务"},
+    "marketing_dretry": {"label": "补发充值福利", "category": "财务"},
+    "marketing_dadjust": {"label": "核对、冻结、调整和撤销福利", "category": "财务"},
     "payment_dread": {
       "label": "读取全站支付订单与报表",
       "category": "财务"

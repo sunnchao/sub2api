@@ -158,6 +158,9 @@ func reserveInflightBalanceCtx(
 	subscription *service.UserSubscription,
 	req service.InflightEstimateRequest,
 ) (context.Context, func(), error) {
+	if service.RequireFullBenefit(ctx) {
+		return ctx, inflightNoop, nil
+	}
 	if billing == nil || estimator == nil || apiKey == nil || apiKey.User == nil || !billing.InflightReservationEnabled() {
 		return ctx, inflightNoop, nil
 	}
@@ -172,6 +175,9 @@ func reserveInflightBalanceCtx(
 		return ctx, inflightNoop, nil
 	}
 	res, err := billing.ReserveInflight(ctx, apiKey.User, apiKey.Group, subscription, estimate)
+	if service.TryFullBenefit(ctx, err) {
+		return ctx, inflightNoop, nil
+	}
 	if err != nil {
 		return ctx, inflightNoop, err
 	}

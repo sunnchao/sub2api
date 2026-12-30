@@ -154,6 +154,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	}
 
 	// 2. Re-check billing
+	c.Request = c.Request.WithContext(h.billingCacheService.WithChatBenefits(c.Request.Context(), apiKey, subscription, clientRequestedModel(c, reqModel)))
 	if err := h.billingCacheService.CheckBillingEligibility(c.Request.Context(), apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
 		reqLog.Info("gateway.cc.billing_check_failed", zap.Error(err))
 		status, code, message, retryAfter := billingErrorDetails(c, err)
@@ -460,6 +461,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		if attemptChannelMapping.Mapped {
 			attemptCtx = service.WithChannelOriginalModel(attemptCtx, reqModel, attemptChannelMapping.MappedModel)
 		}
+		if service.RequireFullBenefit(attemptCtx) && (!compositePoolAccountDelegatesChatCompletionsToOpenAI(account) || !compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) || apiKey.GroupID == nil || schedAPIKey.GroupID == nil || *apiKey.GroupID != *schedAPIKey.GroupID) {
+			if accountReleaseFunc != nil {
+				accountReleaseFunc()
+			}
+			h.chatCompletionsStreamingAwareError(c, 403, "benefit_scope", "Unsupported benefit route", streamStarted)
+			return
+		}
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
 				h.chatCompletionsStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "Gemini compatibility service is not configured", streamStarted)
@@ -588,6 +596,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		}
 
 		if err != nil {
+			if service.BenefitDispatched(c.Request.Context()) {
+				middleware2.SetGroupRetryDecision(c, middleware2.GroupRetryStop)
+				if isUpstreamFailoverError(err) {
+					h.chatCompletionsStreamingAwareError(c, http.StatusBadGateway, "benefit_review", "Upstream usage pending verification", streamStarted)
+					return
+				}
+			}
 			var failoverErr *service.UpstreamFailoverError
 			if !delegated && service.IsReasoningEffortPolicyDenied(err) {
 				respondOpenAIReasoningEffortPolicyError(c, err, func(cc *gin.Context, status int, code, message string) {

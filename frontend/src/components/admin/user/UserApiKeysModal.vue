@@ -107,6 +107,7 @@
             <div class="min-w-0 flex-1">
               <div class="mb-1 flex flex-wrap items-center gap-2">
                 <span class="font-medium text-gray-900 dark:text-white">{{ key.name }}</span>
+                <span v-if="key.benefit_mode === 'benefit_only'" class="text-xs text-primary-600 dark:text-primary-400">{{ t('benefit.dedicated') }}</span>
                 <span :class="['badge text-xs', keyStatusBadgeClass(key.status)]">
                   {{ t('keys.status.' + key.status) }}
                 </span>

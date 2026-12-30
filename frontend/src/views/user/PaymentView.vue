@@ -209,7 +209,19 @@
                 {{ rechargeTermsConfirmed ? t('payment.terms.actionView') : t('payment.terms.actionConfirm') }}
               </span>
             </div>
-            <button :class="['btn w-full py-3 text-base font-medium', paymentButtonClass]" :disabled="!canSubmit || submitting" @click="handleSubmitRecharge">
+            <section v-if="benefitQuote && (benefitQuote.campaign || benefitQuote.gap || benefitQuote.restricted || benefitQuote.limited)" class="card space-y-2 p-4 text-sm text-gray-700 dark:text-gray-200" aria-live="polite">
+              <h3 class="font-semibold text-primary-600 dark:text-primary-400">{{ t('benefit.preview') }} {{ benefitQuote.campaign }}</h3>
+              <p>{{ t('benefit.quote', { paid: (benefitQuote.paid / 100).toFixed(2), credit: benefitQuote.credited }) }}</p>
+              <p v-if="benefitQuote.mode === 'choice'">{{ t('benefit.choiceWindow', { days: benefitQuote.choose_days }) }}</p>
+              <div v-for="(reward, i) in benefitQuote.tier.rewards" :key="i">
+                <strong>{{ reward.name }} · {{ reward.tokens.toLocaleString() }} Token</strong> · {{ t('benefit.valid', { days: reward.days }) }}
+                <p>{{ reward.routes.map(r => r.model + ' (#' + r.group + ')').join(' / ') }}</p>
+              </div>
+              <p v-if="benefitQuote.gap">{{ t('benefit.gap', { amount: (benefitQuote.gap / 100).toFixed(2) }) }}</p>
+              <p v-if="benefitQuote.restricted" class="text-amber-600">{{ t('benefit.restricted') }}</p>
+              <p v-if="benefitQuote.limited" class="text-xs">{{ t('benefit.limited') }}</p>
+            </section>
+            <button :class="['btn w-full py-3 text-base font-medium', paymentButtonClass]" :disabled="!canSubmit || submitting || quoting" @click="handleSubmitRecharge">
               <span v-if="submitting" class="flex items-center justify-center gap-2">
                 <span class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
                 {{ t('common.processing') }}
@@ -704,6 +716,7 @@
 </template>
 
 <script setup lang="ts">
+import { previewBenefits, type Preview } from '@/api/benefits'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
@@ -1334,6 +1347,29 @@ const totalAmount = computed(() =>
     ? Math.round((payBaseAmount.value + feeAmount.value) * 100) / 100
     : payBaseAmount.value
 )
+const benefitQuote = ref<Preview>()
+const quoting = ref(false)
+watch([validAmount, selectedMethod, selectedCurrency, totalAmount, activeTab, checkout], ([value, method, currency, , tab, config], _, cleanup) => {
+  benefitQuote.value = undefined
+  quoting.value = false
+  if (!config.has_benefits || !method || value <= 0 || currency !== 'CNY' || tab !== 'recharge') return
+  let cancelled = false
+  quoting.value = true
+  const timer = setTimeout(async () => {
+    try {
+      const quote = await previewBenefits(value, method)
+      if (!cancelled && quote?.currency === 'CNY') benefitQuote.value = quote
+    } catch {
+      // Payment remains available when optional marketing previews are unavailable.
+    } finally {
+      if (!cancelled) quoting.value = false
+    }
+  }, 260)
+  cleanup(() => {
+    cancelled = true
+    clearTimeout(timer)
+  })
+})
 const showActualPay = computed(() => feeRate.value > 0 || discountAmount.value > 0)
 
 const amountError = computed(() => {
@@ -1585,7 +1621,7 @@ function closeRenewalModal() {
 }
 
 async function handleSubmitRecharge() {
-  if (!canSubmit.value || submitting.value) return
+  if (!canSubmit.value || submitting.value || quoting.value) return
   await createOrder(validAmount.value, 'balance')
 }
 
@@ -1622,6 +1658,10 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       forceQRCode: !!(checkout.value.alipay_force_qrcode && normalizeVisibleMethod(requestType) === 'alipay'),
       mobilePrecreateDeepLink: checkout.value.alipay_mobile_precreate_deep_link === true,
     })
+    if (orderType === 'balance' && benefitQuote.value && orderAmount === validAmount.value && requestType === selectedMethod.value) {
+      payload.expected_pay_cents = benefitQuote.value.paid
+      payload.benefit_revision = benefitQuote.value.revision
+    }
     if (options.openid) {
       payload.openid = options.openid
     }
@@ -1770,7 +1810,15 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
   } catch (err: unknown) {
     const apiErr = err as Record<string, unknown>
-    if (apiErr.reason === 'RECHARGE_TERMS_NOT_CONFIRMED') {
+    if (apiErr.reason === 'QUOTE_CHANGED') {
+      errorHintMessage.value = ''
+      try {
+        checkout.value = { ...(await paymentAPI.getCheckoutInfo()).data }
+        errorMessage.value = t('benefit.quoteChanged')
+      } catch {
+        errorMessage.value = t('benefit.quoteRefreshFailed')
+      }
+    } else if (apiErr.reason === 'RECHARGE_TERMS_NOT_CONFIRMED') {
       checkout.value = {
         ...checkout.value,
         recharge_terms_required: true,

@@ -226,6 +226,11 @@ export default {
       "label": "Read site-wide usage details and user usage",
       "category": "Reports"
     },
+    "marketing_dread": {"label": "Read marketing campaigns, grants and reports", "category": "Finance"},
+    "marketing_dwrite": {"label": "Edit campaigns and templates", "category": "Finance"},
+    "marketing_dpublish": {"label": "Publish, pause and end campaigns", "category": "Finance"},
+    "marketing_dretry": {"label": "Retry failed grants", "category": "Finance"},
+    "marketing_dadjust": {"label": "Reconcile, adjust, freeze and revoke rewards", "category": "Finance"},
     "payment_dread": {
       "label": "Read all payment orders and reports",
       "category": "Finance"

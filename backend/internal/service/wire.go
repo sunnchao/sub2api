@@ -923,9 +923,11 @@ func ProvideBillingCacheService(
 	userPlatformQuotaRepo UserPlatformQuotaRepository,
 	expiringRepo ExpiringBalanceRepository,
 	expiringSvc *ExpiringBalanceService,
+	db *sql.DB,
 ) *BillingCacheService {
 	svc := NewBillingCacheService(cache, userRepo, subRepo, apiKeyRepo, rpmCache, rateRepo, cfg, userPlatformQuotaRepo)
 	svc.SetExpiringBalanceRepo(expiringRepo)
+	svc.benefits = &BenefitStore{db: db}
 	svc.SetExpiringBalanceService(expiringSvc)
 	return svc
 }
@@ -943,6 +945,7 @@ func ProvideAPIKeyService(
 	concurrencyService *ConcurrencyService,
 ) *APIKeyService {
 	svc := NewAPIKeyService(apiKeyRepo, userRepo, groupRepo, userSubRepo, userGroupRateRepo, cache, cfg)
+	svc.benefits = billingCacheService.benefits
 	svc.SetRateLimitCacheInvalidator(billingCacheService)
 	svc.SetConcurrencyService(concurrencyService)
 	return svc
@@ -1134,11 +1137,12 @@ func ProvideBalanceNotifyService(emailService *EmailService, settingRepo Setting
 }
 
 // ProvidePaymentService creates PaymentService and attaches notification email delivery.
-func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService, expiringRepo ExpiringBalanceRepository, termsRepo PaymentTermsRepository) *PaymentService {
+func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService, expiringRepo ExpiringBalanceRepository, termsRepo PaymentTermsRepository, keys *APIKeyService, billing *BillingCacheService, repo UsageBillingRepository, gateway *OpenAIGatewayService) *PaymentService {
 	svc := NewPaymentService(entClient, registry, loadBalancer, redeemService, subscriptionSvc, configService, userRepo, groupRepo, affiliateService)
 	svc.SetNotificationEmailService(notificationEmailService)
 	svc.SetExpiringBalanceRepo(expiringRepo)
 	svc.SetPaymentTermsRepo(termsRepo)
+	svc.Marketing = &MarketingService{BenefitStore: billing.benefits, keys: keys, billing: billing, repo: repo, gateway: gateway}
 	return svc
 }
 

@@ -97,6 +97,14 @@ func TestRefundPendingKeepsBalanceDeductedUntilGatewaySettles(t *testing.T) {
 			_, _, err = svc.PrepareRefund(ctx, order.ID, 0, "again", true, true)
 			require.Equal(t, "INVALID_STATUS", infraerrors.Reason(err))
 
+			prov.queryStatus = "indeterminate"
+			_, err = svc.QueryAndFinalizeRefund(ctx, order.ID)
+			require.ErrorIs(t, err, errUnknownRefundStatus)
+			reloaded, err = client.PaymentOrder.Get(ctx, order.ID)
+			require.NoError(t, err)
+			require.Equal(t, OrderStatusRefundPending, reloaded.Status)
+			require.Zero(t, wallet.restoreCalls)
+			prov.queryStatus = tc.queryStatus
 			result, err = svc.QueryAndFinalizeRefund(ctx, order.ID)
 			require.NoError(t, err)
 			require.Equal(t, tc.queryStatus == payment.ProviderStatusSuccess, result.Success)

@@ -81,6 +81,10 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 	if k == nil {
 		return nil
 	}
+	mode := k.BenefitMode
+	if mode == "" {
+		mode = "auto"
+	}
 	out := &APIKey{
 		ID:                 k.ID,
 		UserID:             k.UserID,
@@ -92,6 +96,7 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 		IPBlacklist:        k.IPBlacklist,
 		LastUsedAt:         k.LastUsedAt,
 		LastUsedIP:         k.LastUsedIP,
+		BenefitMode:        mode,
 		Quota:              k.Quota,
 		QuotaUsed:          k.QuotaUsed,
 		ExpiresAt:          k.ExpiresAt,

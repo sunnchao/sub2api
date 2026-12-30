@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -404,9 +405,11 @@ func formatGatewayRefundAmount(amount float64, order *dbent.PaymentOrder) string
 	return payment.FormatAmountForCurrency(amount, PaymentOrderCurrency(order))
 }
 
+var errUnknownRefundStatus = errors.New("payment refund status unconfirmed")
+
 func validateRefundProviderResponse(resp *payment.RefundResponse) error {
 	if resp == nil {
-		return fmt.Errorf("payment refund response missing")
+		return fmt.Errorf("%w: payment refund response missing", errUnknownRefundStatus)
 	}
 	status := strings.TrimSpace(resp.Status)
 	switch status {
@@ -415,7 +418,7 @@ func validateRefundProviderResponse(resp *payment.RefundResponse) error {
 	case payment.ProviderStatusFailed:
 		return fmt.Errorf("payment refund failed: status %s", status)
 	default:
-		return fmt.Errorf("payment refund returned unknown status: %s", status)
+		return fmt.Errorf("%w: payment refund returned unknown status: %s", errUnknownRefundStatus, status)
 	}
 }
 
@@ -480,6 +483,10 @@ func (s *PaymentService) QueryAndFinalizeRefund(ctx context.Context, oid int64) 
 		}
 	}
 	if err := validateRefundProviderResponse(resp); err != nil {
+		if errors.Is(err, errUnknownRefundStatus) {
+			// A query with no definitive result must leave both holds in place.
+			return nil, err
+		}
 		return s.finalizeRefundFailed(ctx, plan, err)
 	}
 	switch strings.TrimSpace(resp.Status) {
@@ -641,6 +648,11 @@ func (s *PaymentService) finalizeRefundFailedTx(ctx context.Context, p *RefundPl
 			return err, nil
 		}
 	}
+	if rollbackErr == nil && s.Marketing != nil {
+		if _, err := tx.Client().ExecContext(txCtx, "UPDATE marketing_order_events SET frozen=false WHERE order_id=$1 AND state<>'review' AND refund_cents=0", p.OrderID); err != nil {
+			return nil, err
+		}
+	}
 	if rollbackErr != nil {
 		if err := createPaymentAuditLogTx(txCtx, tx.Client(), p.OrderID, "REFUND_ROLLBACK_FAILED", map[string]any{
 			"gatewayError":    psErrMsg(gErr),
@@ -756,8 +768,25 @@ func (s *PaymentService) getRefundProvider(ctx context.Context, o *dbent.Payment
 }
 
 func (s *PaymentService) handleGwFail(ctx context.Context, p *RefundPlan, gErr error) (*RefundResult, error) {
+	var networkError net.Error
+	uncertain := errors.Is(gErr, errUnknownRefundStatus) || errors.As(gErr, &networkError) || errors.Is(gErr, context.Canceled)
+	if s.Marketing != nil && uncertain {
+		// The payment request may have outlived the HTTP client. Persist the
+		// review hold before restoring the order's original status.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		if _, err := s.Marketing.db.ExecContext(ctx, "UPDATE marketing_order_events SET state='review',frozen=true,detail='unconfirmed refund' WHERE order_id=$1", p.OrderID); err != nil {
+			return nil, err
+		}
+	}
 	if s.RollbackRefund(ctx, p, gErr) {
 		s.restoreStatus(ctx, p)
+		if s.Marketing != nil && !uncertain && p.Order.Status == OrderStatusRefundRequested {
+			if _, err := s.Marketing.db.ExecContext(ctx, "UPDATE marketing_order_events SET frozen=false WHERE order_id=$1 AND state<>'review' AND refund_cents=0", p.OrderID); err != nil {
+				return nil, err
+			}
+		}
 		s.writeAuditLog(ctx, p.OrderID, "REFUND_GATEWAY_FAILED", "admin", map[string]any{"detail": psErrMsg(gErr)})
 		return &RefundResult{Success: false, Warning: "gateway failed: " + psErrMsg(gErr) + ", rolled back"}, nil
 	}

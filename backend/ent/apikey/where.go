@@ -90,6 +90,11 @@ func GroupID(v int64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldGroupID, v))
 }
 
+// BenefitMode applies equality check predicate on the "benefit_mode" field. It's identical to BenefitModeEQ.
+func BenefitMode(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldBenefitMode, v))
+}
+
 // Status applies equality check predicate on the "status" field. It's identical to StatusEQ.
 func Status(v string) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldStatus, v))
@@ -468,6 +473,71 @@ func GroupIDIsNil() predicate.APIKey {
 // GroupIDNotNil applies the NotNil predicate on the "group_id" field.
 func GroupIDNotNil() predicate.APIKey {
 	return predicate.APIKey(sql.FieldNotNull(FieldGroupID))
+}
+
+// BenefitModeEQ applies the EQ predicate on the "benefit_mode" field.
+func BenefitModeEQ(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldBenefitMode, v))
+}
+
+// BenefitModeNEQ applies the NEQ predicate on the "benefit_mode" field.
+func BenefitModeNEQ(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldBenefitMode, v))
+}
+
+// BenefitModeIn applies the In predicate on the "benefit_mode" field.
+func BenefitModeIn(vs ...string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldIn(FieldBenefitMode, vs...))
+}
+
+// BenefitModeNotIn applies the NotIn predicate on the "benefit_mode" field.
+func BenefitModeNotIn(vs ...string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotIn(FieldBenefitMode, vs...))
+}
+
+// BenefitModeGT applies the GT predicate on the "benefit_mode" field.
+func BenefitModeGT(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGT(FieldBenefitMode, v))
+}
+
+// BenefitModeGTE applies the GTE predicate on the "benefit_mode" field.
+func BenefitModeGTE(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGTE(FieldBenefitMode, v))
+}
+
+// BenefitModeLT applies the LT predicate on the "benefit_mode" field.
+func BenefitModeLT(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLT(FieldBenefitMode, v))
+}
+
+// BenefitModeLTE applies the LTE predicate on the "benefit_mode" field.
+func BenefitModeLTE(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLTE(FieldBenefitMode, v))
+}
+
+// BenefitModeContains applies the Contains predicate on the "benefit_mode" field.
+func BenefitModeContains(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldContains(FieldBenefitMode, v))
+}
+
+// BenefitModeHasPrefix applies the HasPrefix predicate on the "benefit_mode" field.
+func BenefitModeHasPrefix(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldHasPrefix(FieldBenefitMode, v))
+}
+
+// BenefitModeHasSuffix applies the HasSuffix predicate on the "benefit_mode" field.
+func BenefitModeHasSuffix(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldHasSuffix(FieldBenefitMode, v))
+}
+
+// BenefitModeEqualFold applies the EqualFold predicate on the "benefit_mode" field.
+func BenefitModeEqualFold(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEqualFold(FieldBenefitMode, v))
+}
+
+// BenefitModeContainsFold applies the ContainsFold predicate on the "benefit_mode" field.
+func BenefitModeContainsFold(v string) predicate.APIKey {
+	return predicate.APIKey(sql.FieldContainsFold(FieldBenefitMode, v))
 }
 
 // StatusEQ applies the EQ predicate on the "status" field.

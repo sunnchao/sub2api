@@ -106,6 +106,9 @@ func validateUsageBillingBatch(cmds []*service.UsageBillingCommand) (int64, erro
 	var userID int64
 	seen := make(map[usageBillingRequestKey]struct{}, len(cmds))
 	for i, cmd := range cmds {
+		if cmd != nil && (cmd.Benefit != nil || cmd.BenefitOnly) {
+			return 0, service.ErrBenefitCharge
+		}
 		if cmd == nil {
 			return 0, errUsageBillingBatchNilCommand
 		}

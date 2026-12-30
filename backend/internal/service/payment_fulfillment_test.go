@@ -934,6 +934,42 @@ func TestExecuteBalanceFulfillmentRecoversAfterRedeemWithoutCreditingAgain(t *te
 	require.Equal(t, OrderStatusCompleted, reloaded.Status)
 }
 
+func TestCancelledBalanceOrderRecoversConfirmedPaymentOnce(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	ensurePaymentAuditOrderActionUniqueIndex(t, ctx, client)
+	order := createPaymentFulfillmentSubscriptionOrder(t, ctx, client, OrderStatusCancelled, time.Now())
+	order, err := client.PaymentOrder.UpdateOneID(order.ID).
+		SetOrderType(payment.OrderTypeBalance).
+		ClearPaidAt().SetPaymentTradeNo("").
+		ClearPlanID().ClearSubscriptionGroupID().ClearSubscriptionDays().Save(ctx)
+	require.NoError(t, err)
+	userRepo := &mockUserRepo{getByIDUser: &User{ID: order.UserID}}
+	credited := 0.0
+	userRepo.updateBalanceFn = func(_ context.Context, id int64, amount float64) error {
+		require.Equal(t, order.UserID, id)
+		credited += amount
+		return nil
+	}
+	codes := &paymentFulfillmentRedeemRepo{}
+	svc := &PaymentService{entClient: client, userRepo: userRepo,
+		redeemService: NewRedeemService(codes, userRepo, nil, &paymentFulfillmentRedeemCacheStub{}, nil, client, nil, nil)}
+	// The normal one-cent tolerance accepts this payment. Campaigns must
+	// see the confirmed amount rather than the original checkout price.
+	notice := &payment.PaymentNotification{TradeNo: "confirmed-after-cancel", OrderID: order.OutTradeNo,
+		Amount: order.PayAmount - 0.01, Status: payment.NotificationStatusSuccess}
+	for range 2 {
+		require.NoError(t, svc.HandlePaymentNotification(ctx, notice, payment.TypeAlipay))
+	}
+	saved, err := client.PaymentOrder.Get(ctx, order.ID)
+	require.NoError(t, err)
+	require.Equal(t, OrderStatusCompleted, saved.Status)
+	require.Equal(t, notice.TradeNo, saved.PaymentTradeNo)
+	require.InDelta(t, notice.Amount, saved.PayAmount, 1e-8)
+	require.InDelta(t, order.Amount, credited, 1e-8)
+	require.Len(t, codes.useCalls, 1)
+}
+
 func TestDuplicatePaymentNotificationDoesNotReprocessCompletedBalanceOrder(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)

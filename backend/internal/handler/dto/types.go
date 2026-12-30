@@ -62,6 +62,7 @@ type AdminUser struct {
 }
 
 type APIKey struct {
+	BenefitMode string     `json:"benefit_mode"`
 	ID          int64      `json:"id"`
 	UserID      int64      `json:"user_id"`
 	Key         string     `json:"key"`

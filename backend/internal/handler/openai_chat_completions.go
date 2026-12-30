@@ -141,6 +141,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		defer userReleaseFunc()
 	}
 
+	c.Request = c.Request.WithContext(h.billingCacheService.WithChatBenefits(c.Request.Context(), apiKey, subscription, clientRequestedModel(c, reqModel)))
 	if err := h.billingCacheService.CheckBillingEligibility(c.Request.Context(), apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
 		reqLog.Info("openai_chat_completions.billing_eligibility_check_failed", zap.Error(err))
 		status, code, message, retryAfter := billingErrorDetails(c, err)
@@ -421,6 +422,13 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			})
 		}
 		if err != nil {
+			if service.BenefitDispatched(c.Request.Context()) {
+				middleware2.SetGroupRetryDecision(c, middleware2.GroupRetryStop)
+				if isUpstreamFailoverError(err) {
+					h.handleStreamingAwareError(c, http.StatusBadGateway, "benefit_review", "Upstream usage pending verification", streamStarted)
+					return
+				}
+			}
 			if result != nil && result.ImageCount > 0 {
 				reqLog.Warn("openai_chat_completions.forward_partial_error_with_image_result",
 					zap.Int64("account_id", account.ID),

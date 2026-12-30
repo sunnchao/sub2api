@@ -769,6 +769,7 @@ export interface CompositeRouteDecision {
 }
 
 export interface ApiKey {
+  benefit_mode?: 'auto' | 'benefit_only'
   id: number
   user_id: number
   key: string
@@ -803,6 +804,7 @@ export interface ApiKey {
 }
 
 export interface CreateApiKeyRequest {
+  benefit_mode?: 'auto' | 'benefit_only'
   name: string
   group_id?: number | null
   group_ids?: number[]

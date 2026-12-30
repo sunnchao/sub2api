@@ -32,6 +32,7 @@
             {{ t('payment.result.processingHint') }}
           </p>
         </div>
+        <BenefitPanel v-if="authStore.isAuthenticated && hasOrderId(order) && order.order_type === 'balance'" kind="order" :order-id="order.id" />
         <!-- Order Info -->
         <div v-if="order" class="rounded-xl bg-white p-5 shadow-sm dark:bg-dark-800">
           <div class="space-y-3 text-sm">
@@ -101,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import BenefitPanel from '@/components/user/BenefitPanel.vue'
 import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'

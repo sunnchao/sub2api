@@ -66,9 +66,11 @@ export async function create(
   quota?: number,
   expiresInDays?: number,
   rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
-  groupIds?: number[]
+  groupIds?: number[],
+  benefitMode?: 'auto' | 'benefit_only'
 ): Promise<ApiKey> {
   const payload: CreateApiKeyRequest = { name }
+  if (benefitMode) payload.benefit_mode = benefitMode
   if (groupIds && groupIds.length > 0) {
     payload.group_ids = groupIds
     payload.group_id = groupIds[0]

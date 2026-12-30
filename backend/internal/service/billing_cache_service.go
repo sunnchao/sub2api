@@ -111,6 +111,7 @@ type subscriptionCacheInvalidationPubSub interface {
 // BillingCacheService 计费缓存服务
 // 负责余额和订阅数据的缓存管理，提供高性能的计费资格检查
 type BillingCacheService struct {
+	benefits              *BenefitStore
 	cache                 BillingCache
 	userRepo              UserRepository
 	subRepo               UserSubscriptionRepository
@@ -853,12 +854,17 @@ func (s *BillingCacheService) CheckBillingEligibility(ctx context.Context, user 
 	// 判断计费模式（subscription 组或绑定了激活订阅的 standard 组均走订阅计费）
 	isSubscriptionMode := IsSubscriptionBillingActive(group, subscription)
 
+	if apiKey.BenefitOnly() && !RequireFullBenefit(ctx) {
+		return ErrBillingServiceUnavailable
+	}
 	if isSubscriptionMode {
 		if err := s.checkSubscriptionEligibility(ctx, user.ID, group, subscription); err != nil {
 			return err
 		}
-	} else {
-		if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
+	} else if !RequireFullBenefit(ctx) {
+		if group != nil && group.IsSubscriptionType() && admission(ctx) != nil {
+			admission(ctx).requireFull = true
+		} else if err := s.checkBalanceEligibility(ctx, user.ID); err != nil && !TryFullBenefit(ctx, err) {
 			return err
 		}
 	}

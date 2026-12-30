@@ -103,6 +103,13 @@ func expandGroupCandidates(
 		}
 	}
 
+	hasBenefit := service.HasBenefitGroup(ctx, group.ID)
+	if (hasBenefit || apiKey.BenefitOnly()) && subLookupErr != nil {
+		return nil, nil, &multiGroupAuthError{Status: http.StatusServiceUnavailable, Code: "BENEFIT_UNAVAILABLE", Message: "Subscription eligibility unavailable"}
+	}
+	if apiKey.BenefitOnly() && !hasBenefit {
+		return nil, activeSubs, &multiGroupAuthError{Status: 429, Code: "BENEFIT_BUDGET", Message: "No usable token pack in this group"}
+	}
 	if simpleMode || skipBilling {
 		cand := GroupCandidate{Group: group}
 		if !simpleMode && !billingInfoRequest && len(activeSubs) > 0 {
@@ -158,6 +165,9 @@ func expandGroupCandidates(
 		}
 	}
 
+	if hasBenefit && (!group.IsSubscriptionType() || len(activeSubs) > 0) && (apiKey.BenefitOnly() || len(candidates) == 0) {
+		return []GroupCandidate{{Group: group}}, activeSubs, nil
+	}
 	if group.IsSubscriptionType() {
 		if subscriptionService == nil {
 			// Legacy fallback when subscriptionService is not injected.

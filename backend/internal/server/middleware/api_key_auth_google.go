@@ -92,6 +92,10 @@ func apiKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 		// user/group/platform。
 		SetOpsFallbackAPIKey(c, apiKey)
 
+		if apiKey.BenefitOnly() {
+			abortWithGoogleError(c, 403, "Unsupported benefit protocol")
+			return
+		}
 		// disabled / 未知状态 → 无条件拦截（expired 和 quota_exhausted 留给计费阶段，
 		// 与主中间件 api_key_auth.go 保持一致）。
 		if !apiKey.IsActive() &&

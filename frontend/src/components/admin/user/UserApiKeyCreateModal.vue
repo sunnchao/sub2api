@@ -29,6 +29,10 @@
           :placeholder="t('keys.namePlaceholder')"
           data-test="admin-key-name-input"
         />
+        <label class="mt-3 flex items-center gap-2 text-sm">
+          <input v-model="formData.dedicated" type="checkbox" class="rounded" />{{ t('benefit.dedicated') }}
+        </label>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t(formData.dedicated ? 'benefit.onlyHint' : 'benefit.autoHint') }}</p>
       </div>
 
       <!-- Provider filter -->
@@ -637,6 +641,7 @@ const formatDateTimeLocal = (isoDate: string): string => {
 
 const defaultFormData = () => ({
   name: '',
+  dedicated: false,
   group_ids: [] as number[],
   use_custom_key: false,
   custom_key: '',
@@ -950,7 +955,8 @@ const handleSubmit = async () => {
   }
 
   const payload: AdminCreateUserApiKeyRequest = {
-    name: trimmedName
+    name: trimmedName,
+    ...(formData.value.dedicated ? { benefit_mode: 'benefit_only' } : {})
   }
 
   if (formData.value.group_ids.length > 0) {

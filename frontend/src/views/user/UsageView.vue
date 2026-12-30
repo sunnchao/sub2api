@@ -190,6 +190,7 @@
       </div>
 
       <template v-if="activeTab === 'usage'">
+        <BenefitPanel kind="usage" />
         <UsageTable
           :data="usageLogs"
           :loading="loading"
@@ -232,6 +233,7 @@
 </template>
 
 <script setup lang="ts">
+import BenefitPanel from '@/components/user/BenefitPanel.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'

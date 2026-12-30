@@ -61,6 +61,20 @@ func RegisterPaymentRoutes(
 		}
 	}
 
+	authenticated.POST("/benefits/preview", paymentHandler.PreviewBenefits)
+	benefits := v1.Group("/benefits", gin.HandlerFunc(jwtAuth), middleware.BackendModeUserGuard(settingService), panelRateLimiter.Global())
+	benefits.GET("", paymentHandler.MarketingList("packs", false))
+	for _, kind := range []string{"orders", "grants", "ledger", "usage", "summary"} {
+		benefits.GET("/"+kind, paymentHandler.MarketingList(kind, false))
+	}
+	benefits.POST("/grants/:id/choose", paymentHandler.ChooseBenefit)
+	marketing := v1.Group("/admin/marketing", gin.HandlerFunc(adminAuth), panelRateLimiter.Global(), gin.HandlerFunc(auditLog), middleware.AdminComplianceGuard(settingService))
+	for _, kind := range []string{"campaigns", "templates", "grants", "packs", "stats", "audit", "exceptions"} {
+		marketing.GET("/"+kind, paymentHandler.MarketingList(kind, true))
+	}
+	for _, action := range []string{"campaigns", "templates", "simulate", "refund-preview", "publish", "pause", "end", "retry", "verify", "resolve", "adjust", "freeze", "unfreeze", "revoke", "release", "meter", "resume"} {
+		marketing.POST("/"+action, paymentHandler.MarketingEdit(action))
+	}
 	// --- Public payment endpoints (no auth) ---
 	// Signed resume-token recovery is the preferred public lookup path.
 	// The legacy anonymous out_trade_no verify endpoint remains available as a

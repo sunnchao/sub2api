@@ -143,6 +143,7 @@ func (h *APIKeyHandler) applyResolvedCompositePlatforms(
 
 // CreateAPIKeyRequest represents the create API key request payload
 type CreateAPIKeyRequest struct {
+	BenefitMode   string   `json:"benefit_mode"`
 	Name          string   `json:"name" binding:"required"`
 	GroupID       *int64   `json:"group_id"`        // nullable
 	GroupIDs      []int64  `json:"group_ids"`       // 有序多分组 ID 列表
@@ -312,6 +313,7 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 	}
 
 	svcReq := service.CreateAPIKeyRequest{
+		BenefitMode:   req.BenefitMode,
 		Name:          req.Name,
 		GroupID:       req.GroupID,
 		GroupIDs:      req.GroupIDs,

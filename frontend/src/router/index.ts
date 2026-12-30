@@ -215,6 +215,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/benefits',
+    name: 'Benefits',
+    component: () => import('@/views/user/BenefitsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'My benefits', titleKey: 'benefit.title' }
+  },
+  {
+    path: '/admin/marketing',
+    name: 'AdminMarketing',
+    component: () => import('@/views/admin/MarketingView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Marketing', titleKey: 'benefit.admin' }
+  },
+  {
     path: '/keys',
     name: 'Keys',
     component: () => import('@/views/user/KeysView.vue'),

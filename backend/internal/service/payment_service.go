@@ -69,6 +69,8 @@ func generateRandomString(n int) string {
 }
 
 type CreateOrderRequest struct {
+	BenefitRevision      string `json:"benefit_revision"`
+	ExpectedPayCents     int64  `json:"expected_pay_cents"`
 	UserID               int64
 	Amount               float64
 	PaymentType          string
@@ -187,6 +189,7 @@ type TopUsersByCurrency map[string][]TopUserStat
 // --- Service ---
 
 type PaymentService struct {
+	Marketing                *MarketingService
 	providerMu               sync.Mutex
 	providersLoaded          bool
 	entClient                *dbent.Client

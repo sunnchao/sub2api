@@ -69,6 +69,7 @@ export interface MethodLimitsResponse {
 
 /** Response from /payment/checkout-info API — single call for the payment page */
 export interface CheckoutInfoResponse {
+  has_benefits?: boolean
   methods: Record<string, MethodLimit>
   global_min: number
   global_max: number
@@ -226,6 +227,8 @@ export interface ProviderInstance {
 // ==================== Request / Response ====================
 
 export interface CreateOrderRequest {
+  benefit_revision?: string
+  expected_pay_cents?: number
   amount: number
   payment_type: string
   order_type: string

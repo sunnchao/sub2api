@@ -99,6 +99,20 @@ func (_c *APIKeyCreate) SetNillableGroupID(v *int64) *APIKeyCreate {
 	return _c
 }
 
+// SetBenefitMode sets the "benefit_mode" field.
+func (_c *APIKeyCreate) SetBenefitMode(v string) *APIKeyCreate {
+	_c.mutation.SetBenefitMode(v)
+	return _c
+}
+
+// SetNillableBenefitMode sets the "benefit_mode" field if the given value is not nil.
+func (_c *APIKeyCreate) SetNillableBenefitMode(v *string) *APIKeyCreate {
+	if v != nil {
+		_c.SetBenefitMode(*v)
+	}
+	return _c
+}
+
 // SetStatus sets the "status" field.
 func (_c *APIKeyCreate) SetStatus(v string) *APIKeyCreate {
 	_c.mutation.SetStatus(v)
@@ -383,6 +397,10 @@ func (_c *APIKeyCreate) defaults() error {
 		v := apikey.DefaultUpdatedAt()
 		_c.mutation.SetUpdatedAt(v)
 	}
+	if _, ok := _c.mutation.BenefitMode(); !ok {
+		v := apikey.DefaultBenefitMode
+		_c.mutation.SetBenefitMode(v)
+	}
 	if _, ok := _c.mutation.Status(); !ok {
 		v := apikey.DefaultStatus
 		_c.mutation.SetStatus(v)
@@ -448,6 +466,9 @@ func (_c *APIKeyCreate) check() error {
 		if err := apikey.NameValidator(v); err != nil {
 			return &ValidationError{Name: "name", err: fmt.Errorf(`ent: validator failed for field "APIKey.name": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.BenefitMode(); !ok {
+		return &ValidationError{Name: "benefit_mode", err: errors.New(`ent: missing required field "APIKey.benefit_mode"`)}
 	}
 	if _, ok := _c.mutation.Status(); !ok {
 		return &ValidationError{Name: "status", err: errors.New(`ent: missing required field "APIKey.status"`)}
@@ -530,6 +551,10 @@ func (_c *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Name(); ok {
 		_spec.SetField(apikey.FieldName, field.TypeString, value)
 		_node.Name = value
+	}
+	if value, ok := _c.mutation.BenefitMode(); ok {
+		_spec.SetField(apikey.FieldBenefitMode, field.TypeString, value)
+		_node.BenefitMode = value
 	}
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(apikey.FieldStatus, field.TypeString, value)
@@ -1076,6 +1101,9 @@ func (u *APIKeyUpsertOne) UpdateNewValues() *APIKeyUpsertOne {
 	u.create.conflict = append(u.create.conflict, sql.ResolveWith(func(s *sql.UpdateSet) {
 		if _, exists := u.create.mutation.CreatedAt(); exists {
 			s.SetIgnore(apikey.FieldCreatedAt)
+		}
+		if _, exists := u.create.mutation.BenefitMode(); exists {
+			s.SetIgnore(apikey.FieldBenefitMode)
 		}
 	}))
 	return u
@@ -1713,6 +1741,9 @@ func (u *APIKeyUpsertBulk) UpdateNewValues() *APIKeyUpsertBulk {
 		for _, b := range u.create.builders {
 			if _, exists := b.mutation.CreatedAt(); exists {
 				s.SetIgnore(apikey.FieldCreatedAt)
+			}
+			if _, exists := b.mutation.BenefitMode(); exists {
+				s.SetIgnore(apikey.FieldBenefitMode)
 			}
 		}
 	}))

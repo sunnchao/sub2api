@@ -225,6 +225,7 @@ type APIKeyAuthCacheInvalidator interface {
 
 // CreateAPIKeyRequest 创建API Key请求
 type CreateAPIKeyRequest struct {
+	BenefitMode string   `json:"benefit_mode"`
 	Name        string   `json:"name"`
 	GroupID     *int64   `json:"group_id"`
 	GroupIDs    []int64  `json:"group_ids"`
@@ -301,6 +302,7 @@ type RateLimitCacheInvalidator interface {
 }
 
 type APIKeyService struct {
+	benefits                  *BenefitStore
 	apiKeyRepo                APIKeyRepository
 	userRepo                  UserRepository
 	groupRepo                 GroupRepository
@@ -561,6 +563,12 @@ func (s *APIKeyService) validateOrderedAPIKeyGroups(ctx context.Context, user *U
 
 // Create 创建API Key
 func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIKeyRequest) (*APIKey, error) {
+	if req.BenefitMode == "" {
+		req.BenefitMode = "auto"
+	}
+	if req.BenefitMode != "auto" && req.BenefitMode != "benefit_only" {
+		return nil, invalidBenefit("unknown key mode")
+	}
 	if err := validateCreateAPIKeyRequest(req); err != nil {
 		return nil, err
 	}
@@ -657,6 +665,7 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		Status:      StatusActive,
 		IPWhitelist: req.IPWhitelist,
 		IPBlacklist: req.IPBlacklist,
+		BenefitMode: req.BenefitMode,
 		Quota:       req.Quota,
 		QuotaUsed:   0,
 		RateLimit5h: req.RateLimit5h,

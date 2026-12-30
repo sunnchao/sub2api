@@ -25,6 +25,8 @@ vi.mock('@/api/payment', () => ({
   },
 }))
 
+vi.mock('@/api/benefits', () => ({ previewBenefits: vi.fn() }))
+
 const AmountInputStub = {
   props: ['modelValue'],
   emits: ['update:modelValue'],
@@ -140,6 +142,51 @@ describe('PaymentView pre-purchase recharge terms confirmation', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     Object.keys(routeQuery).forEach((k) => delete routeQuery[k])
+  })
+
+  it('waits for the active reward quote and pins the confirmed paid cents', async () => {
+    setupStores()
+    const { paymentAPI } = await import('@/api/payment')
+    const { previewBenefits } = await import('@/api/benefits')
+    vi.mocked(paymentAPI.getCheckoutInfo).mockResolvedValue({
+      data: { ...baseCheckoutData, has_benefits: true, recharge_fee_rate: 2 },
+    } as never)
+    const quote = {
+      revision: 'version-1',
+      currency: 'CNY', paid: 10200, credited: 100, campaign: 'Local', gap: 800,
+      limited: true, restricted: false, mode: 'shared', choose_days: 7,
+      tier: { cents: 10000, rewards: [{ name: 'Shared reward', tokens: 5000, days: 30, routes: [] }] },
+    }
+    vi.mocked(previewBenefits)
+      .mockResolvedValueOnce(quote)
+      .mockResolvedValueOnce({ ...quote, revision: 'version-2', campaign: 'Updated campaign' })
+    const create = vi.spyOn(usePaymentStore(), 'createOrder')
+      .mockRejectedValueOnce({ reason: 'QUOTE_CHANGED' })
+      .mockRejectedValueOnce(new Error('local'))
+    const wrapper = mountPaymentView()
+    await flushPromises()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await wrapper.get('[data-testid="set-amount-100"]').trigger('click')
+      const pay = wrapper.findAll('button').find((b) => b.text().includes('确认支付'))!
+      expect(pay.attributes('disabled')).toBeDefined()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(previewBenefits).toHaveBeenCalledWith(100, 'alipay')
+      expect(wrapper.text()).toContain('Shared reward')
+      expect(wrapper.text()).toContain('¥8.00')
+      await pay.trigger('click')
+      await flushPromises()
+      expect(create.mock.calls[0][0]).toMatchObject({ expected_pay_cents: 10200, benefit_revision: 'version-1' })
+      expect(pay.attributes('disabled')).toBeDefined()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(wrapper.text()).toContain('Updated campaign')
+      expect(create).toHaveBeenCalledTimes(1)
+      await pay.trigger('click')
+      expect(create.mock.calls[1][0]).toMatchObject({ expected_pay_cents: 10200, benefit_revision: 'version-2' })
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('hides terms entry and leaves submit enabled when recharge_terms_required is false', async () => {

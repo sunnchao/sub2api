@@ -18,6 +18,7 @@ import (
 
 // AdminCreateUserAPIKeyRequest represents the request to create an API key for a specified user.
 type AdminCreateUserAPIKeyRequest struct {
+	BenefitMode   string   `json:"benefit_mode" binding:"omitempty,oneof=auto benefit_only"`
 	Name          string   `json:"name" binding:"required"`
 	GroupID       *int64   `json:"group_id"`
 	GroupIDs      []int64  `json:"group_ids"`
@@ -137,6 +138,7 @@ func (h *AdminAPIKeyHandler) CreateForUser(c *gin.Context) {
 	}
 
 	input := service.AdminCreateAPIKeyInput{
+		BenefitMode:   req.BenefitMode,
 		Name:          req.Name,
 		GroupID:       req.GroupID,
 		GroupIDs:      req.GroupIDs,

@@ -17,6 +17,7 @@
       <!-- Table -->
       <OrderTable :orders="orders" :loading="loading">
         <template #actions="{ row }">
+          <BenefitPanel v-if="row.order_type === 'balance' && row.status !== 'PENDING'" kind="order" :order-id="row.id" />
           <div class="flex items-center gap-2">
             <button v-if="row.status === 'PENDING'" @click="handleCancel(row.id)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20">
               <Icon name="x" size="sm" />
@@ -81,6 +82,7 @@
 </template>
 
 <script setup lang="ts">
+import BenefitPanel from '@/components/user/BenefitPanel.vue'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'

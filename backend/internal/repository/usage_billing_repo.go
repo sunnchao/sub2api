@@ -55,6 +55,9 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		return nil, errors.New("usage billing repository db is nil")
 	}
 
+	if cmd.BenefitOnly && (cmd.Benefit == nil || cmd.SubscriptionCost != 0 || cmd.BalanceCost != 0) {
+		return nil, service.ErrBenefitCharge
+	}
 	ctx = r.withDialect(ctx)
 	cmd.Normalize()
 	if cmd.RequestID == "" {
@@ -79,6 +82,21 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		return &service.UsageBillingApplyResult{Applied: false}, nil
 	}
 
+	if cmd.Benefit != nil {
+		if err = service.SettleBenefit(ctx, tx, cmd); err != nil {
+			return nil, err
+		}
+		created, logErr := (&usageLogRepository{}).createSingle(ctx, tx, cmd.Benefit.Log)
+		if logErr != nil {
+			return nil, logErr
+		}
+		if !created {
+			return nil, service.ErrBenefitCharge
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE usage_logs SET benefit_settled=true WHERE id=$1", cmd.Benefit.Log.ID); err != nil {
+			return nil, err
+		}
+	}
 	result := &service.UsageBillingApplyResult{Applied: true}
 	if err := r.applyUsageBillingEffects(ctx, tx, cmd, result); err != nil {
 		return nil, err

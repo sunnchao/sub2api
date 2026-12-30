@@ -278,6 +278,19 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			isAsyncImageTaskRead(c.Request.Method, c.Request.URL.Path) ||
 			isStagedFileDelete(c.Request.Method, c.Request.URL.Path)
 
+		chat := c.Request.Method == http.MethodPost && (c.FullPath() == "/v1/chat/completions" || c.FullPath() == "/chat/completions")
+		if apiKey.BenefitOnly() && (!chat || cfg.RunMode == config.RunModeSimple || apiKey.GroupID == nil) {
+			AbortWithError(c, 403, "BENEFIT_SCOPE", "Benefit keys require an eligible Chat Completions route")
+			return
+		}
+		if chat && cfg.RunMode != config.RunModeSimple {
+			benefitCtx, err := apiKeyService.WithBenefitGroups(c.Request.Context(), apiKey)
+			if err != nil {
+				AbortWithError(c, 503, "BENEFIT_UNAVAILABLE", "Benefit service unavailable")
+				return
+			}
+			c.Request = c.Request.WithContext(benefitCtx)
+		}
 		if apiKey.HasMultipleGroups() {
 			c.Request = c.Request.WithContext(withAPIKeyAuthBalanceLookup(c.Request.Context(), balanceReader))
 			handleMultiGroupAuth(c, apiKeyService, subscriptionService, cfg, apiKey, skipBilling, billingInfoRequest)

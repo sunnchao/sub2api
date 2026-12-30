@@ -242,6 +242,44 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	// the outbound request (for example GLM xhigh is forwarded as max).
 	reasoningEffort := extractOpenAIReasoningEffortFromBody(upstreamBody, upstreamModel, billingModel, originalModel)
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, upstreamBody, upstreamModel)
+	upstreamBody = finalCCUpstreamBody(account, upstreamBody)
+	a := admission(ctx)
+	priced := false
+	if a != nil && verifiedBenefitAccount(account) {
+		for _, candidate := range []string{billingModel, upstreamModel} {
+			if price := s.resolveOpenAIChannelPricing(ctx, candidate, a.key); price != nil {
+				priced = price.Mode == BillingModeToken || price.Mode == ""
+				break
+			}
+			if s.billingService != nil && s.billingService.HasIdentifiedTokenPricing(candidate) {
+				priced = true
+				break
+			}
+		}
+		if !priced && a.requireFull {
+			writeChatCompletionsError(c, 403, "benefit_scope", "Verified token pricing required")
+			return nil, errBenefitScope
+		}
+	}
+	reservation, resErr := a.reserve(ctx, account, upstreamModel, upstreamBody, priced)
+	if resErr != nil {
+		status, msg := 503, "Benefit service unavailable"
+		if errors.Is(resErr, errBenefitScope) {
+			status, msg = 403, resErr.Error()
+		} else if errors.Is(resErr, errBenefitBudget) {
+			status, msg = 429, resErr.Error()
+		}
+		writeChatCompletionsError(c, status, "benefit_admission", msg)
+		return nil, resErr
+	}
+	if reservation != nil {
+		a.dispatched = true
+		defer func() {
+			if reservation != nil {
+				a.store.review(reservation.Request)
+			}
+		}()
+	}
 	resp, err := s.sendCCUpstreamRequest(ctx, c, account, targetURL, upstreamBody, clientStream, token, customUA, grokCacheIdentity)
 	if err != nil {
 		return nil, err
@@ -303,6 +341,14 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 		result, forwardErr = s.bufferRawChatCompletions(c, resp, account, responseModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
 	}
 	if result != nil {
+		if reservation != nil {
+			result.Benefit = reservation
+			if !result.benefitMetered || forwardErr != nil {
+				result.benefitMetered = false
+			} else {
+				reservation = nil
+			}
+		}
 		result.Model = originalModel
 		addOpenAIUsage(&result.Usage, bridgeUsage)
 		result.UpstreamEndpoint = grokChatRawEndpoint
@@ -348,6 +394,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	writeStreamHeaders := s.newStreamHeaderWriter(c, resp.Header)
 
 	var usage OpenAIUsage
+	var metered, matchedModel, mismatchedModel bool
 	var firstTokenMs *int
 	clientDisconnected := false
 	clientOutputStarted := false
@@ -412,8 +459,16 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				observer.ObserveOpenAI([]byte(payload), strings.TrimSpace(gjson.Get(payload, "type").String()))
 				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, []byte(payload), requestID)
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
+				if model := gjson.Get(payload, "model").String(); model != "" {
+					matchedModel = matchedModel || model == upstreamModel
+					mismatchedModel = mismatchedModel || model != upstreamModel
+				}
+				// Only the final data frame can attest the total. A later
+				// delta without usage invalidates earlier cumulative counts.
+				metered = false
 				if u := extractCCStreamUsage(payload); u != nil {
 					usage = *u
+					metered = validBenefitUsage(gjson.Get(payload, "usage"), usage)
 				}
 				if firstTokenMs == nil && !usageOnlyChunk {
 					elapsed := int(time.Since(startTime).Milliseconds())
@@ -479,6 +534,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			RequestID:                     requestID,
 			UpstreamHeaders:               resp.Header,
 			Usage:                         usage,
+			benefitMetered:                metered && matchedModel && !mismatchedModel && (terminal.sawDone || terminal.sawFinishReason),
 			Model:                         originalModel,
 			BillingModel:                  billingModel,
 			UpstreamModel:                 upstreamModel,
@@ -625,10 +681,13 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, requestID)
 
 	var usage OpenAIUsage
+	var metered bool
 	if parsedUsage, ok := extractOpenAIUsageFromJSONBytes(respBody); ok {
 		usage = parsedUsage
+		metered = validBenefitUsage(gjson.GetBytes(respBody, "usage"), usage)
 	}
 	responseModel := gjson.GetBytes(respBody, "model").String()
+	metered = metered && responseModel == upstreamModel
 	if requiresBillableGrokChatUsage(account, billingModel, upstreamModel, responseModel) && !hasBillableGrokChatUsage(usage) {
 		upstreamRequestID := firstNonEmpty(requestID, resp.Header.Get("xai-request-id"))
 		return nil, newGrokMissingUsageFailoverError(c, account, upstreamRequestID)
@@ -651,6 +710,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		RequestID:                     requestID,
 		UpstreamHeaders:               resp.Header,
 		Usage:                         usage,
+		benefitMetered:                metered,
 		Model:                         originalModel,
 		BillingModel:                  billingModel,
 		UpstreamModel:                 upstreamModel,

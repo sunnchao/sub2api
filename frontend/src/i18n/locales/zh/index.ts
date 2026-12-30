@@ -1,3 +1,4 @@
+import benefit from './benefit'
 import adminAccessKeys from './adminAccessKeys'
 import mcp from './mcp'
 import landing from './landing'
@@ -11,6 +12,7 @@ import admin from './admin'
 import misc from './misc'
 
 export default {
+  benefit,
   adminAccessKeys,
   mcp,
   ...landing,

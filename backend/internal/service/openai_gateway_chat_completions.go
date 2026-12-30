@@ -110,6 +110,10 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	defaultMappedModel string,
 	compatPromptCacheTenantIsolated bool,
 ) (*OpenAIForwardResult, error) {
+	if RequireFullBenefit(ctx) && (!verifiedBenefitAccount(account) || !gjson.GetBytes(body, "messages").IsArray()) {
+		writeChatCompletionsError(c, 403, "benefit_scope", errBenefitScope.Error())
+		return nil, errBenefitScope
+	}
 	rememberOpenCodeInboundBody(c, body)
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
@@ -163,7 +167,12 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel) {
+	protocol := s.resolveUpstreamProtocolFor(ctx, account, inbound, routingModel)
+	if RequireFullBenefit(ctx) && protocol != APIProtocolChatCompletions {
+		writeChatCompletionsError(c, 403, "benefit_scope", errBenefitScope.Error())
+		return nil, errBenefitScope
+	}
+	switch protocol {
 	case APIProtocolAnthropic:
 		if convertResponsesShape {
 			return s.forwardResponsesViaNativeAnthropic(ctx, c, account, body, "")

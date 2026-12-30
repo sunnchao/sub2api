@@ -116,6 +116,7 @@
           </template>
 
           <template #cell-key="{ value, row }">
+            <span v-if="row.benefit_mode === 'benefit_only'" class="text-xs font-medium text-primary-600 dark:text-primary-400">{{ t('benefit.dedicated') }}</span>
             <div class="flex items-center gap-2">
               <code class="code text-xs">
                 {{ maskApiKey(value) }}
@@ -525,6 +526,13 @@
             :placeholder="t('keys.namePlaceholder')"
             data-tour="key-form-name"
           />
+        </div>
+
+        <div class="space-y-1 text-sm text-gray-700 dark:text-gray-300">
+          <label v-if="!showEditModal" class="flex items-center gap-2">
+            <input v-model="dedicated" type="checkbox" class="rounded" />{{ t('benefit.dedicated') }}
+          </label>
+          <p>{{ t((showEditModal ? selectedKey?.benefit_mode === 'benefit_only' : dedicated) ? 'benefit.onlyHint' : 'benefit.autoHint') }}</p>
         </div>
 
         <div data-tour="key-form-provider">
@@ -1609,6 +1617,7 @@ const filterStatus = ref('')
 const filterGroupId = ref<string | number>('')
 
 const showCreateModal = ref(false)
+const dedicated = ref(false)
 const showEditModal = ref(false)
 const showDeleteDialog = ref(false)
 const showResetQuotaDialog = ref(false)
@@ -2276,7 +2285,8 @@ const handleSubmit = async () => {
         quota,
         expiresInDays,
         rateLimitData,
-        [...formData.value.group_ids]
+        [...formData.value.group_ids],
+        dedicated.value ? 'benefit_only' : undefined
       )
       appStore.showSuccess(t('keys.keyCreatedSuccess'))
       // Only advance tour if active, on submit step, and creation succeeded
@@ -2317,6 +2327,7 @@ const handleDelete = async () => {
 
 const closeModals = () => {
   showCreateModal.value = false
+  dedicated.value = false
   showEditModal.value = false
   selectedKey.value = null
   selectedProviderFilter.value = 'all'
@@ -2471,6 +2482,10 @@ function formatResetTime(resetAt: string | null): string {
 }
 
 onMounted(() => {
+  if (new URLSearchParams(window.location.search).get('benefit') === '1') {
+    dedicated.value = true
+    showCreateModal.value = true
+  }
   loadSavedColumns()
   loadApiKeys()
   loadGroups()

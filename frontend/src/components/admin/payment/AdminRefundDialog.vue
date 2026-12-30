@@ -93,6 +93,13 @@
 
       <!-- Refund Amount -->
       <div>
+        <div v-if="impact" class="mb-3 space-y-1 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+          <div class="flex flex-wrap gap-3">
+            <span v-for="field in impactFields" :key="field">{{ t('benefit.' + field) }} {{ (impact[field] || 0).toLocaleString() }}</span>
+            <strong>{{ impact.review ? t('benefit.review') : t('benefit.revokeEstimate') + ' ' + impact.revoke.toLocaleString() }}</strong>
+          </div>
+          <p>{{ t('benefit.refund') }}</p>
+        </div>
         <label class="input-label">{{ t('payment.admin.refundAmount') }}</label>
         <div class="relative">
           <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">{{ creditedAmountSymbol }}</span>
@@ -164,7 +171,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { PaymentOrder } from '@/types/payment'
@@ -197,6 +204,25 @@ const form = reactive({
   deduct_balance: true,
   force: false,
 })
+
+const impactFields = ['used', 'held', 'pending'] as const
+type RefundImpact = { used?: number; held?: number; pending?: number; revoke: number; review: boolean }
+const impact = ref<RefundImpact>()
+watch([() => props.show, () => props.order?.id, () => form.amount], ([visible, id, amount], _, cleanup) => {
+  impact.value = undefined
+  if (!visible || !id || props.order?.order_type !== 'balance' || !amount) return
+  let stale = false
+  const timer = setTimeout(async () => {
+    try {
+      const { editMarketing } = await import('@/api/benefits')
+      const result = await editMarketing<RefundImpact>('refund-preview', { id, cents: Math.round(amount * 100) })
+      if (!stale) impact.value = result
+    } catch {
+      // Refund operators may lack marketing read permission.
+    }
+  }, 200)
+  cleanup(() => { stale = true; clearTimeout(timer) })
+}, { immediate: true })
 
 // In REFUND_REQUESTED / REFUND_PENDING status, refund_amount is requested/pending, not actually refunded.
 // Only PARTIALLY_REFUNDED / REFUNDED have real refund amounts.

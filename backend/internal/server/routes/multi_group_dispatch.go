@@ -723,6 +723,9 @@ func shouldRetryNextGroup(status int, body []byte, hasRemainingSub bool, reqCtxE
 	if status == http.StatusUnauthorized {
 		return false
 	}
+	if status == http.StatusServiceUnavailable && (bytes.Contains(body, []byte("benefit_admission")) || bytes.Contains(body, []byte("BENEFIT_UNAVAILABLE"))) {
+		return false
+	}
 	switch decision {
 	case middleware.GroupRetryStop:
 		return false
@@ -788,6 +791,9 @@ func shouldRetryNextGroup(status int, body []byte, hasRemainingSub bool, reqCtxE
 		return false
 
 	case http.StatusForbidden:
+		if bytes.Contains(body, []byte("benefit_scope")) || bytes.Contains(body, []byte("benefit_admission")) {
+			return true
+		}
 		if strings.Contains(msg, "insufficient account balance") || code == "insufficient_balance" {
 			return hasRemainingSub
 		}

@@ -101,6 +101,9 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 			return nil, err
 		}
 	}
+	if req.ExpectedPayCents > 0 && (selectedCurrency != "CNY" || req.ExpectedPayCents != int64(math.Round(payAmount*100))) {
+		return nil, infraerrors.Conflict("QUOTE_CHANGED", "Payment quote changed. Please confirm again.")
+	}
 	if err := validateSelectedCreateOrderAmountCurrency(payAmountStr, sel); err != nil {
 		return nil, err
 	}
@@ -162,6 +165,18 @@ func (s *PaymentService) validateSubOrder(ctx context.Context, req CreateOrderRe
 }
 
 func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderRequest, user *User, plan *dbent.SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount, feeRate, payAmount, bonusAmount float64, sel *payment.InstanceSelection) (*dbent.PaymentOrder, error) {
+	// The group repositories use the shared connection pool. Resolve access
+	// before taking a transaction connection, then snapshot live rules in it.
+	var benefitGroups map[int64]bool
+	checkBenefits := s.Marketing != nil && req.OrderType == payment.OrderTypeBalance && sel != nil &&
+		strings.TrimSpace(sel.InstanceID) != "" && strings.TrimSpace(sel.ProviderKey) != "" && paymentProviderConfigCurrency(sel.ProviderKey, sel.Config) == "CNY"
+	if checkBenefits && (req.BenefitRevision != "" || s.Marketing.HasActiveCampaign(ctx)) {
+		groups, err := s.Marketing.eligible(ctx, req.UserID)
+		if err != nil {
+			return nil, err
+		}
+		benefitGroups = groups
+	}
 	tx, err := s.entClient.Tx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin transaction: %w", err)
@@ -225,6 +240,11 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 	order, err := b.Save(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create order: %w", err)
+	}
+	if checkBenefits && PaymentOrderCurrency(order) == "CNY" {
+		if err := s.Marketing.snapshotOrder(ctx, tx.Client(), order, req.BenefitRevision, benefitGroups); err != nil {
+			return nil, fmt.Errorf("snapshot benefits: %w", err)
+		}
 	}
 	code := fmt.Sprintf("PAY-%d-%d", order.ID, time.Now().UnixNano()%100000)
 	order, err = tx.PaymentOrder.UpdateOneID(order.ID).SetRechargeCode(code).Save(ctx)

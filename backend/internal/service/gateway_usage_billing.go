@@ -147,6 +147,7 @@ type usageLogBestEffortWriter interface {
 
 // postUsageBillingParams 统一扣费所需的参数
 type postUsageBillingParams struct {
+	Benefit               *BenefitCharge
 	Cost                  *CostBreakdown
 	User                  *User
 	APIKey                *APIKey
@@ -399,7 +400,7 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		return nil
 	}
 
-	cmd := &UsageBillingCommand{
+	cmd := &UsageBillingCommand{Benefit: p.Benefit, BenefitOnly: p.APIKey.BenefitOnly(),
 		RequestID:          requestID,
 		APIKeyID:           p.APIKey.ID,
 		UserID:             p.User.ID,
@@ -467,6 +468,17 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	}
 
 	cmd := buildUsageBillingCommand(requestID, usageLog, p)
+	if p.APIKey.BenefitOnly() && (cmd == nil || cmd.Benefit == nil || cmd.SubscriptionCost != 0 || cmd.BalanceCost != 0) {
+		return false, ErrBenefitCharge
+	}
+	if p.Benefit != nil {
+		if cmd == nil || repo == nil || deps.billingCacheService == nil {
+			return false, ErrBenefitCharge
+		}
+		if err := deps.billingCacheService.benefits.persist(ctx, cmd); err != nil {
+			return false, err
+		}
+	}
 	if cmd != nil {
 		p.DeductionKey = balanceNotifyDeductionKey(cmd.APIKeyID, cmd.RequestID)
 	}

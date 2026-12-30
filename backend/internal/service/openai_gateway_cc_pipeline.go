@@ -206,6 +206,21 @@ func (s *OpenAIGatewayService) resolveCCFallbackTarget(account *Account) (apiKey
 	return apiKey, targetURL, nil
 }
 
+// Finalize protocol fields before checking the token contract and storing
+// the request fingerprint. No later stage may rewrite the request body.
+func finalCCUpstreamBody(account *Account, body []byte) []byte {
+	// DeepSeek thinking mode 要求历史 assistant 回传 reasoning_content。
+	// Responses→CC 回退在加密-only / 缺 reasoning item 且缓存未命中时会漏掉该
+	// 字段，上游 400 "The `reasoning_content` in the thinking mode must be
+	// passed back to the API"。在共用出站点补空格占位，真实明文不覆盖。
+	body = ensureDeepSeekChatReasoningPlaceholders(account, body)
+	// 百炼对 temperature ≥ 2 回 400 "'temperature' must be Float"（越界，文案
+	// 误导）；DeepSeek 系上游出站前钳进 [0, 1.99]。
+	body = clampDeepSeekChatTemperature(account, body)
+	// AI Studio rejects replayed tool calls without a Gemini thought signature.
+	return ensureGeminiChatThoughtSignatures(account, body)
+}
+
 // sendCCUpstreamRequest 构建并发送 CC 上游请求：分离的上游 context、OpenAI HTTP
 // profile、标准头（含流式 Accept 切换）、客户端 header 白名单透传、自定义 UA 与
 // 账号级 header 覆写，最后经代理发出。传输层失败（DNS/TCP/TLS，无 HTTP 响应）
@@ -223,16 +238,6 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	userAgent string,
 	grokCacheIdentity string,
 ) (*http.Response, error) {
-	// DeepSeek thinking mode 要求历史 assistant 回传 reasoning_content。
-	// Responses→CC 回退在加密-only / 缺 reasoning item 且缓存未命中时会漏掉该
-	// 字段，上游 400 "The `reasoning_content` in the thinking mode must be
-	// passed back to the API"。在共用出站点补空格占位，真实明文不覆盖。
-	body = ensureDeepSeekChatReasoningPlaceholders(account, body)
-	// 百炼对 temperature ≥ 2 回 400 "'temperature' must be Float"（越界，文案
-	// 误导）；DeepSeek 系上游出站前钳进 [0, 1.99]。
-	body = clampDeepSeekChatTemperature(account, body)
-	// AI Studio rejects replayed tool calls without a Gemini thought signature.
-	body = ensureGeminiChatThoughtSignatures(account, body)
 	// Ollama Cloud 请求期定价预检（raw CC 出站）：未定价模型在任何上游 I/O 之前
 	// 显式 400，且 400 已由 helper 写出。非 failover 错误 ⇒ 不换号、不写账号处置。
 	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body); err != nil {
