@@ -141,7 +141,7 @@
               <span
                 class="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500 dark:bg-dark-700 dark:text-gray-400"
               >
-                {{ t('newApiMigration.directions.comingSoon') }}
+                {{ directionText('newApiMigration.directions.comingSoon') }}
               </span>
               <span class="text-xs">{{ t('newApiMigration.admin.migrateToHint') }}</span>
             </div>
@@ -308,8 +308,8 @@
               @change="fetchRecords(1)"
             >
               <option value="">{{ t('newApiMigration.admin.allDirections') }}</option>
-              <option value="from_new_api">{{ t('newApiMigration.directions.from_new_api') }}</option>
-              <option value="to_new_api">{{ t('newApiMigration.directions.to_new_api') }}</option>
+              <option value="from_new_api">{{ directionText('newApiMigration.directions.from_new_api') }}</option>
+              <option value="to_new_api">{{ directionText('newApiMigration.directions.to_new_api') }}</option>
             </select>
             <button
               type="button"
@@ -383,16 +383,16 @@
                   <div v-if="rec.new_api_email" class="text-gray-400">{{ rec.new_api_email }}</div>
                 </td>
                 <td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs">
-                  <div class="text-gray-900 dark:text-white">-{{ formatNumber(rec.new_api_quota_delta) }}</div>
-                  <div class="text-gray-400">
+                  <div class="text-gray-900 dark:text-white">{{ rec.status === 'completed' ? '-' + formatNumber(rec.new_api_quota_delta) : '—' }}</div>
+                  <div v-if="rec.status === 'completed'" class="text-gray-400">
                     {{ formatNumber(rec.new_api_quota_before) }} -> {{ formatNumber(rec.new_api_quota_after) }}
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs">
                   <div class="font-semibold text-emerald-600 dark:text-emerald-400">
-                    +${{ formatUsd(rec.sub2api_balance_delta) }}
+                    {{ rec.status === 'completed' ? '+$' + formatUsd(rec.sub2api_balance_delta) : '—' }}
                   </div>
-                  <div class="text-gray-400">
+                  <div v-if="rec.status === 'completed'" class="text-gray-400">
                     ${{ formatUsd(rec.sub2api_balance_before) }} -> ${{ formatUsd(rec.sub2api_balance_after) }}
                   </div>
                 </td>
@@ -400,6 +400,7 @@
                   <span :class="statusBadgeClass(rec.status)" :title="rec.error_message || undefined">
                     {{ formatStatus(rec.status) }}
                   </span>
+                  <code v-if="rec.transaction_id" class="mt-1 block w-40 whitespace-normal break-all text-[11px] text-gray-500">{{ rec.transaction_id }}</code>
                   <p
                     v-if="rec.error_message"
                     class="mt-1 max-w-xs truncate text-[11px] text-red-600 dark:text-red-400"
@@ -450,6 +451,9 @@ import { formatDateTime } from '@/utils/format'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+function directionText(key: string) {
+  return t(key, { providerName: appStore.cachedPublicSettings?.newapi_provider_name || 'Chirou API' })
+}
 
 const configForm = reactive({
   enabled: false,
@@ -489,7 +493,7 @@ const filters = reactive<{
 
 function formatUsd(value: number): string {
   if (!Number.isFinite(value)) return '0.00'
-  const fixed = value.toFixed(6).replace(/(\.\d{2})\d*?(0+)$/, '$1')
+  const fixed = value.toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1')
   return fixed.endsWith('.') ? `${fixed}00` : fixed
 }
 
@@ -500,8 +504,8 @@ function formatNumber(value: number): string {
 
 function formatDirection(direction: NewApiMigrationDirection): string {
   return direction === 'to_new_api'
-    ? t('newApiMigration.directions.to_new_api')
-    : t('newApiMigration.directions.from_new_api')
+    ? directionText('newApiMigration.directions.to_new_api')
+    : directionText('newApiMigration.directions.from_new_api')
 }
 
 function formatStatus(status: NewApiMigrationStatus): string {

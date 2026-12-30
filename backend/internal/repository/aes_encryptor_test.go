@@ -217,3 +217,25 @@ func TestAESEncryptor_CrossInstance_DifferentKey_CannotDecrypt(t *testing.T) {
 	_, err = enc2.Decrypt(ct)
 	require.Error(t, err, "不同密钥的实例不应能解密对方的密文")
 }
+
+func TestNewAPIMigrationEncryptorAcrossInstances(t *testing.T) {
+	first := aesTestCfg(aesHexKey(32, 0xa1))
+	first.JWT.Secret = aesHexKey(32, 0xc2)
+	second := aesTestCfg(aesHexKey(32, 0xb3))
+	second.JWT.Secret = first.JWT.Secret
+	a, err := ProvideNewAPIMigrationEncryptor(first, nil)
+	require.NoError(t, err)
+	b, err := ProvideNewAPIMigrationEncryptor(second, nil)
+	require.NoError(t, err)
+	raw, err := a.Encrypt("temporary grant")
+	require.NoError(t, err)
+	require.NotContains(t, raw, "temporary grant")
+	plaintext, err := b.Decrypt(raw)
+	require.NoError(t, err)
+	require.Equal(t, "temporary grant", plaintext)
+	first.Totp.EncryptionKeyConfigured = true
+	original := aesEncryptor(t)
+	shared, err := ProvideNewAPIMigrationEncryptor(first, original)
+	require.NoError(t, err)
+	require.Same(t, original, shared.SecretEncryptor)
+}

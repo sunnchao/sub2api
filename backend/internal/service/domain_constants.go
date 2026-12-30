@@ -277,6 +277,7 @@ const (
 	SettingKeyFrontendURLAllowlist                = "frontend_url_allowlist"           // 允许生成密码重置链接的前端基础URL白名单（JSON 数组）
 	SettingKeyInvitationCodeEnabled               = "invitation_code_enabled"          // 是否启用邀请码注册
 	SettingKeyAffiliateEnabled                    = "affiliate_enabled"                // 邀请返利功能总开关
+	SettingKeyNewAPIConnection                    = "newapi_connection"                // OAuth 接入与授权开关，密钥加密存储
 	SettingKeyNewAPIMigrationEnabled              = "new_api_migration_enabled"        // New API 额度迁移总开关（供公开设置与侧边栏感知）
 	SettingKeyNewAPIMigrationConfig               = "new_api_migration_config"         // New API 额度迁移配置（JSON，管理员访问令牌加密存储）
 	SettingKeyAffiliateRebateRate                 = "affiliate_rebate_rate"            // 邀请返利比例（百分比，0-100）

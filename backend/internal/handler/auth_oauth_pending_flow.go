@@ -23,6 +23,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
+	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/gin-gonic/gin"
 )
@@ -851,6 +852,9 @@ func ensurePendingOAuthIdentityForUser(ctx context.Context, tx *dbent.Tx, sessio
 	}
 	if identity != nil {
 		if identity.UserID != userID {
+			if session.ProviderType == "newapi" {
+				return nil, infraerrors.Conflict("AUTH_IDENTITY_OWNERSHIP_CONFLICT", "auth identity already belongs to another user")
+			}
 			activeOwner, err := findActiveUserByID(ctx, client, identity.UserID)
 			if err != nil {
 				return nil, err
@@ -865,6 +869,23 @@ func ensurePendingOAuthIdentityForUser(ctx context.Context, tx *dbent.Tx, sessio
 		return identity, nil
 	}
 
+	if session.ProviderType == "newapi" {
+		// Serialize first links with the signed-in migration flow. Existing
+		// identities above remain usable, including historical multiple links.
+		if client.Driver().Dialect() == dialect.Postgres {
+			if _, err := client.User.Query().Where(dbuser.IDEQ(userID)).ForUpdate().OnlyID(ctx); err != nil {
+				return nil, err
+			}
+		}
+		linked, err := client.AuthIdentity.Query().Where(authidentity.UserIDEQ(userID),
+			authidentity.ProviderTypeEQ("newapi"), authidentity.ProviderKeyEQ(session.ProviderKey)).Exist(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if linked {
+			return nil, service.ErrNewAPIConflict
+		}
+	}
 	create := client.AuthIdentity.Create().
 		SetUserID(userID).
 		SetProviderType(strings.TrimSpace(session.ProviderType)).
@@ -1473,7 +1494,7 @@ func readPendingOAuthBrowserSession(c *gin.Context, h *AuthHandler) (*service.Au
 		clearCookies()
 		return nil, nil, clearCookies, err
 	}
-	if err := h.validatePendingNewAPISession(session); err != nil {
+	if err := h.validatePendingNewAPISession(c.Request.Context(), session); err != nil {
 		clearCookies()
 		return nil, nil, clearCookies, err
 	}
@@ -1641,6 +1662,13 @@ func (h *AuthHandler) bindPendingOAuthLogin(c *gin.Context, provider string) {
 		return
 	}
 
+	if session.ProviderType == "newapi" {
+		conn, err := h.newAPIConnection(c.Request.Context())
+		if err != nil || !conn.LinkEnabled {
+			response.ErrorFrom(c, service.ErrPendingAuthSessionNotFound)
+			return
+		}
+	}
 	user, err := h.authService.ValidatePasswordCredentials(c.Request.Context(), strings.TrimSpace(req.Email), req.Password)
 	if err != nil {
 		response.ErrorFrom(c, err)

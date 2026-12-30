@@ -29,7 +29,7 @@ const newAPIMigrationSelectColumns = `
 	new_api_quota_before, new_api_quota_delta, new_api_quota_after, new_api_gift_quota,
 	quota_per_unit, exchange_rate,
 	sub2api_balance_before, sub2api_balance_delta, sub2api_balance_after,
-	redeem_code_id, error_message, client_ip, completed_at, created_at, updated_at
+	redeem_code_id, error_message, client_ip, completed_at, created_at, updated_at, COALESCE(transaction_id, '')
 `
 
 type newAPIMigrationRowScanner interface {
@@ -68,6 +68,7 @@ func scanNewAPIMigrationRecord(s newAPIMigrationRowScanner) (service.NewAPIMigra
 		&completedAt,
 		&rec.CreatedAt,
 		&rec.UpdatedAt,
+		&rec.TransactionID,
 	)
 	if err != nil {
 		return rec, err
@@ -297,7 +298,7 @@ func (r *newAPIMigrationRepository) ListAdmin(
 	if search := strings.TrimSpace(filters.Search); search != "" {
 		likePattern := "%" + search + "%"
 		p := nextArg(likePattern)
-		searchCond := fmt.Sprintf("(sub2api_user_email ILIKE %s OR new_api_username ILIKE %s OR new_api_display_name ILIKE %s OR new_api_email ILIKE %s", p, p, p, p)
+		searchCond := fmt.Sprintf("(sub2api_user_email ILIKE %s OR new_api_username ILIKE %s OR new_api_display_name ILIKE %s OR new_api_email ILIKE %s OR transaction_id ILIKE %s", p, p, p, p, p)
 		if numID, err := strconv.ParseInt(search, 10, 64); err == nil && numID > 0 {
 			numP := nextArg(numID)
 			searchCond += fmt.Sprintf(" OR sub2api_user_id = %s OR new_api_user_id = %s", numP, numP)

@@ -19,6 +19,7 @@ import (
 // AuthHandler handles authentication-related requests
 type AuthHandler struct {
 	cfg                  *config.Config
+	newAPI               *service.NewAPIMigrationService
 	oauthStateStore      service.NewAPIOAuthStateStore
 	authService          *service.AuthService
 	userService          *service.UserService
@@ -379,7 +380,7 @@ func (h *AuthHandler) Login2FA(c *gin.Context) {
 			return
 		}
 
-		if err := h.validatePendingNewAPISession(pendingSession); err != nil {
+		if err := h.validatePendingNewAPISession(c.Request.Context(), pendingSession); err != nil {
 			response.ErrorFrom(c, err)
 			return
 		}

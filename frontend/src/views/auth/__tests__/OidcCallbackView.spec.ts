@@ -123,7 +123,7 @@ describe('OidcCallbackView', () => {
     })
     const wrapper = mountNewAPI()
     await flushPromises()
-    expect(wrapper.text()).toContain('New API')
+    expect(wrapper.text()).toContain('Chirou API')
     expect(setToken).toHaveBeenCalledWith('session-access')
     expect(localStorage.getItem('refresh_token')).toBe('session-refresh')
     expect(replace).toHaveBeenCalledWith('/profile')
