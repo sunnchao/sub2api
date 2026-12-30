@@ -149,7 +149,7 @@ export const newApiMigrationAPI = {
     return (await apiClient.post<{ authorize_url: string }>('/auth/oauth/newapi/link/start', { intent })).data
   },
   async finish() {
-    return (await apiClient.post<{ intent: string }>('/auth/oauth/newapi/link/finish')).data
+    return (await apiClient.post<{ intent: string; linked?: boolean }>('/auth/oauth/newapi/link/finish')).data
   },
   async quote(amount_quota: number) {
     return (await apiClient.post<ChirouQuote>('/new-api-migration/quote', { amount_quota })).data

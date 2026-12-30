@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -38,6 +39,24 @@ func (s *NewAPIMigrationService) LinkedNewAPIAccount(ctx context.Context, conn N
 	return s.repo.LinkedNewAPIAccount(ctx, conn, userID)
 }
 
+func introspectBalanceGrant(ctx context.Context, conn NewAPIConnection, subject, token string) (time.Time, error) {
+	var out struct {
+		Category  string   `json:"grant_category"`
+		Active    bool     `json:"active"`
+		Issuer    string   `json:"iss"`
+		Subject   string   `json:"sub"`
+		Scopes    []string `json:"effective_scopes"`
+		ExpiresAt int64    `json:"expires_at"`
+	}
+	if err := chirouRequest(ctx, conn, http.MethodPost, "grants/introspect", struct{}{}, &out, token); err != nil {
+		return time.Time{}, chirouRequestError(err)
+	}
+	if !out.Active || out.Category != "balance" || slices.Contains(out.Scopes, "login") || out.Issuer != conn.IssuerURL || out.Subject != subject || !slices.Contains(out.Scopes, "balance:read") || !slices.Contains(out.Scopes, "balance:migrate") {
+		return time.Time{}, ErrNewAPIAuthorization
+	}
+	return time.Unix(out.ExpiresAt, 0), nil
+}
+
 // AcceptBalanceGrant checks the live token after reading the current grant. A
 // compare-and-swap prevents an older callback from replacing a newer token.
 func (s *NewAPIMigrationService) AcceptBalanceGrant(ctx context.Context, conn NewAPIConnection, userID int64, subject, token string) error {
@@ -50,34 +69,63 @@ func (s *NewAPIMigrationService) AcceptBalanceGrant(ctx context.Context, conn Ne
 			return err
 		}
 		if account == nil || account.Subject != subject {
+			RevokeNewAPIGrant(ctx, conn, token)
 			return ErrNewAPIConflict
 		}
-		var out struct {
-			Category  string   `json:"grant_category"`
-			Active    bool     `json:"active"`
-			Issuer    string   `json:"iss"`
-			Subject   string   `json:"sub"`
-			Scopes    []string `json:"effective_scopes"`
-			ExpiresAt int64    `json:"expires_at"`
+		expiresAt, err := introspectBalanceGrant(ctx, conn, subject, token)
+		if err != nil {
+			return err
 		}
-		if err = chirouRequest(ctx, conn, http.MethodPost, "grants/introspect", struct{}{}, &out, token); err != nil {
-			return chirouRequestError(err)
-		}
-		if !out.Active || out.Category != "balance" || slices.Contains(out.Scopes, "login") || out.Issuer != conn.IssuerURL || out.Subject != subject || !slices.Contains(out.Scopes, "balance:read") || !slices.Contains(out.Scopes, "balance:migrate") {
-			return ErrNewAPIAuthorization
-		}
-		account.ExpiresAt = time.Unix(out.ExpiresAt, 0)
+		account.ExpiresAt = expiresAt
 		account.PreviousCiphertext = account.GrantCiphertext
 		account.GrantCiphertext, err = s.encryptor.Encrypt(token)
 		if err != nil {
 			return ErrNewAPIAuthorization
 		}
 		err = s.repo.AuthorizeNewAPIAccount(ctx, conn, userID, *account, false)
+		if errors.Is(err, ErrNewAPIConflict) {
+			RevokeNewAPIGrant(ctx, conn, token)
+			return err
+		}
 		if err != ErrNewAPIConnectionChanged {
 			return err
 		}
 	}
 	return ErrNewAPIConnectionChanged
+}
+
+// LinkAndAcceptBalanceGrant atomically binds a Chirou identity (1:1) and stores
+// its isolated balance grant for an unlinked user after balance_migrate consent.
+func (s *NewAPIMigrationService) LinkAndAcceptBalanceGrant(ctx context.Context, conn NewAPIConnection, userID int64, subject, username, token string) error {
+	if token == "" || !conn.LinkEnabled || !conn.MigrationEnabled || s.encryptor == nil {
+		return ErrNewAPIAuthorization
+	}
+	existing, err := s.LinkedNewAPIAccount(ctx, conn, userID)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		RevokeNewAPIGrant(ctx, conn, token)
+		return ErrNewAPIConflict
+	}
+	expiresAt, err := introspectBalanceGrant(ctx, conn, subject, token)
+	if err != nil {
+		return err
+	}
+	ciphertext, err := s.encryptor.Encrypt(token)
+	if err != nil {
+		return ErrNewAPIAuthorization
+	}
+	err = s.repo.AuthorizeNewAPIAccount(ctx, conn, userID, NewAPIAccount{
+		Subject:         subject,
+		Username:        username,
+		GrantCiphertext: ciphertext,
+		ExpiresAt:       expiresAt,
+	}, true)
+	if errors.Is(err, ErrNewAPIConflict) {
+		RevokeNewAPIGrant(ctx, conn, token)
+	}
+	return err
 }
 
 func (s *NewAPIMigrationService) LinkNewAPIAccount(ctx context.Context, conn NewAPIConnection, userID int64, subject, username string) error {

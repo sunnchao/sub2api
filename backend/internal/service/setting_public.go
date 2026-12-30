@@ -387,6 +387,8 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 	migrationEnabled := settings[SettingKeyNewAPIMigrationEnabled] == "true"
 	if configured {
 		migrationEnabled = connection.MigrationEnabled || connection.LinkEnabled
+	} else if connection.Enabled {
+		migrationEnabled = true
 	}
 	linuxDoEnabled := false
 	if raw, ok := settings[SettingKeyLinuxDoConnectEnabled]; ok {

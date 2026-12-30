@@ -138,9 +138,10 @@ async function read() {
   try {
     form.value = await chirouConnection.read()
     mode.value = form.value.client_secret_configured ? 'manual' : 'pair'
-    if (form.value.source === 'default') {
+    if (form.value.source === 'default' || (!form.value.client_secret_configured && !form.value.enabled && !form.value.link_enabled && !form.value.migration_enabled)) {
       form.value.enabled = true
       form.value.link_enabled = true
+      form.value.migration_enabled = true
     }
     void refreshLogo()
   } catch {

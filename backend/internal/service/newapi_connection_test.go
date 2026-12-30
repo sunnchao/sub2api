@@ -217,3 +217,160 @@ func TestNewAPIBalanceGrantRotationAndIsolation(t *testing.T) {
 	require.Equal(t, "enc:valid", store.account.GrantCiphertext)
 	require.Equal(t, "enc:current", store.account.PreviousCiphertext)
 }
+
+type envProbeTestStore struct {
+	*inMemoryMigrationRepo
+	settings *stubMigrationSettingRepo
+	account  *NewAPIAccount
+	conflict bool
+	saved    NewAPIAccount
+	linked   bool
+}
+
+func (r *envProbeTestStore) LinkedNewAPIAccount(context.Context, NewAPIConnection, int64) (*NewAPIAccount, error) {
+	if r.account == nil {
+		return nil, nil
+	}
+	cp := *r.account
+	return &cp, nil
+}
+
+func (r *envProbeTestStore) PendingTransfer(context.Context, int64, string, string, string) (string, error) {
+	return "", nil
+}
+
+func (r *envProbeTestStore) AuthorizeNewAPIAccount(_ context.Context, _ NewAPIConnection, _ int64, next NewAPIAccount, link bool) error {
+	if r.conflict {
+		return ErrNewAPIConflict
+	}
+	r.saved, r.linked = next, link
+	cp := next
+	r.account = &cp
+	return nil
+}
+
+func TestNewAPIEnvConnectionStaysOAuthAndCachesProbe(t *testing.T) {
+	var probes atomic.Int32
+	var allowBalance atomic.Bool
+	allowBalance.Store(true)
+	origin := "http://127.0.0.1:34881"
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	mux.HandleFunc(chirouAPIPath+"metadata", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": srv.URL})
+	})
+	mux.HandleFunc(chirouAPIPath+"connection/test", func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		ok := allowBalance.Load()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": ok, "app_id": 15, "issuer": srv.URL, "target_origin": origin,
+			"checks": map[string]bool{
+				"credentials_valid": true, "app_enabled": true, "issuer_match": true,
+				"target_origin_match": true, "redirect_uri_match": true, "scopes_satisfied": ok,
+			},
+		})
+	})
+	mux.HandleFunc(chirouAPIPath+"balance", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(NewAPIBalance{
+			Category: "balance", Issuer: srv.URL, Subject: "42", Username: "alice",
+			Available: 500000, AvailableUSD: "1.000000", Unit: "500000",
+			Minimum: 1, Maximum: 500000, CanMigrate: true, Scopes: []string{"balance:read", "balance:migrate"},
+		})
+	})
+
+	svc, _, settings, _, _, _, _ := newTestMigrationService(t)
+	store := &envProbeTestStore{inMemoryMigrationRepo: svc.repo.(*inMemoryMigrationRepo), settings: settings}
+	svc.repo = store
+	svc.cfg = &config.Config{NewAPI: config.NewAPIConnectConfig{
+		Enabled: true, IssuerURL: srv.URL, ClientID: "env-app", ClientSecret: "env-secret", RedirectURL: origin + config.NewAPICallbackPath,
+	}}
+	svc.settingService = NewSettingService(settings, svc.cfg)
+
+	public, err := svc.settingService.GetPublicSettings(t.Context())
+	require.NoError(t, err)
+	require.True(t, public.NewAPIOAuthEnabled)
+	require.True(t, public.NewAPIMigrationEnabled)
+
+	// Legacy manual-token path is blocked when env OAuth is enabled.
+	_, _, err = svc.loadActiveFromConfig(t.Context())
+	require.ErrorIs(t, err, ErrNewAPIMigrationDisabled)
+
+	// Unlinked password user gets OAuth mode + cached probe.
+	info, err := svc.UserMigrationInfo(t.Context(), 10)
+	require.NoError(t, err)
+	require.True(t, info.OAuth)
+	require.True(t, info.LinkEnabled)
+	require.True(t, info.MigrateFromEnabled)
+	require.Equal(t, "unlinked", info.State)
+	require.Equal(t, int32(1), probes.Load())
+
+	// Linked SSO user without balance grant sees state=authorize (no legacy token prompt).
+	store.account = &NewAPIAccount{IdentityID: 7, Subject: "42", Username: "alice"}
+	info, err = svc.UserMigrationInfo(t.Context(), 10)
+	require.NoError(t, err)
+	require.True(t, info.OAuth)
+	require.Equal(t, "authorize", info.State)
+	require.Equal(t, int32(1), probes.Load())
+
+	// Linked SSO user with balance grant can quote using env-resolved AppID.
+	store.account.GrantCiphertext = "enc:bal-token"
+	quote, err := svc.QuoteNewAPI(t.Context(), 10, 500000)
+	require.NoError(t, err)
+	require.Equal(t, int64(15), quote.AppID)
+
+	// When balance scopes are unavailable, env OAuth mode STILL stays OAuth (never falls back to legacy token).
+	allowBalance.Store(false)
+	svc.envProbe = envConnectionProbe{}
+	info, err = svc.UserMigrationInfo(t.Context(), 10)
+	require.NoError(t, err)
+	require.True(t, info.OAuth)
+	require.False(t, info.MigrateFromEnabled)
+	require.Equal(t, "linked", info.State)
+}
+
+func TestNewAPILinkAndAcceptBalanceGrantIsolationAndConflict(t *testing.T) {
+	var revokes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == chirouAPIPath+"grants/revoke" {
+			revokes.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"revoked": true})
+			return
+		}
+		assert.Equal(t, chirouAPIPath+"grants/introspect", r.URL.Path)
+		category := "balance"
+		scopes := []string{"balance:read", "balance:migrate"}
+		if r.Header.Get("Authorization") == "Bearer identity" {
+			category = "identity"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"active": true, "iss": "http://" + r.Host, "sub": "42",
+			"grant_category": category, "effective_scopes": scopes,
+			"expires_at": time.Now().Add(time.Hour).Unix(),
+		})
+	}))
+	defer srv.Close()
+	svc, _, settings, _, _, _, _ := newTestMigrationService(t)
+	store := &envProbeTestStore{inMemoryMigrationRepo: svc.repo.(*inMemoryMigrationRepo), settings: settings}
+	svc.repo = store
+	conn := NewAPIConnection{
+		LinkEnabled: true, MigrationEnabled: true,
+		NewAPIConnectConfig: config.NewAPIConnectConfig{IssuerURL: srv.URL, ClientID: "app", ClientSecret: "secret", RedirectURL: "http://localhost" + config.NewAPICallbackPath},
+	}
+
+	require.ErrorIs(t, svc.LinkAndAcceptBalanceGrant(t.Context(), conn, 10, "42", "alice", "identity"), ErrNewAPIAuthorization)
+	require.Nil(t, store.account)
+
+	store.conflict = true
+	require.ErrorIs(t, svc.LinkAndAcceptBalanceGrant(t.Context(), conn, 10, "42", "alice", "valid"), ErrNewAPIConflict)
+	require.Equal(t, int32(1), revokes.Load())
+
+	store.conflict = false
+	require.NoError(t, svc.LinkAndAcceptBalanceGrant(t.Context(), conn, 10, "42", "alice", "valid"))
+	require.True(t, store.linked)
+	require.Equal(t, "enc:valid", store.saved.GrantCiphertext)
+
+	// Already linked -> conflict + revoke.
+	require.ErrorIs(t, svc.LinkAndAcceptBalanceGrant(t.Context(), conn, 10, "43", "bob", "valid"), ErrNewAPIConflict)
+	require.Equal(t, int32(2), revokes.Load())
+}

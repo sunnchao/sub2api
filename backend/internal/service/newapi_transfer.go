@@ -138,11 +138,11 @@ func (s *NewAPIMigrationService) UserMigrationInfo(ctx context.Context, userID i
 	if s.settingRepo == nil {
 		return s.GetUserInfo(ctx)
 	}
-	conn, err := s.NewAPIConnection(ctx)
+	conn, err := s.ResolveNewAPIMigrationConnection(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if conn.Version == "" {
+	if conn.Version == "" && !conn.Enabled {
 		return s.GetUserInfo(ctx)
 	}
 	rules, err := s.loadStoredConfig(ctx)
@@ -217,7 +217,7 @@ func (s *NewAPIMigrationService) newAPIExchangeRate(ctx context.Context, unit st
 }
 
 func (s *NewAPIMigrationService) quoteNewAPI(ctx context.Context, userID, quota int64) (*NewAPITransfer, NewAPIConnection, string, error) {
-	conn, err := s.NewAPIConnection(ctx)
+	conn, err := s.ResolveNewAPIMigrationConnection(ctx)
 	if err != nil || !conn.MigrationEnabled {
 		return nil, conn, "", ErrNewAPIMigrationDisabled
 	}
@@ -334,7 +334,7 @@ func (s *NewAPIMigrationService) ReconcileNewAPI(ctx context.Context, userID int
 	if status != NewAPIMigrationStatusPending {
 		return nil, ErrNewAPIConnectionChanged
 	}
-	conn, err := s.NewAPIConnection(ctx)
+	conn, err := s.ResolveNewAPIMigrationConnection(ctx)
 	if err != nil || !conn.MigrationEnabled || conn.IssuerURL != transfer.Issuer || conn.AppID != transfer.AppID ||
 		conn.ClientID != transfer.ClientID || conn.targetOrigin() != transfer.Origin {
 		return nil, ErrNewAPIConnectionChanged

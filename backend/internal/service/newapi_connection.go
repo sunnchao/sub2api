@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -104,6 +106,54 @@ func (s *NewAPIMigrationService) NewAPIConnection(ctx context.Context) (NewAPICo
 		}
 	}
 	return stored.NewAPIConnection, nil
+}
+
+type envConnectionProbe struct {
+	key              string
+	appID            int64
+	migrationEnabled bool
+	expiresAt        time.Time
+}
+
+func envNewAPIConnectionKey(cfg config.NewAPIConnectConfig) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{cfg.IssuerURL, cfg.ClientID, cfg.ClientSecret, cfg.RedirectURL}, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *NewAPIMigrationService) ResolveNewAPIMigrationConnection(ctx context.Context) (NewAPIConnection, error) {
+	conn, err := s.NewAPIConnection(ctx)
+	if err != nil || conn.Version != "" || !conn.Enabled || conn.Validate() != nil {
+		return conn, err
+	}
+	key := envNewAPIConnectionKey(conn.NewAPIConnectConfig)
+	now := time.Now()
+	s.envProbeMu.Lock()
+	if s.envProbe.key == key && now.Before(s.envProbe.expiresAt) {
+		conn.AppID = s.envProbe.appID
+		conn.MigrationEnabled = s.envProbe.migrationEnabled
+		s.envProbeMu.Unlock()
+		return conn, nil
+	}
+	s.envProbeMu.Unlock()
+
+	probe := conn
+	probe.MigrationEnabled = true
+	diagnostic := diagnoseNewAPI(ctx, probe)
+	entry := envConnectionProbe{
+		key:       key,
+		expiresAt: time.Now().Add(15 * time.Second),
+	}
+	if diagnostic.OK && diagnostic.AppID > 0 {
+		entry.appID = diagnostic.AppID
+		entry.migrationEnabled = true
+		entry.expiresAt = time.Now().Add(60 * time.Second)
+	}
+	s.envProbeMu.Lock()
+	s.envProbe = entry
+	s.envProbeMu.Unlock()
+	conn.AppID = entry.appID
+	conn.MigrationEnabled = entry.migrationEnabled
+	return conn, nil
 }
 
 func (s *NewAPIMigrationService) ConnectionView(ctx context.Context, origin string) (*NewAPIConnectionView, error) {
@@ -221,6 +271,9 @@ func (s *NewAPIMigrationService) SaveConnection(ctx context.Context, origin stri
 	if err = s.repo.SaveNewAPIConnection(ctx, input.Version, string(encoded), retainGrants); err != nil {
 		return nil, err
 	}
+	s.envProbeMu.Lock()
+	s.envProbe = envConnectionProbe{}
+	s.envProbeMu.Unlock()
 	s.settingService.NotifySettingsUpdated()
 	return s.ConnectionView(ctx, origin)
 }

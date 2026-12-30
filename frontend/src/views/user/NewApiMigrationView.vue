@@ -62,7 +62,7 @@
         {{ t('common.loading') }}
       </div>
 
-      <ChirouTransfer v-else-if="info?.oauth" :info="info" :message="oauthMessage" @refresh="refresh" />
+      <ChirouTransfer v-else-if="info?.oauth" :info="info" :message="oauthMessage" :message-is-error="oauthMessageIsError" @refresh="refresh" />
       <div v-else-if="!info && errorMessage" class="card p-5 text-sm text-red-600" role="alert">
         {{ errorMessage }}
         <button class="btn btn-secondary" type="button" @click="refresh">{{ t('newApiMigration.transfer.refresh') }}</button>
@@ -436,6 +436,7 @@ function migrationText(key: string, values: Record<string, string | number> = {}
 }
 
 const oauthMessage = ref('')
+const oauthMessageIsError = ref(false)
 const accessToken = ref('')
 const showToken = ref(false)
 const querying = ref(false)
@@ -611,6 +612,7 @@ async function handleExecute() {
 
 function refresh() {
   oauthMessage.value = ''
+  oauthMessageIsError.value = false
   void Promise.allSettled([fetchInfo(), fetchRecords(1), authStore.refreshUser()])
 }
 
@@ -621,15 +623,23 @@ onMounted(async () => {
     url.searchParams.delete('oauth')
     window.history.replaceState(window.history.state, '', url.pathname + url.search)
     let message = ['cancelled', 'expired', 'disabled'].includes(state) ? state : 'failed'
+    let isError = state !== 'cancelled'
     if (state === 'complete') {
       try {
-        const { intent } = await newApiMigrationAPI.finish()
-        message = intent === 'link' ? 'linked' : 'authorized'
+        const { intent, linked } = await newApiMigrationAPI.finish()
+        message = intent === 'link' ? 'linked' : linked ? 'linkedAndAuthorized' : 'authorized'
+        isError = false
       } catch (err) {
         const reason = (err as { reason?: string }).reason
-        message = reason === 'NEWAPI_IDENTITY_CONFLICT' ? 'conflict' : 'expired'
+        isError = true
+        if (reason === 'NEWAPI_IDENTITY_CONFLICT') message = 'conflict'
+        else if (reason === 'NEWAPI_CONNECTION_CHANGED') message = 'changed'
+        else if (reason === 'NEWAPI_REAUTHORIZE') message = 'grantHint'
+        else if (reason === 'NEW_API_UPSTREAM_UNAVAILABLE') message = 'unavailable'
+        else message = 'expired'
       }
     }
+    oauthMessageIsError.value = isError
     oauthMessage.value = t('newApiMigration.transfer.' + message)
   }
   await Promise.allSettled([fetchInfo(), fetchRecords(1)])

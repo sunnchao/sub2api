@@ -46,7 +46,7 @@ describe('Chirou settings', () => {
     expect(wrapper.get<HTMLInputElement>('#chirou-callback').element.value).toBe(defaults.callback)
     await wrapper.get('#chirou-issuer').setValue(saved.issuer_url)
     await wrapper.get('#chirou-code').setValue('temporary-code')
-    await wrapper.findAll('[role=switch]')[2].trigger('click')
+    // Defaults enable sign-in, account linking, and balance migration together.
     await click('pairSave')
     expect(api.save).toHaveBeenCalledWith(expect.objectContaining({
       pairing_code: 'temporary-code', client_secret: '', redirect_url: defaults.callback,
@@ -58,6 +58,17 @@ describe('Chirou settings', () => {
     expect(wrapper.get<HTMLInputElement>('#chirou-secret').element.value).toBe('')
     await click('pair')
     expect(wrapper.get<HTMLInputElement>('#chirou-code').element.value).toBe('')
+  })
+
+  it('allows administrators to opt out of balance migration during default pairing', async () => {
+    const { wrapper, click } = await setup()
+    await wrapper.get('#chirou-issuer').setValue(saved.issuer_url)
+    await wrapper.get('#chirou-code').setValue('temporary-code-2')
+    await wrapper.findAll('[role=switch]')[2].trigger('click')
+    await click('pairSave')
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({
+      pairing_code: 'temporary-code-2', migration_enabled: false
+    }))
   })
 
   it('diagnoses unsaved manual input and retains a masked secret on a later save', async () => {
