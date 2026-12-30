@@ -16,12 +16,14 @@ import (
 
 type chirouTestStore struct {
 	*inMemoryMigrationRepo
-	settings *stubMigrationSettingRepo
-	retained bool
-	account  NewAPIAccount
-	saves    int
-	transfer *NewAPITransfer
-	complete bool
+	settings    *stubMigrationSettingRepo
+	retained    bool
+	account     NewAPIAccount
+	saves       int
+	transfer    *NewAPITransfer
+	complete    bool
+	completeErr error
+	failCalls   int
 }
 
 func (r *chirouTestStore) SaveNewAPIConnection(_ context.Context, _ string, raw string, retain bool) error {

@@ -22,7 +22,7 @@ export interface ChirouQuote {
 
 export interface NewApiMigrationUserInfo {
   oauth?: boolean
-  state?: 'disabled' | 'unlinked' | 'linked' | 'authorize' | 'ready' | 'unavailable'
+  state?: 'disabled' | 'unlinked' | 'linked' | 'authorize' | 'ready' | 'unavailable' | 'review'
   link_enabled?: boolean
   account?: { subject: string; username: string }
   pending_transaction?: string

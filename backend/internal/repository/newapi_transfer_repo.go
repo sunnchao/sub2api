@@ -75,12 +75,24 @@ func (r *newAPIMigrationRepository) Transfer(ctx context.Context, userID int64, 
 }
 
 func (r *newAPIMigrationRepository) PendingTransfer(ctx context.Context, userID int64, site, clientID, subject string) (string, error) {
-	var key string
-	err := r.db.QueryRowContext(ctx, `SELECT transaction_id FROM new_api_migration_records WHERE sub2api_user_id=$1 AND site_url=$2 AND client_id=$3 AND new_api_user_id::text=$4 AND status IN ('pending','needs_manual_review') AND transaction_id IS NOT NULL`, userID, site, clientID, subject).Scan(&key)
+	// The unsettled index locks the source account across clients. Keep the
+	// owner's original key visible, but only reconcile under the original client.
+	var key, originalClient, status string
+	var hasRequest bool
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(transaction_id,''), COALESCE(client_id,''), status, transfer_request IS NOT NULL
+ FROM new_api_migration_records WHERE sub2api_user_id=$1 AND site_url=$2 AND new_api_user_id::text=$3
+ AND direction='from_new_api' AND status IN ('pending','needs_manual_review')`, userID, site, subject).
+		Scan(&key, &originalClient, &status, &hasRequest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return key, err
+	if err != nil {
+		return "", err
+	}
+	if key == "" || !hasRequest || originalClient != clientID || status == service.NewAPIMigrationStatusNeedsManualReview {
+		return key, service.ErrNewAPIMigrationNeedsReview
+	}
+	return key, nil
 }
 
 func (r *newAPIMigrationRepository) FailTransfer(ctx context.Context, key, reason string) error {
@@ -136,8 +148,8 @@ func creditNewAPITransfer(ctx context.Context, tx *sql.Tx, t *service.NewAPITran
    UPDATE users SET balance=balance+$1::numeric,updated_at=NOW() WHERE id=$2 AND deleted_at IS NULL
    RETURNING id,balance
  ), history AS (
-   INSERT INTO redeem_codes (code,type,value,status,used_by,used_at,notes)
-   SELECT $3,$4,$1::numeric,$5,id,NOW(),$6 FROM credit RETURNING id
+   INSERT INTO redeem_codes (code,type,value,status,used_by,used_at,notes,created_at)
+   SELECT $3,$4,$1::numeric,$5,id,NOW(),$6,NOW() FROM credit RETURNING id
  ) UPDATE new_api_migration_records SET status='completed',new_api_quota_before=$7,new_api_quota_after=$8,
    sub2api_balance_before=credit.balance-$1::numeric,sub2api_balance_after=credit.balance,
    redeem_code_id=history.id,upstream_receipt=$9,completed_at=NOW(),updated_at=NOW()
