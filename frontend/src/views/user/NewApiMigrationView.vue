@@ -1,33 +1,33 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-3xl space-y-6">
+    <div class="mx-auto min-w-0 max-w-3xl space-y-6">
       <!-- Current Balance & Source Site Banner -->
       <div class="card overflow-hidden">
         <div class="bg-gradient-to-br from-primary-500 to-primary-600 px-6 py-7 text-white">
           <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p class="text-sm font-medium text-primary-100">
-                {{ t('newApiMigration.user.currentBalance') }}
+                {{ migrationText('newApiMigration.user.currentBalance') }}
               </p>
-              <p class="mt-1 text-4xl font-bold">
+              <p class="mt-1 break-all text-4xl font-bold">
                 ${{ formatUsd(user?.balance ?? 0) }}
               </p>
-              <p class="mt-2 text-xs text-primary-100/90">
-                {{ t('newApiMigration.user.oneTimeFullNote') }}
+              <p v-if="info && !info.oauth" class="mt-2 text-xs text-primary-100/90">
+                {{ migrationText('newApiMigration.user.oneTimeFullNote') }}
               </p>
             </div>
             <div
-              v-if="info?.enabled"
+              v-if="info?.enabled && !info.oauth"
               class="rounded-xl bg-white/15 px-4 py-3 text-sm backdrop-blur-sm sm:text-right"
             >
-              <p class="text-xs text-primary-100">{{ t('newApiMigration.user.sourceSite') }}</p>
-              <p class="mt-0.5 font-semibold">{{ info.site_name || 'New API' }}</p>
+              <p class="text-xs text-primary-100">{{ migrationText('newApiMigration.user.sourceSite') }}</p>
+              <p class="mt-0.5 font-semibold">{{ info.site_name || 'Chirou API' }}</p>
               <p v-if="info.site_url" class="mt-0.5 break-all text-xs text-primary-100/80">
                 {{ info.site_url }}
               </p>
               <div class="mt-2 flex flex-wrap gap-2 sm:justify-end">
                 <span class="inline-flex items-center rounded-md bg-white/20 px-2 py-0.5 text-xs">
-                  {{ t('newApiMigration.user.exchangeRate') }}: {{ info.exchange_rate }}x
+                  {{ migrationText('newApiMigration.user.exchangeRate') }}: {{ info.exchange_rate }}x
                 </span>
                 <span class="inline-flex items-center rounded-md bg-white/20 px-2 py-0.5 text-xs">
                   1 USD = {{ formatNumber(info.quota_per_unit) }} Quota
@@ -37,22 +37,23 @@
           </div>
         </div>
         <div
+          v-if="info && !info.oauth"
           class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-6 py-3 text-xs text-gray-600 dark:border-dark-700 dark:bg-dark-800/70 dark:text-gray-400"
         >
           <div class="flex items-center gap-2">
             <span
               class="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
             >
-              {{ t('newApiMigration.directions.from_new_api') }}
+              {{ migrationText('newApiMigration.directions.from_new_api') }}
             </span>
             <span
               class="inline-flex items-center rounded-full bg-gray-200 px-2.5 py-0.5 font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-400"
             >
-              {{ t('newApiMigration.directions.to_new_api') }} ·
-              {{ t('newApiMigration.directions.comingSoon') }}
+              {{ migrationText('newApiMigration.directions.to_new_api') }} ·
+              {{ migrationText('newApiMigration.directions.comingSoon') }}
             </span>
           </div>
-          <span>{{ t('newApiMigration.user.bidirectionalRoadmap') }}</span>
+          <span>{{ migrationText('newApiMigration.user.bidirectionalRoadmap') }}</span>
         </div>
       </div>
 
@@ -61,6 +62,11 @@
         {{ t('common.loading') }}
       </div>
 
+      <ChirouTransfer v-else-if="info?.oauth" :info="info" :message="oauthMessage" :message-is-error="oauthMessageIsError" @refresh="refresh" />
+      <div v-else-if="!info && errorMessage" class="card p-5 text-sm text-red-600" role="alert">
+        {{ errorMessage }}
+        <button class="btn btn-secondary" type="button" @click="refresh">{{ t('newApiMigration.transfer.refresh') }}</button>
+      </div>
       <!-- Disabled State -->
       <div
         v-else-if="!info?.enabled || !info?.migrate_from_enabled"
@@ -70,10 +76,10 @@
           <Icon name="exclamationTriangle" size="md" class="mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <h3 class="text-sm font-semibold text-amber-900 dark:text-amber-200">
-              {{ t('newApiMigration.user.disabledTitle') }}
+              {{ migrationText('newApiMigration.user.disabledTitle') }}
             </h3>
             <p class="mt-1 text-sm text-amber-800 dark:text-amber-300">
-              {{ t('newApiMigration.user.disabledDescription') }}
+              {{ migrationText('newApiMigration.user.disabledDescription') }}
             </p>
           </div>
         </div>
@@ -87,7 +93,7 @@
             <form class="space-y-4" @submit.prevent="handlePreview">
               <div>
                 <label for="new-api-access-token" class="input-label">
-                  {{ t('newApiMigration.user.accessTokenLabel') }}
+                  {{ migrationText('newApiMigration.user.accessTokenLabel') }}
                 </label>
                 <div class="relative mt-1">
                   <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5">
@@ -99,7 +105,7 @@
                     :type="showToken ? 'text' : 'password'"
                     required
                     autocomplete="off"
-                    :placeholder="t('newApiMigration.user.accessTokenPlaceholder')"
+                    :placeholder="migrationText('newApiMigration.user.accessTokenPlaceholder')"
                     :disabled="querying || executing"
                     class="input py-2.5 pl-11 pr-11 font-mono text-sm"
                   />
@@ -112,7 +118,7 @@
                   </button>
                 </div>
                 <p class="input-hint mt-1.5">
-                  {{ t('newApiMigration.user.accessTokenHint') }}
+                  {{ migrationText('newApiMigration.user.accessTokenHint') }}
                 </p>
               </div>
 
@@ -124,8 +130,8 @@
                 <Icon name="search" size="sm" class="mr-2" />
                 {{
                   querying
-                    ? t('newApiMigration.user.querying')
-                    : t('newApiMigration.user.queryButton')
+                    ? migrationText('newApiMigration.user.querying')
+                    : migrationText('newApiMigration.user.queryButton')
                 }}
               </button>
             </form>
@@ -156,11 +162,11 @@
             </div>
             <div class="flex-1">
               <h3 class="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
-                {{ t('newApiMigration.user.successTitle') }}
+                {{ migrationText('newApiMigration.user.successTitle') }}
               </h3>
               <p class="mt-1 text-sm text-emerald-800 dark:text-emerald-300">
                 {{
-                  t('newApiMigration.user.successMessage', {
+                  migrationText('newApiMigration.user.successMessage', {
                     credit: `$${formatUsd(executeResult.record.sub2api_balance_delta)}`,
                     account: executeResult.record.new_api_username || `#${executeResult.record.new_api_user_id}`,
                     uid: executeResult.record.new_api_user_id,
@@ -176,14 +182,14 @@
         <div v-if="previewResult" class="card overflow-hidden">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
             <h3 class="text-base font-semibold text-gray-900 dark:text-white">
-              {{ t('newApiMigration.user.previewTitle') }}
+              {{ migrationText('newApiMigration.user.previewTitle') }}
             </h3>
           </div>
           <div class="space-y-5 p-6">
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-800">
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.newApiAccount') }}
+                  {{ migrationText('newApiMigration.user.newApiAccount') }}
                 </p>
                 <p class="mt-1 text-sm font-semibold text-gray-900 dark:text-white">
                   {{ previewResult.new_api_username }}
@@ -192,14 +198,14 @@
                   </span>
                 </p>
                 <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.newApiUserId') }}: #{{ previewResult.new_api_user_id }}
+                  {{ migrationText('newApiMigration.user.newApiUserId') }}: #{{ previewResult.new_api_user_id }}
                   <span v-if="previewResult.new_api_email"> · {{ previewResult.new_api_email }}</span>
                 </p>
               </div>
 
               <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-800">
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.regularBalance') }}
+                  {{ migrationText('newApiMigration.user.regularBalance') }}
                 </p>
                 <p class="mt-1 text-lg font-bold text-gray-900 dark:text-white">
                   ${{ formatUsd(previewResult.raw_usd) }}
@@ -211,19 +217,19 @@
 
               <div class="rounded-xl bg-emerald-50/70 p-4 dark:bg-emerald-900/20">
                 <p class="text-xs text-emerald-700 dark:text-emerald-300">
-                  {{ t('newApiMigration.user.estimatedCredit') }}
+                  {{ migrationText('newApiMigration.user.estimatedCredit') }}
                 </p>
                 <p class="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-300">
                   +${{ formatUsd(previewResult.estimated_credit) }}
                 </p>
                 <p class="mt-0.5 text-xs text-emerald-700/80 dark:text-emerald-400/80">
-                  {{ t('newApiMigration.user.exchangeRate') }}: {{ previewResult.exchange_rate }}x
+                  {{ migrationText('newApiMigration.user.exchangeRate') }}: {{ previewResult.exchange_rate }}x
                 </p>
               </div>
 
               <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-800">
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.estimatedNewBalance') }}
+                  {{ migrationText('newApiMigration.user.estimatedNewBalance') }}
                 </p>
                 <p class="mt-1 text-xl font-bold text-gray-900 dark:text-white">
                   ${{ formatUsd(previewResult.estimated_new_balance) }}
@@ -245,7 +251,7 @@
                 <Icon name="infoCircle" size="sm" class="mt-0.5 flex-shrink-0" />
                 <span>
                   {{
-                    t('newApiMigration.user.giftQuotaNotice', {
+                    migrationText('newApiMigration.user.giftQuotaNotice', {
                       amount: `$${formatUsd(previewResult.gift_quota / previewResult.quota_per_unit)} (${formatNumber(previewResult.gift_quota)} Quota)`
                     })
                   }}
@@ -271,7 +277,7 @@
               >
                 <div class="flex items-start gap-2.5">
                   <Icon name="exclamationTriangle" size="sm" class="mt-0.5 flex-shrink-0" />
-                  <span>{{ t('newApiMigration.user.oneTimeWarning') }}</span>
+                  <span>{{ migrationText('newApiMigration.user.oneTimeWarning') }}</span>
                 </div>
               </div>
 
@@ -284,8 +290,8 @@
                 <Icon name="checkCircle" size="md" class="mr-2" />
                 {{
                   executing
-                    ? t('newApiMigration.user.migrating')
-                    : t('newApiMigration.user.confirmButton')
+                    ? migrationText('newApiMigration.user.migrating')
+                    : migrationText('newApiMigration.user.confirmButton')
                 }}
               </button>
             </template>
@@ -299,7 +305,7 @@
           class="flex items-center justify-between border-b border-gray-100 px-6 py-4 dark:border-dark-700"
         >
           <h3 class="text-base font-semibold text-gray-900 dark:text-white">
-            {{ t('newApiMigration.user.historyTitle') }}
+            {{ migrationText('newApiMigration.user.historyTitle') }}
           </h3>
           <button
             type="button"
@@ -318,29 +324,29 @@
           v-else-if="records.length === 0"
           class="p-8 text-center text-sm text-gray-500 dark:text-gray-400"
         >
-          {{ t('newApiMigration.user.historyEmpty') }}
+          {{ migrationText('newApiMigration.user.historyEmpty') }}
         </div>
         <div v-else class="overflow-x-auto">
           <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
             <thead class="bg-gray-50 dark:bg-dark-800/60">
               <tr>
                 <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.columns.time') }}
+                  {{ migrationText('newApiMigration.user.columns.time') }}
                 </th>
                 <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.columns.direction') }}
+                  {{ migrationText('newApiMigration.user.columns.direction') }}
                 </th>
                 <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.columns.newApiAccount') }}
+                  {{ migrationText('newApiMigration.user.columns.newApiAccount') }}
                 </th>
                 <th class="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.columns.newApiQuota') }}
+                  {{ migrationText('newApiMigration.user.columns.newApiQuota') }}
                 </th>
                 <th class="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.columns.creditedAmount') }}
+                  {{ migrationText('newApiMigration.user.columns.creditedAmount') }}
                 </th>
                 <th class="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-400">
-                  {{ t('newApiMigration.user.columns.status') }}
+                  {{ migrationText('newApiMigration.user.columns.status') }}
                 </th>
               </tr>
             </thead>
@@ -357,15 +363,16 @@
                   <span class="text-gray-400">#{{ rec.new_api_user_id }}</span>
                 </td>
                 <td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-gray-700 dark:text-gray-300">
-                  -{{ formatNumber(rec.new_api_quota_delta) }}
+                  {{ rec.status === 'completed' ? '-' + formatNumber(rec.new_api_quota_delta) : '—' }}
                 </td>
                 <td class="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  +${{ formatUsd(rec.sub2api_balance_delta) }}
+                  {{ rec.status === 'completed' ? '+$' + formatUsd(rec.sub2api_balance_delta) : '—' }}
                 </td>
                 <td class="whitespace-nowrap px-4 py-3 text-xs">
                   <span :class="statusBadgeClass(rec.status)">
                     {{ formatStatus(rec.status) }}
                   </span>
+                  <code v-if="rec.transaction_id" class="mt-1 block w-40 whitespace-normal break-all text-[11px] text-gray-500">{{ rec.transaction_id }}</code>
                 </td>
               </tr>
             </tbody>
@@ -385,9 +392,9 @@
 
     <ConfirmDialog
       :show="showConfirmDialog"
-      :title="t('newApiMigration.user.confirmDialogTitle')"
+      :title="migrationText('newApiMigration.user.confirmDialogTitle')"
       :message="confirmDialogMessage"
-      :confirm-text="t('newApiMigration.user.confirmButton')"
+      :confirm-text="migrationText('newApiMigration.user.confirmButton')"
       danger
       @confirm="handleExecute"
       @cancel="showConfirmDialog = false"
@@ -398,6 +405,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ChirouTransfer from './ChirouTransfer.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -423,7 +431,12 @@ const user = computed(() => authStore.user)
 
 const info = ref<NewApiMigrationUserInfo | null>(null)
 const loadingInfo = ref(true)
+function migrationText(key: string, values: Record<string, string | number> = {}) {
+  return t(key, { ...values, providerName: info.value?.site_name || 'Chirou API' })
+}
 
+const oauthMessage = ref('')
+const oauthMessageIsError = ref(false)
 const accessToken = ref('')
 const showToken = ref(false)
 const querying = ref(false)
@@ -442,7 +455,7 @@ const recordsTotal = ref(0)
 
 const confirmDialogMessage = computed(() => {
   if (!previewResult.value) return ''
-  return t('newApiMigration.user.confirmDialogMessage', {
+  return migrationText('newApiMigration.user.confirmDialogMessage', {
     rawUsd: `$${formatUsd(previewResult.value.raw_usd)}`,
     account: previewResult.value.new_api_username || `#${previewResult.value.new_api_user_id}`,
     uid: previewResult.value.new_api_user_id,
@@ -452,7 +465,7 @@ const confirmDialogMessage = computed(() => {
 
 function formatUsd(value: number): string {
   if (!Number.isFinite(value)) return '0.00'
-  const fixed = value.toFixed(6).replace(/(\.\d{2})\d*?(0+)$/, '$1')
+  const fixed = value.toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1')
   return fixed.endsWith('.') ? `${fixed}00` : fixed
 }
 
@@ -463,8 +476,8 @@ function formatNumber(value: number): string {
 
 function formatDirection(direction: NewApiMigrationDirection): string {
   return direction === 'to_new_api'
-    ? t('newApiMigration.directions.to_new_api')
-    : t('newApiMigration.directions.from_new_api')
+    ? migrationText('newApiMigration.directions.to_new_api')
+    : migrationText('newApiMigration.directions.from_new_api')
 }
 
 function formatStatus(status: NewApiMigrationStatus): string {
@@ -503,13 +516,13 @@ function statusBadgeClass(status: NewApiMigrationStatus): string {
 function formatCannotMigrateReason(reason?: string): string {
   switch (reason) {
     case 'NEW_API_USER_ALREADY_MIGRATED':
-      return t('newApiMigration.reasons.NEW_API_USER_ALREADY_MIGRATED')
+      return migrationText('newApiMigration.reasons.NEW_API_USER_ALREADY_MIGRATED')
     case 'NEW_API_MIGRATION_IN_PROGRESS':
-      return t('newApiMigration.reasons.NEW_API_MIGRATION_IN_PROGRESS')
+      return migrationText('newApiMigration.reasons.NEW_API_MIGRATION_IN_PROGRESS')
     case 'NEW_API_MIGRATION_NEEDS_REVIEW':
-      return t('newApiMigration.reasons.NEW_API_MIGRATION_NEEDS_REVIEW')
+      return migrationText('newApiMigration.reasons.NEW_API_MIGRATION_NEEDS_REVIEW')
     case 'NEW_API_QUOTA_EMPTY':
-      return t('newApiMigration.reasons.NEW_API_QUOTA_EMPTY')
+      return migrationText('newApiMigration.reasons.NEW_API_QUOTA_EMPTY')
     default:
       return reason || ''
   }
@@ -529,7 +542,11 @@ async function fetchInfo() {
   try {
     info.value = await newApiMigrationAPI.getInfo()
   } catch (err) {
-    errorMessage.value = extractErrorMessage(err)
+    info.value = null
+    const reason = (err as { reason?: string }).reason
+    if (reason === 'NEWAPI_IDENTITY_CONFLICT') errorMessage.value = t('newApiMigration.transfer.conflict')
+    else if (reason === 'NEWAPI_CONNECTION_CHANGED') errorMessage.value = t('newApiMigration.transfer.changed')
+    else errorMessage.value = extractErrorMessage(err)
   } finally {
     loadingInfo.value = false
   }
@@ -581,7 +598,7 @@ async function handleExecute() {
     executeResult.value = res
     previewResult.value = null
     accessToken.value = ''
-    appStore.showSuccess(t('newApiMigration.user.successTitle'))
+    appStore.showSuccess(migrationText('newApiMigration.user.successTitle'))
     await Promise.allSettled([authStore.refreshUser(), fetchRecords(1)])
   } catch (err) {
     errorMessage.value = extractErrorMessage(err)
@@ -593,7 +610,38 @@ async function handleExecute() {
   }
 }
 
-onMounted(() => {
-  void Promise.all([fetchInfo(), fetchRecords(1)])
+function refresh() {
+  oauthMessage.value = ''
+  oauthMessageIsError.value = false
+  void Promise.allSettled([fetchInfo(), fetchRecords(1), authStore.refreshUser()])
+}
+
+onMounted(async () => {
+  const url = new URL(window.location.href)
+  const state = url.searchParams.get('oauth')
+  if (state) {
+    url.searchParams.delete('oauth')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search)
+    let message = ['cancelled', 'expired', 'disabled'].includes(state) ? state : 'failed'
+    let isError = state !== 'cancelled'
+    if (state === 'complete') {
+      try {
+        const { intent, linked } = await newApiMigrationAPI.finish()
+        message = intent === 'link' ? 'linked' : linked ? 'linkedAndAuthorized' : 'authorized'
+        isError = false
+      } catch (err) {
+        const reason = (err as { reason?: string }).reason
+        isError = true
+        if (reason === 'NEWAPI_IDENTITY_CONFLICT') message = 'conflict'
+        else if (reason === 'NEWAPI_CONNECTION_CHANGED') message = 'changed'
+        else if (reason === 'NEWAPI_REAUTHORIZE') message = 'grantHint'
+        else if (reason === 'NEW_API_UPSTREAM_UNAVAILABLE') message = 'unavailable'
+        else message = 'expired'
+      }
+    }
+    oauthMessageIsError.value = isError
+    oauthMessage.value = t('newApiMigration.transfer.' + message)
+  }
+  await Promise.allSettled([fetchInfo(), fetchRecords(1)])
 })
 </script>

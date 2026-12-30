@@ -368,6 +368,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyPluginManagementEnabled,
 		SettingKeyAffiliateEnabled,
 		SettingKeyNewAPIMigrationEnabled,
+		SettingKeyNewAPIConnection,
 		SettingKeyRiskControlEnabled,
 		SettingKeyAllowUserViewErrorRequests,
 		SettingKeyCheckinEnabled,
@@ -378,6 +379,17 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		return nil, fmt.Errorf("get public settings: %w", err)
 	}
 
+	rawConnection, configured := settings[SettingKeyNewAPIConnection]
+	connection, err := parseNewAPIConnection(rawConnection, configured, s.cfg)
+	if err != nil {
+		return nil, err
+	}
+	migrationEnabled := settings[SettingKeyNewAPIMigrationEnabled] == "true"
+	if configured {
+		migrationEnabled = connection.MigrationEnabled || connection.LinkEnabled
+	} else if connection.Enabled {
+		migrationEnabled = true
+	}
 	linuxDoEnabled := false
 	if raw, ok := settings[SettingKeyLinuxDoConnectEnabled]; ok {
 		linuxDoEnabled = raw == "true"
@@ -482,7 +494,8 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		PaymentEnabled:                      settings[SettingPaymentEnabled] == "true",
 		PaymentBalanceDisabled:              settings[SettingBalancePayDisabled] == "true",
 		OIDCOAuthEnabled:                    oidcEnabled,
-		NewAPIOAuthEnabled:                  s.cfg != nil && s.cfg.NewAPI.Enabled,
+		NewAPIOAuthEnabled:                  connection.Enabled,
+		NewAPIProviderName:                  connection.DisplayName,
 		OIDCOAuthProviderName:               oidcProviderName,
 		GitHubOAuthEnabled:                  gitHubEnabled,
 		GoogleOAuthEnabled:                  googleEnabled,
@@ -508,7 +521,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 
 		AffiliateEnabled: settings[SettingKeyAffiliateEnabled] == "true",
 
-		NewAPIMigrationEnabled: settings[SettingKeyNewAPIMigrationEnabled] == "true",
+		NewAPIMigrationEnabled: migrationEnabled,
 
 		RiskControlEnabled: settings[SettingKeyRiskControlEnabled] == "true",
 
@@ -747,6 +760,7 @@ type PublicSettingsInjectionPayload struct {
 	WeChatOAuthMobileEnabled            bool                     `json:"wechat_oauth_mobile_enabled"`
 	OIDCOAuthEnabled                    bool                     `json:"oidc_oauth_enabled"`
 	NewAPIOAuthEnabled                  bool                     `json:"newapi_oauth_enabled"`
+	NewAPIProviderName                  string                   `json:"newapi_provider_name"`
 	OIDCOAuthProviderName               string                   `json:"oidc_oauth_provider_name"`
 	GitHubOAuthEnabled                  bool                     `json:"github_oauth_enabled"`
 	GoogleOAuthEnabled                  bool                     `json:"google_oauth_enabled"`
@@ -848,6 +862,7 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		WeChatOAuthMobileEnabled:            settings.WeChatOAuthMobileEnabled,
 		OIDCOAuthEnabled:                    settings.OIDCOAuthEnabled,
 		NewAPIOAuthEnabled:                  settings.NewAPIOAuthEnabled,
+		NewAPIProviderName:                  settings.NewAPIProviderName,
 		OIDCOAuthProviderName:               settings.OIDCOAuthProviderName,
 		GitHubOAuthEnabled:                  settings.GitHubOAuthEnabled,
 		GoogleOAuthEnabled:                  settings.GoogleOAuthEnabled,

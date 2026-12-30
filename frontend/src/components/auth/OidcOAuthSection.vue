@@ -1,12 +1,14 @@
 <template>
   <div class="space-y-4">
     <button type="button" :disabled="disabled" class="btn btn-secondary w-full" @click="startLogin">
+      <ChirouLogo v-if="provider === 'newapi'" :name="normalizedProviderName" class="mr-2 h-5 w-5" />
       <span
+        v-else
         class="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary-100 text-xs font-semibold text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
       >
         {{ providerInitial }}
       </span>
-      {{ provider === 'newapi' ? t('auth.newapi.signIn') : t('auth.oidc.signIn', { providerName: normalizedProviderName }) }}
+      {{ provider === 'newapi' ? t('auth.newapi.signIn', { providerName: normalizedProviderName }) : t('auth.oidc.signIn', { providerName: normalizedProviderName }) }}
     </button>
 
     <div v-if="showDivider" class="flex items-center gap-3">
@@ -20,6 +22,7 @@
 </template>
 
 <script setup lang="ts">
+import ChirouLogo from './ChirouLogo.vue'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -33,7 +36,6 @@ const props = withDefaults(defineProps<{
   provider?: 'oidc' | 'newapi'
   showDivider?: boolean
 }>(), {
-  providerName: 'OIDC',
   provider: 'oidc',
   showDivider: true
 })
@@ -46,7 +48,7 @@ const { t } = useI18n()
 
 const normalizedProviderName = computed(() => {
   const name = props.providerName?.trim()
-  return name || 'OIDC'
+  return name || (props.provider === 'newapi' ? 'Chirou API' : 'OIDC')
 })
 
 const providerInitial = computed(() => normalizedProviderName.value.charAt(0).toUpperCase() || 'O')

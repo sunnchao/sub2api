@@ -2,8 +2,9 @@
   <AuthLayout>
     <div class="space-y-6">
       <div class="text-center">
+        <ChirouLogo v-if="isNewAPI" :name="providerName" class="mx-auto mb-3 h-10 w-10" />
         <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
-          {{ isNewAPI && errorMessage ? t('auth.newapi.title') : t('auth.oidc.callbackTitle', { providerName }) }}
+          {{ isNewAPI && errorMessage ? t('auth.newapi.title', { providerName }) : t('auth.oidc.callbackTitle', { providerName }) }}
         </h2>
         <template v-if="isNewAPI && errorMessage">
           <p class="mt-2 text-sm text-gray-500 dark:text-dark-400" role="alert">{{ errorMessage }}</p>
@@ -274,6 +275,8 @@ import {
   oauthAffiliatePayload
 } from '@/utils/oauthAffiliate'
 
+import ChirouLogo from '@/components/auth/ChirouLogo.vue'
+
 const { provider = 'oidc' } = defineProps<{ provider?: 'oidc' | 'newapi' }>()
 const isNewAPI = provider === 'newapi'
 const route = useRoute()
@@ -290,7 +293,7 @@ const invitationCode = ref('')
 const isSubmitting = ref(false)
 const invitationError = ref('')
 const redirectTo = ref('/dashboard')
-const providerName = ref(isNewAPI ? 'New API' : 'OIDC')
+const providerName = ref(isNewAPI ? 'Chirou API' : 'OIDC')
 const adoptionRequired = ref(false)
 const suggestedDisplayName = ref('')
 const suggestedAvatarUrl = ref('')
@@ -409,12 +412,12 @@ function sanitizeRedirectPath(path: string | null | undefined): string {
 async function loadProviderName() {
   try {
     const settings = await getPublicSettings()
-    const name = settings.oidc_oauth_provider_name?.trim()
+    const name = (isNewAPI ? settings.newapi_provider_name : settings.oidc_oauth_provider_name)?.trim()
     if (name) {
       providerName.value = name
     }
   } catch {
-    // Ignore; fallback remains OIDC
+    // Use the default provider name
   }
 }
 
@@ -779,15 +782,16 @@ async function handleSubmitTotpChallenge() {
 
 function newAPIErrorMessage(error: string): string {
   switch (error) {
-    case 'access_denied': return t('auth.newapi.cancelled')
-    case 'invalid_state': return t('auth.newapi.expired')
+    case 'access_denied': return t('auth.newapi.cancelled', { providerName: providerName.value })
+    case 'invalid_state': return t('auth.newapi.expired', { providerName: providerName.value })
     case 'account_disabled': return t('auth.newapi.disabled')
-    default: return t('auth.newapi.failed')
+    default: return t('auth.newapi.failed', { providerName: providerName.value })
   }
 }
 
 onMounted(async () => {
-  if (!isNewAPI) void loadProviderName()
+  if (isNewAPI) await loadProviderName()
+  else void loadProviderName()
 
   const params = parseFragmentParams()
   // New API only completes server-side pending sessions, never fragment tokens.
@@ -859,7 +863,7 @@ onMounted(async () => {
     await finalizeCompletion(completion, completionRedirect)
   } catch (e: unknown) {
     clearPendingAuthSession()
-    errorMessage.value = isNewAPI ? t('auth.newapi.failed') : getRequestErrorMessage(e, t('auth.loginFailed'))
+    errorMessage.value = isNewAPI ? t('auth.newapi.failed', { providerName: providerName.value }) : getRequestErrorMessage(e, t('auth.loginFailed'))
     isProcessing.value = false
   }
 })

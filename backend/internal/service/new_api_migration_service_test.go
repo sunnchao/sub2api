@@ -146,6 +146,7 @@ func (s *stubMigrationAuthInvalidator) snapshot() []int64 {
 }
 
 type inMemoryMigrationRepo struct {
+	NewAPIConnectionStore
 	records []*NewAPIMigrationRecord
 	nextID  int64
 }

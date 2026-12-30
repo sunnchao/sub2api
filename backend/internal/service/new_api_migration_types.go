@@ -37,22 +37,22 @@ const (
 
 // New API 迁移业务错误定义
 var (
-	ErrNewAPIMigrationDisabled        = infraerrors.Forbidden("NEW_API_MIGRATION_DISABLED", "New API balance migration is not enabled")
+	ErrNewAPIMigrationDisabled        = infraerrors.Forbidden("NEW_API_MIGRATION_DISABLED", "Chirou API balance migration is not enabled")
 	ErrNewAPIMigrationDirectionClosed = infraerrors.BadRequest("NEW_API_MIGRATION_DIRECTION_DISABLED", "requested migration direction is not enabled")
-	ErrNewAPIMigrationNotConfigured   = infraerrors.ServiceUnavailable("NEW_API_MIGRATION_NOT_CONFIGURED", "New API migration is not properly configured by administrator")
-	ErrNewAPITokenRequired            = infraerrors.BadRequest("NEW_API_TOKEN_REQUIRED", "New API access token is required")
-	ErrNewAPITokenInvalid             = infraerrors.Unauthorized("NEW_API_TOKEN_INVALID", "invalid or expired New API access token")
-	ErrNewAPITokenExpired             = infraerrors.Unauthorized("NEW_API_TOKEN_EXPIRED", "New API access token has expired")
-	ErrNewAPITokenScopeDenied         = infraerrors.Forbidden("NEW_API_TOKEN_SCOPE_DENIED", "New API access token lacks required permission scope")
-	ErrNewAPIUserDisabled             = infraerrors.Forbidden("NEW_API_USER_DISABLED", "New API account is disabled")
-	ErrNewAPIAdminPermissionDenied    = infraerrors.Forbidden("NEW_API_ADMIN_PERMISSION_DENIED", "configured New API admin access token does not have permission to manage this user")
-	ErrNewAPIQuotaEmpty               = infraerrors.BadRequest("NEW_API_QUOTA_EMPTY", "no migratable regular balance available on New API")
-	ErrNewAPIUserAlreadyMigrated      = infraerrors.Conflict("NEW_API_USER_ALREADY_MIGRATED", "this New API account has already been migrated")
-	ErrNewAPIMigrationInProgress      = infraerrors.Conflict("NEW_API_MIGRATION_IN_PROGRESS", "a migration for this New API account is currently in progress")
-	ErrNewAPIMigrationNeedsReview     = infraerrors.Conflict("NEW_API_MIGRATION_NEEDS_REVIEW", "previous migration for this New API account requires administrator review")
+	ErrNewAPIMigrationNotConfigured   = infraerrors.ServiceUnavailable("NEW_API_MIGRATION_NOT_CONFIGURED", "Chirou API migration is not properly configured by administrator")
+	ErrNewAPITokenRequired            = infraerrors.BadRequest("NEW_API_TOKEN_REQUIRED", "Chirou API access token is required")
+	ErrNewAPITokenInvalid             = infraerrors.Unauthorized("NEW_API_TOKEN_INVALID", "invalid or expired Chirou API access token")
+	ErrNewAPITokenExpired             = infraerrors.Unauthorized("NEW_API_TOKEN_EXPIRED", "Chirou API access token has expired")
+	ErrNewAPITokenScopeDenied         = infraerrors.Forbidden("NEW_API_TOKEN_SCOPE_DENIED", "Chirou API access token lacks required permission scope")
+	ErrNewAPIUserDisabled             = infraerrors.Forbidden("NEW_API_USER_DISABLED", "Chirou API account is disabled")
+	ErrNewAPIAdminPermissionDenied    = infraerrors.Forbidden("NEW_API_ADMIN_PERMISSION_DENIED", "configured Chirou API admin access token does not have permission to manage this user")
+	ErrNewAPIQuotaEmpty               = infraerrors.BadRequest("NEW_API_QUOTA_EMPTY", "no migratable regular balance available on Chirou API")
+	ErrNewAPIUserAlreadyMigrated      = infraerrors.Conflict("NEW_API_USER_ALREADY_MIGRATED", "this Chirou API account has already been migrated")
+	ErrNewAPIMigrationInProgress      = infraerrors.Conflict("NEW_API_MIGRATION_IN_PROGRESS", "a migration for this Chirou API account is currently in progress")
+	ErrNewAPIMigrationNeedsReview     = infraerrors.Conflict("NEW_API_MIGRATION_NEEDS_REVIEW", "previous migration for this Chirou API account requires administrator review")
 	ErrNewAPIMigrationDuplicate       = infraerrors.Conflict("NEW_API_MIGRATION_DUPLICATE", "duplicate migration lock conflict")
-	ErrNewAPIUpstreamUnavailable      = infraerrors.ServiceUnavailable("NEW_API_UPSTREAM_UNAVAILABLE", "failed to communicate with New API site")
-	ErrNewAPIUserMismatch             = infraerrors.BadRequest("NEW_API_USER_MISMATCH", "New API account ID does not match the previewed account")
+	ErrNewAPIUpstreamUnavailable      = infraerrors.ServiceUnavailable("NEW_API_UPSTREAM_UNAVAILABLE", "failed to communicate with Chirou API site")
+	ErrNewAPIUserMismatch             = infraerrors.BadRequest("NEW_API_USER_MISMATCH", "Chirou API account ID does not match the previewed account")
 )
 
 // NewAPIMigrationConfig 是面向管理后台与业务逻辑的配置结构（明文令牌仅用于写入，读取时脱敏）。
@@ -87,13 +87,19 @@ type storedNewAPIMigrationConfig struct {
 
 // NewAPIMigrationUserInfo 返回给已登录前端用户的迁移元信息（不含任何管理员凭证）。
 type NewAPIMigrationUserInfo struct {
-	Enabled            bool    `json:"enabled"`
-	MigrateFromEnabled bool    `json:"migrate_from_enabled"`
-	MigrateToEnabled   bool    `json:"migrate_to_enabled"`
-	SiteName           string  `json:"site_name"`
-	SiteURL            string  `json:"site_url"`
-	QuotaPerUnit       float64 `json:"quota_per_unit"`
-	ExchangeRate       float64 `json:"exchange_rate"`
+	OAuth              bool           `json:"oauth"`
+	LinkEnabled        bool           `json:"link_enabled"`
+	Account            *NewAPIAccount `json:"account,omitempty"`
+	Balance            *NewAPIBalance `json:"balance,omitempty"`
+	Pending            string         `json:"pending_transaction,omitempty"`
+	State              string         `json:"state,omitempty"`
+	Enabled            bool           `json:"enabled"`
+	MigrateFromEnabled bool           `json:"migrate_from_enabled"`
+	MigrateToEnabled   bool           `json:"migrate_to_enabled"`
+	SiteName           string         `json:"site_name"`
+	SiteURL            string         `json:"site_url"`
+	QuotaPerUnit       float64        `json:"quota_per_unit"`
+	ExchangeRate       float64        `json:"exchange_rate"`
 }
 
 // NewAPIMigrationTestConnectionInput 管理员测试连接请求（可选覆盖未保存的表单值）。
@@ -159,6 +165,7 @@ type NewAPIMigrationExecuteResult struct {
 
 // NewAPIMigrationRecord 对应 new_api_migration_records 表的一条迁移审计记录。
 type NewAPIMigrationRecord struct {
+	TransactionID        string     `json:"transaction_id,omitempty"`
 	ID                   int64      `json:"id"`
 	Direction            string     `json:"direction"`
 	Status               string     `json:"status"`
@@ -207,6 +214,7 @@ type NewAPIMigrationStats struct {
 
 // NewAPIMigrationRepository 迁移记录仓储接口。
 type NewAPIMigrationRepository interface {
+	NewAPIConnectionStore
 	CreatePending(ctx context.Context, record *NewAPIMigrationRecord) error
 	FindBlockingFromMigration(ctx context.Context, siteURL string, newAPIUserID int64) (*NewAPIMigrationRecord, error)
 	MarkCompleted(ctx context.Context, id int64, balanceBefore, balanceDelta, balanceAfter float64, redeemCodeID *int64, completedAt time.Time) error

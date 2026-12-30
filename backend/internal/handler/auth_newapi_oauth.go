@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,41 +31,67 @@ type newAPITransaction struct {
 }
 
 type newAPIIdentity struct {
-	Issuer   string `json:"iss"`
-	Subject  string `json:"sub"`
-	Username string `json:"preferred_username"`
+	Issuer   string   `json:"iss"`
+	Subject  string   `json:"sub"`
+	Username string   `json:"preferred_username"`
+	Intent   string   `json:"intent"`
+	Token    string   `json:"access_token"`
+	Scopes   []string `json:"scopes"`
+	Category string   `json:"grant_category"`
 }
 
 // Bind the one-time state to the browser and the exact client configuration.
 // A callback from a different browser cannot consume the real transaction.
-func newAPITransactionKey(cfg config.NewAPIConnectConfig, state, browser string) string {
-	key := strings.Join([]string{cfg.IssuerURL, cfg.ClientID, cfg.RedirectURL, state, browser}, "\x00")
+func newAPITransactionKey(cfg service.NewAPIConnection, state, browser string) string {
+	key := strings.Join([]string{cfg.IssuerURL, cfg.ClientID, cfg.RedirectURL, cfg.Version, state, browser}, "\x00")
 	return fmt.Sprintf("oauth:newapi:%x", sha256.Sum256([]byte(key)))
 }
 
-func (h *AuthHandler) allowNewAPIRequest(c *gin.Context) bool {
+func (h *AuthHandler) newAPIConnection(ctx context.Context) (service.NewAPIConnection, error) {
+	if h.newAPI != nil {
+		return h.newAPI.NewAPIConnection(ctx)
+	}
+	var cfg service.NewAPIConnection
+	if h.cfg != nil {
+		cfg.NewAPIConnectConfig = h.cfg.NewAPI
+		cfg.LinkEnabled = cfg.Enabled
+	}
+	return cfg, nil
+}
+
+func (h *AuthHandler) allowNewAPIRequest(c *gin.Context) (service.NewAPIConnection, bool) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
-	if h.cfg == nil || !h.cfg.NewAPI.Enabled {
-		response.NotFound(c, "New API sign-in is disabled")
-		return false
-	}
-	if h.oauthStateStore == nil || h.cfg.NewAPI.Validate() != nil {
+	cfg, err := h.newAPIConnection(c.Request.Context())
+	if err != nil {
 		response.ErrorFrom(c, service.ErrServiceUnavailable)
+		return cfg, false
+	}
+	if !cfg.Enabled {
+		response.NotFound(c, "Sign-in is disabled")
+		return cfg, false
+	}
+	if h.oauthStateStore == nil || cfg.Validate() != nil {
+		response.ErrorFrom(c, service.ErrServiceUnavailable)
+		return cfg, false
+	}
+	if !matchesNewAPIOrigin(c, cfg.RedirectURL) {
+		response.BadRequest(c, "Invalid callback origin")
+		return cfg, false
+	}
+	return cfg, true
+}
+
+func matchesNewAPIOrigin(c *gin.Context, redirect string) bool {
+	callback, err := url.Parse(redirect)
+	if err != nil {
 		return false
 	}
-	callback, _ := url.Parse(h.cfg.NewAPI.RedirectURL)
-	requestHTTPS := isRequestHTTPS(c)
 	scheme := "http"
-	if requestHTTPS {
+	if isRequestHTTPS(c) {
 		scheme = "https"
 	}
-	if !strings.EqualFold(normalizeHostForScheme(c.Request.Host, scheme), normalizeHostForScheme(callback.Host, callback.Scheme)) ||
-		requestHTTPS != (callback.Scheme == "https") {
-		response.BadRequest(c, "Invalid New API callback origin")
-		return false
-	}
-	return true
+	return scheme == callback.Scheme && strings.EqualFold(normalizeHostForScheme(c.Request.Host, scheme), normalizeHostForScheme(callback.Host, callback.Scheme))
 }
 
 func normalizeHostForScheme(host, scheme string) string {
@@ -88,10 +115,10 @@ func normalizeHostForScheme(host, scheme string) string {
 }
 
 func (h *AuthHandler) NewAPIOAuthStart(c *gin.Context) {
-	if !h.allowNewAPIRequest(c) || !h.requireActionCaptchaForOAuthLoginStart(c) {
+	cfg, ok := h.allowNewAPIRequest(c)
+	if !ok || !h.requireActionCaptchaForOAuthLoginStart(c) {
 		return
 	}
-	cfg := h.cfg.NewAPI
 	state, err := oauth.GenerateState()
 	if err != nil {
 		response.ErrorFrom(c, service.ErrServiceUnavailable)
@@ -133,11 +160,20 @@ func (h *AuthHandler) NewAPIOAuthStart(c *gin.Context) {
 		"code_challenge":        {oauth.GenerateCodeChallenge(verifier)},
 		"code_challenge_method": {"S256"},
 	}
+	if cfg.Version != "" {
+		params.Set("intent", "login")
+		params.Set("scope", "profile login")
+	}
 	respondOAuthStart(c, cfg.IssuerURL+"/sso/sub2api/authorize?"+params.Encode())
 }
 
 func (h *AuthHandler) NewAPIOAuthCallback(c *gin.Context) {
-	if !h.allowNewAPIRequest(c) {
+	if strings.HasPrefix(c.Query("state"), newAPILinkPrefix) {
+		h.newAPILinkCallback(c)
+		return
+	}
+	cfg, ok := h.allowNewAPIRequest(c)
+	if !ok {
 		return
 	}
 	clearPromo := func() { clearOAuthPromoCodeCookie(c, isRequestHTTPS(c)) }
@@ -145,7 +181,6 @@ func (h *AuthHandler) NewAPIOAuthCallback(c *gin.Context) {
 		clearPromo()
 		redirectOAuthError(c, newAPIFrontendCallback, reason, "", "")
 	}
-	cfg := h.cfg.NewAPI
 	query, err := url.ParseQuery(c.Request.URL.RawQuery)
 	if err != nil || len(query["state"]) != 1 || query.Get("state") == "" {
 		redirectErr("invalid_state")
@@ -176,12 +211,20 @@ func (h *AuthHandler) NewAPIOAuthCallback(c *gin.Context) {
 		redirectErr("missing_code")
 		return
 	}
-	identity, err := exchangeNewAPICode(c.Request.Context(), cfg, code, transaction.Verifier)
+	identity, err := exchangeNewAPICode(c.Request.Context(), cfg.NewAPIConnectConfig, code, transaction.Verifier)
 	if err != nil {
 		redirectErr("exchange_failed")
 		return
 	}
-	if err := h.continueNewAPILogin(c, identity, browser, transaction.RedirectTo); err != nil {
+	if slices.Contains(identity.Scopes, "balance:read") || slices.Contains(identity.Scopes, "balance:migrate") || (identity.Category != "" && identity.Category != "identity") {
+		redirectErr("exchange_failed")
+		return
+	}
+	if cfg.Version != "" && (identity.Category != "identity" || identity.Intent != "login" || !slices.Contains(identity.Scopes, "login") || slices.Contains(identity.Scopes, "balance:read") || slices.Contains(identity.Scopes, "balance:migrate")) {
+		redirectErr("exchange_failed")
+		return
+	}
+	if err := h.continueNewAPILogin(c, identity, browser, transaction.RedirectTo, cfg); err != nil {
 		reason := "login_failed"
 		if errors.Is(err, service.ErrUserNotActive) {
 			reason = "account_disabled"
@@ -208,11 +251,7 @@ func exchangeNewAPICode(ctx context.Context, cfg config.NewAPIConnectConfig, cod
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	client := http.Client{
-		Timeout: 10 * time.Second,
-		// A 307/308 must never forward the client secret to another endpoint.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := service.NewChirouHTTPClient(cfg)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -237,7 +276,7 @@ func exchangeNewAPICode(ctx context.Context, cfg config.NewAPIConnectConfig, cod
 	return &identity, nil
 }
 
-func (h *AuthHandler) continueNewAPILogin(c *gin.Context, identity *newAPIIdentity, browser, redirectTo string) error {
+func (h *AuthHandler) continueNewAPILogin(c *gin.Context, identity *newAPIIdentity, browser, redirectTo string, cfg service.NewAPIConnection) error {
 	ctx := c.Request.Context()
 	payload := oauthPendingSessionPayload{
 		Intent: oauthIntentLogin,
@@ -248,7 +287,7 @@ func (h *AuthHandler) continueNewAPILogin(c *gin.Context, identity *newAPIIdenti
 		},
 		BrowserSessionKey:      browser,
 		RedirectTo:             redirectTo,
-		UpstreamIdentityClaims: map[string]any{"issuer": identity.Issuer},
+		UpstreamIdentityClaims: map[string]any{"issuer": identity.Issuer, "connection_version": cfg.Version},
 		CompletionResponse:     map[string]any{"redirect": redirectTo},
 	}
 	user, err := h.findOAuthIdentityUser(ctx, payload.Identity)
@@ -275,8 +314,13 @@ func (h *AuthHandler) continueNewAPILogin(c *gin.Context, identity *newAPIIdenti
 	return h.createOAuthPendingSession(c, payload)
 }
 
-func (h *AuthHandler) validatePendingNewAPISession(session *dbent.PendingAuthSession) error {
-	if session.ProviderType == "newapi" && (h.cfg == nil || !h.cfg.NewAPI.Enabled || session.ProviderKey != h.cfg.NewAPI.IssuerURL) {
+func (h *AuthHandler) validatePendingNewAPISession(ctx context.Context, session *dbent.PendingAuthSession) error {
+	if session.ProviderType != "newapi" {
+		return nil
+	}
+	cfg, err := h.newAPIConnection(ctx)
+	version, _ := session.UpstreamIdentityClaims["connection_version"].(string)
+	if err != nil || !cfg.Enabled || session.ProviderKey != cfg.IssuerURL || cfg.Version != version {
 		return service.ErrPendingAuthSessionNotFound
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -20,7 +21,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// NewAPIMigrationService 负责与 New API 站点的额度迁移（当前支持一次性全额迁出 New API 常规余额，预留双向扩展）。
+// NewAPIMigrationService 支持原有整额迁移与 OAuth 用户授权的分笔迁移。
 type NewAPIMigrationService struct {
 	repo                 NewAPIMigrationRepository
 	settingRepo          SettingRepository
@@ -32,6 +33,8 @@ type NewAPIMigrationService struct {
 	encryptor            SecretEncryptor
 	client               NewAPIClient
 	cfg                  *config.Config
+	envProbeMu           sync.Mutex
+	envProbe             envConnectionProbe
 }
 
 // NewNewAPIMigrationService 构造 NewAPIMigrationService。
@@ -236,6 +239,9 @@ func (s *NewAPIMigrationService) UpdateAdminConfig(ctx context.Context, input *N
 	}
 
 	encryptedToken := existing.AdminAccessTokenEncrypted
+	if baseURL != existing.BaseURL {
+		encryptedToken = ""
+	}
 	if input.ClearAdminAccessToken {
 		encryptedToken = ""
 	}
@@ -324,6 +330,9 @@ func (s *NewAPIMigrationService) TestConnection(ctx context.Context, input *NewA
 		}
 	}
 	if adminToken == "" {
+		if strings.TrimRight(rawURL, "/") != stored.BaseURL {
+			return nil, ErrNewAPIConnectionChanged
+		}
 		decrypted, err := s.decryptAdminToken(stored)
 		if err != nil {
 			return nil, infraerrors.InternalServer("ADMIN_TOKEN_DECRYPT_FAILED", "failed to decrypt saved admin access token").WithCause(err)
@@ -412,7 +421,7 @@ func (s *NewAPIMigrationService) GetUserInfo(ctx context.Context) (*NewAPIMigrat
 		}
 	}
 	if siteName == "" {
-		siteName = "New API"
+		siteName = NewAPIDisplayName
 	}
 	return &NewAPIMigrationUserInfo{
 		Enabled:            stored.Enabled,
@@ -435,6 +444,15 @@ func (s *NewAPIMigrationService) loadActiveFromConfig(ctx context.Context) (*sto
 	}
 	if !stored.MigrateFromEnabled {
 		return nil, "", ErrNewAPIMigrationDirectionClosed
+	}
+	if s.settingRepo != nil {
+		conn, err := s.NewAPIConnection(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		if conn.Version != "" || conn.Enabled {
+			return nil, "", ErrNewAPIMigrationDisabled
+		}
 	}
 	if strings.TrimSpace(stored.BaseURL) == "" {
 		return nil, "", ErrNewAPIMigrationNotConfigured
@@ -471,7 +489,7 @@ func (s *NewAPIMigrationService) resolveQuotaPerUnitAndSiteName(
 		}
 	}
 	if siteName == "" {
-		siteName = "New API"
+		siteName = NewAPIDisplayName
 	}
 	return quotaPerUnit, siteName
 }
@@ -761,23 +779,7 @@ func (s *NewAPIMigrationService) ExecuteFromNewAPI(
 		)
 	}
 
-	// 8. 异步清理余额和鉴权缓存，避免多 API Key 逐个删 Redis 缓存阻塞迁移响应导致前端超时。
-	if s.authCacheInvalidator != nil {
-		go func(uid int64) {
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			s.authCacheInvalidator.InvalidateAuthCacheByUserID(cacheCtx, uid)
-		}(subUser.ID)
-	}
-	if s.billingCacheService != nil {
-		go func(uid int64) {
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := s.billingCacheService.InvalidateUserBalance(cacheCtx, uid); err != nil {
-				logger.LegacyPrintf("service.new_api_migration", "invalidate user balance cache failed: user_id=%d err=%v", uid, err)
-			}
-		}(subUser.ID)
-	}
+	s.invalidateNewAPIBalance(subUser.ID)
 
 	record.Status = NewAPIMigrationStatusCompleted
 	record.Sub2APIBalanceBefore = change.Old
@@ -786,10 +788,28 @@ func (s *NewAPIMigrationService) ExecuteFromNewAPI(
 	record.RedeemCodeID = redeemCodeID
 	record.CompletedAt = &now
 
-	return &NewAPIMigrationExecuteResult{
-		Record:     record,
-		NewBalance: change.New,
-	}, nil
+	return &NewAPIMigrationExecuteResult{Record: record, NewBalance: change.New}, nil
+}
+
+func (s *NewAPIMigrationService) invalidateNewAPIBalance(userID int64) {
+	// 异步清理余额和鉴权缓存，避免多 API Key 逐个删 Redis 缓存阻塞迁移响应导致前端超时。
+	if s.authCacheInvalidator != nil {
+		go func(uid int64) {
+			cacheCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			s.authCacheInvalidator.InvalidateAuthCacheByUserID(cacheCtx, uid)
+		}(userID)
+	}
+	if s.billingCacheService != nil {
+		go func(uid int64) {
+			cacheCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := s.billingCacheService.InvalidateUserBalance(cacheCtx, uid); err != nil {
+				logger.LegacyPrintf("service.new_api_migration", "invalidate user balance cache failed: user_id=%d err=%v", uid, err)
+			}
+		}(userID)
+	}
+
 }
 
 func (s *NewAPIMigrationService) classifyDuplicateMigrationError(ctx context.Context, siteURL string, newAPIUserID int64) error {

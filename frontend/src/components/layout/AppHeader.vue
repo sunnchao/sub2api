@@ -386,6 +386,9 @@ const pageTitle = computed(() => {
 
 const pageDescription = computed(() => {
   const descKey = routeMetaKeys.value.descriptionKey
+  if (descKey === 'newApiMigration.description') {
+    return t(descKey, { providerName: appStore.cachedPublicSettings?.newapi_provider_name || 'Chirou API' })
+  }
   if (descKey) {
     return t(descKey)
   }

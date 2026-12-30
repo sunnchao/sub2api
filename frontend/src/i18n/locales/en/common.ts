@@ -359,12 +359,12 @@ export default {
       signIn: 'Continue with {providerName}'
     },
     newapi: {
-      signIn: 'Continue with New API',
-      title: 'New API Sign-In',
-      cancelled: 'New API sign-in was cancelled.',
-      expired: 'This sign-in request is invalid or has expired. Please sign in with New API again.',
+      signIn: 'Continue with {providerName}',
+      title: '{providerName} Sign-In',
+      cancelled: '{providerName} sign-in was cancelled.',
+      expired: 'This sign-in request is invalid or has expired. Please sign in with {providerName} again.',
       disabled: 'This account has been disabled.',
-      failed: 'New API sign-in failed. Return to the login page to try again.'
+      failed: '{providerName} sign-in failed. Return to the login page to try again.'
     },
     oidc: {
       signIn: 'Continue with {providerName}',

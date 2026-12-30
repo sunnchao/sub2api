@@ -28,6 +28,7 @@ function updateDocumentTitle() {
   ]
   document.title = resolveRouteDocumentTitle(route, appStore.siteName, customMenuItems, {
     billingMode: resolvePurchaseDisplayBillingMode(appStore.cachedPublicSettings),
+    newAPIProviderName: appStore.cachedPublicSettings?.newapi_provider_name,
   })
 }
 
@@ -49,6 +50,7 @@ watch(
     () => route.meta.titleKey,
     () => appStore.siteName,
     () => appStore.cachedPublicSettings?.custom_menu_items,
+    () => appStore.cachedPublicSettings?.newapi_provider_name,
     () => appStore.cachedPublicSettings?.subscription_enabled,
     () => appStore.cachedPublicSettings?.payment_balance_disabled,
     () => appStore.cachedPublicSettings?.payment_enabled,
@@ -155,8 +157,8 @@ onMounted(async () => {
     // If setup endpoint fails, assume normal mode and continue
   }
 
-  // Load public settings into appStore (will be cached for other components)
-  await appStore.fetchPublicSettings()
+  // An embedded settings snapshot may come from another replica's HTML cache.
+  await appStore.fetchPublicSettings(Boolean(window.__APP_CONFIG__))
 
   // Re-resolve document title now that site settings are available
   updateDocumentTitle()

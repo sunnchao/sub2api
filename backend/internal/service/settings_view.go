@@ -387,6 +387,7 @@ type PublicSettings struct {
 	PaymentBalanceDisabled   bool
 	OIDCOAuthEnabled         bool
 	NewAPIOAuthEnabled       bool
+	NewAPIProviderName       string
 	OIDCOAuthProviderName    string
 	GitHubOAuthEnabled       bool
 	GoogleOAuthEnabled       bool

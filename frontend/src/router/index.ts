@@ -136,8 +136,7 @@ const routes: RouteRecordRaw[] = [
     props: { provider: 'newapi' },
     meta: {
       requiresAuth: false,
-      title: 'New API Sign-In',
-      titleKey: 'auth.newapi.title'
+      title: 'Chirou API Sign-In'
     }
   },
   {
@@ -653,7 +652,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'New API Quota Migration',
+      title: 'Chirou API Quota Migration',
       titleKey: 'newApiMigration.adminTitle',
       descriptionKey: 'newApiMigration.adminDescription'
     }
@@ -898,6 +897,7 @@ router.beforeEach(async (to, _from, next) => {
   ]
   document.title = resolveRouteDocumentTitle(to, appStore.siteName, customMenuItems, {
     billingMode: resolvePurchaseDisplayBillingMode(appStore.cachedPublicSettings),
+    newAPIProviderName: appStore.cachedPublicSettings?.newapi_provider_name,
   })
 
   // Check if route requires authentication
