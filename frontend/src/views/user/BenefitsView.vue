@@ -28,7 +28,29 @@
             </span>
           </button>
         </div>
-        <button class="btn btn-secondary" @click="load" :disabled="busy">{{ t('benefit.refresh') }}</button>
+        <div class="flex items-center gap-2.5">
+          <span
+            v-if="isRefreshingWithData"
+            data-test="benefits-refreshing-indicator"
+            role="status"
+            aria-live="polite"
+            class="inline-flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400"
+          >
+            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-primary-500"></span>
+            {{ t('benefit.refreshing') }}
+          </span>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            data-test="benefits-refresh-btn"
+            :disabled="activeTabLoading"
+            :aria-busy="activeTabLoading"
+            @click="refreshActiveTab"
+          >
+            <Icon name="refresh" size="sm" :class="activeTabLoading ? 'animate-spin' : ''" />
+            <span>{{ t('benefit.refresh') }}</span>
+          </button>
+        </div>
       </div>
 
       <template v-if="activeTab === 'timed-open'">
@@ -36,7 +58,87 @@
           <p class="font-medium text-gray-900 dark:text-white">{{ t('benefit.timedOpen.subtitle') }}</p>
           <p class="text-xs">{{ t('benefit.timedOpen.multiGroupTip') }}</p>
         </div>
-        <div v-if="timedOpenItems.length" class="grid gap-4 md:grid-cols-2">
+        <div
+          v-if="showTimedOpenSkeleton"
+          data-test="timed-open-skeleton"
+          role="status"
+          aria-busy="true"
+          :aria-label="t('benefit.timedOpen.loading')"
+          class="grid gap-4 md:grid-cols-2"
+        >
+          <span class="sr-only">{{ t('benefit.timedOpen.loading') }}</span>
+          <div
+            v-for="i in 2"
+            :key="i"
+            class="card flex min-w-0 flex-col justify-between gap-4 border-t-4 border-t-gray-200 p-5 dark:border-t-dark-700"
+          >
+            <div class="space-y-3">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1 space-y-2">
+                  <Skeleton width="55%" height="20px" class="rounded" />
+                  <Skeleton width="72%" height="14px" class="rounded" />
+                </div>
+                <Skeleton width="68px" height="22px" class="shrink-0 rounded-md" />
+              </div>
+              <Skeleton width="88%" height="14px" class="rounded" />
+              <Skeleton width="210px" height="24px" class="max-w-full rounded" />
+              <div class="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800/60">
+                <Skeleton width="46%" height="14px" class="rounded" />
+                <Skeleton width="78%" height="12px" class="rounded" />
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <Skeleton width="76px" height="20px" class="rounded" />
+                <Skeleton width="108px" height="20px" class="rounded" />
+              </div>
+              <Skeleton width="52%" height="14px" class="rounded" />
+            </div>
+            <div class="flex items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-dark-700">
+              <Skeleton width="160px" height="12px" class="rounded" />
+              <Skeleton width="108px" height="30px" class="rounded-md" />
+            </div>
+          </div>
+        </div>
+        <div
+          v-else-if="timedOpenError && !timedOpenItems.length"
+          data-test="timed-open-error"
+          role="alert"
+          class="card flex flex-col items-center justify-center gap-3 p-8 text-center"
+        >
+          <Icon name="exclamationCircle" size="lg" class="text-red-500 dark:text-red-400" />
+          <div class="space-y-1">
+            <p class="font-medium text-gray-900 dark:text-white">{{ t('benefit.loadFailed') }}</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('benefit.loadFailedHint') }}</p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-test="timed-open-retry-btn"
+            @click="loadTimedOpen"
+          >
+            {{ t('benefit.retryLoad') }}
+          </button>
+        </div>
+        <template v-else-if="timedOpenItems.length">
+          <div
+            v-if="timedOpenError"
+            data-test="timed-open-refresh-error"
+            role="alert"
+            class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300"
+          >
+            <span>{{ t('benefit.loadFailed') }} · {{ t('benefit.loadFailedHint') }}</span>
+            <button
+              type="button"
+              class="font-medium underline underline-offset-2 hover:opacity-80"
+              data-test="timed-open-retry-btn"
+              @click="loadTimedOpen"
+            >
+              {{ t('benefit.retryLoad') }}
+            </button>
+          </div>
+          <div
+            class="grid gap-4 transition-opacity duration-200 md:grid-cols-2"
+            :class="timedOpenLoading ? 'opacity-80' : ''"
+          >
           <article
             v-for="item in timedOpenItems"
             :key="item.campaign_id"
@@ -141,8 +243,9 @@
               </router-link>
             </div>
           </article>
-        </div>
-        <p v-else-if="!busy" class="card p-8 text-center text-gray-500">
+          </div>
+        </template>
+        <p v-else data-test="timed-open-empty" class="card p-8 text-center text-gray-500 dark:text-gray-400">
           {{ t('benefit.timedOpen.emptyUser') }}
         </p>
       </template>
@@ -156,101 +259,240 @@
         <p>{{ t('benefit.autoHint') }}</p>
         <p>{{ t('benefit.onlyHint') }}</p>
       </div>
-      <BenefitPanel kind="summary" :key="'summary' + version" :show-link="false" />
-      <section v-for="g in choices" :key="g.id" class="card space-y-4 border-l-4 border-l-amber-400 p-5">
-        <h2 class="font-semibold">#{{ g.order_id }} · {{ t('benefit.' + orderBenefitState(g)) }}</h2>
-        <p>{{ t('benefit.chooseBy', { date: benefitDate(g.choose_by) }) }}</p>
-        <div
-          v-for="(item, i) in g.tier.rewards"
-          :key="i"
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <span
-            >{{ item.name }} · {{ item.tokens.toLocaleString() }} Token ·
-            {{ item.routes.map(routeName).join(' / ') }} · {{ t('benefit.valid', { days: item.days }) }}</span
-          >
-          <button
-            class="btn btn-primary"
-            :disabled="busy || g.frozen || Date.parse(g.choose_by) <= Date.now()"
-            @click="choose(g.id, i, item)"
-          >
-            {{ t('benefit.choose') }}
-          </button>
-        </div>
-      </section>
-      <section v-for="pack in packs" :key="pack.id" class="card min-w-0 space-y-4 p-5">
-        <div class="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 class="text-base font-semibold">{{ pack.scope.name }} · #{{ pack.order_id }}</h2>
-            <div
-              v-for="route in pack.scope.routes"
-              :key="route.group + route.model"
-              class="mt-1 text-gray-500 dark:text-gray-400"
-            >
-              {{ routeName(route) }} · max_tokens ≤ {{ route.output_limit }} · {{ t('benefit.input_limit') }}
-              {{ route.input_limit }}
+      <BenefitPanel kind="summary" :refresh-key="packsRefreshSeq" :show-link="false" :show-skeleton="true" />
+      <div
+        v-if="showPacksSkeleton"
+        data-test="packs-skeleton"
+        role="status"
+        aria-busy="true"
+        :aria-label="t('benefit.loadingPacks')"
+        class="space-y-4"
+      >
+        <span class="sr-only">{{ t('benefit.loadingPacks') }}</span>
+        <div v-for="i in 2" :key="i" class="card min-w-0 space-y-4 p-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1 space-y-2">
+              <Skeleton width="220px" height="20px" class="max-w-full rounded" />
+              <Skeleton width="65%" height="14px" class="rounded" />
             </div>
+            <Skeleton width="150px" height="16px" class="rounded" />
           </div>
-          <div>
-            <span class="text-amber-600" v-if="pack.blocked">{{ t('benefit.blocked') }} · </span
-            >{{ t('benefit.expires_at') }} {{ benefitDate(pack.expires_at) }}
+          <Skeleton width="100%" height="8px" class="rounded-full" />
+          <div class="flex flex-wrap gap-6">
+            <Skeleton v-for="j in 5" :key="j" width="76px" height="14px" class="rounded" />
           </div>
+          <Skeleton width="42%" height="14px" class="rounded" />
+          <Skeleton width="84px" height="14px" class="rounded" />
         </div>
-        <div class="flex h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
-          <div
-            v-for="field in fields"
-            :key="field"
-            :class="colors[field]"
-            :style="{ width: (100 * pack[field]) / pack.total + '%' }"
-          ></div>
+      </div>
+      <div
+        v-else-if="packsError && !packs.length && !choices.length"
+        data-test="packs-error"
+        role="alert"
+        class="card flex flex-col items-center justify-center gap-3 p-8 text-center"
+      >
+        <Icon name="exclamationCircle" size="lg" class="text-red-500 dark:text-red-400" />
+        <div class="space-y-1">
+          <p class="font-medium text-gray-900 dark:text-white">{{ t('benefit.loadFailed') }}</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('benefit.loadFailedHint') }}</p>
         </div>
-        <div class="flex flex-wrap gap-6 tabular-nums">
-          <div v-for="field in fields" :key="field">
-            <span class="inline-block h-2 w-2 rounded-full" :class="colors[field]"></span>
-            {{ t('benefit.' + field) }} <strong>{{ pack[field].toLocaleString() }}</strong>
-          </div>
-        </div>
-        <div>{{ t('benefit.keys') }} · {{ matching(pack) || '—' }}</div>
-        <details @toggle="ledgerToggle(pack.id, $event)">
-          <summary class="cursor-pointer text-primary-600 dark:text-primary-400">
-            {{ t('benefit.ledger') }}
-          </summary>
-          <div class="overflow-x-auto">
-            <table class="w-full whitespace-nowrap text-left">
-              <tbody>
-                <tr
-                  v-for="entry in ledgers[pack.id]"
-                  :key="entry.id"
-                  class="border-b border-gray-100 dark:border-dark-700"
-                >
-                  <td class="px-3 py-2">{{ benefitDate(entry.created_at) }}</td>
-                  <td class="px-3 py-2">{{ t('benefit.' + entry.action) }}</td>
-                  <td class="px-3 py-2">{{ entry.category ? t('benefit.' + entry.category) : '—' }}</td>
-                  <td class="px-3 py-2">{{ entry.amount.toLocaleString() }}</td>
-                  <td class="select-all px-3 py-2 font-mono text-xs">{{ entry.event }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <button v-if="more[pack.id]" class="btn btn-secondary" @click="ledger(pack.id)">
-            {{ t('benefit.next') }}
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          data-test="packs-retry-btn"
+          @click="loadPacksTab(true)"
+        >
+          {{ t('benefit.retryLoad') }}
+        </button>
+      </div>
+      <template v-else-if="choices.length || packs.length">
+        <div
+          v-if="packsError"
+          data-test="packs-refresh-error"
+          role="alert"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300"
+        >
+          <span>{{ t('benefit.loadFailed') }} · {{ t('benefit.loadFailedHint') }}</span>
+          <button
+            type="button"
+            class="font-medium underline underline-offset-2 hover:opacity-80"
+            data-test="packs-retry-btn"
+            @click="loadPacksTab(true)"
+          >
+            {{ t('benefit.retryLoad') }}
           </button>
-        </details>
-      </section>
-      <p v-if="!busy && !packs.length && !choices.length" class="card p-8 text-center">
+        </div>
+        <div
+          class="space-y-5 transition-opacity duration-200"
+          :class="packsLoading ? 'opacity-80' : ''"
+        >
+          <section v-for="g in choices" :key="g.id" class="card space-y-4 border-l-4 border-l-amber-400 p-5">
+            <h2 class="font-semibold">#{{ g.order_id }} · {{ t('benefit.' + orderBenefitState(g)) }}</h2>
+            <p>{{ t('benefit.chooseBy', { date: benefitDate(g.choose_by) }) }}</p>
+            <div
+              v-for="(item, i) in g.tier.rewards"
+              :key="i"
+              class="flex flex-wrap items-center justify-between gap-2"
+            >
+              <span
+                >{{ item.name }} · {{ item.tokens.toLocaleString() }} Token ·
+                {{ item.routes.map(routeName).join(' / ') }} · {{ t('benefit.valid', { days: item.days }) }}</span
+              >
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="choosingGrantId !== null || packsLoading || g.frozen || Date.parse(g.choose_by) <= Date.now()"
+                @click="choose(g.id, i, item)"
+              >
+                <Icon v-if="choosingGrantId === g.id" name="refresh" size="sm" class="animate-spin" />
+                {{ t('benefit.choose') }}
+              </button>
+            </div>
+          </section>
+          <section v-for="pack in packs" :key="pack.id" class="card min-w-0 space-y-4 p-5">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 class="text-base font-semibold">{{ pack.scope.name }} · #{{ pack.order_id }}</h2>
+                <div
+                  v-for="route in pack.scope.routes"
+                  :key="route.group + route.model"
+                  class="mt-1 text-gray-500 dark:text-gray-400"
+                >
+                  {{ routeName(route) }} · max_tokens ≤ {{ route.output_limit }} · {{ t('benefit.input_limit') }}
+                  {{ route.input_limit }}
+                </div>
+              </div>
+              <div>
+                <span class="text-amber-600" v-if="pack.blocked">{{ t('benefit.blocked') }} · </span
+                >{{ t('benefit.expires_at') }} {{ benefitDate(pack.expires_at) }}
+              </div>
+            </div>
+            <div class="flex h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+              <div
+                v-for="field in fields"
+                :key="field"
+                :class="colors[field]"
+                :style="{ width: (100 * pack[field]) / pack.total + '%' }"
+              ></div>
+            </div>
+            <div class="flex flex-wrap gap-6 tabular-nums">
+              <div v-for="field in fields" :key="field">
+                <span class="inline-block h-2 w-2 rounded-full" :class="colors[field]"></span>
+                {{ t('benefit.' + field) }} <strong>{{ pack[field].toLocaleString() }}</strong>
+              </div>
+            </div>
+            <div data-test="pack-matching-keys" class="flex flex-wrap items-center gap-1.5">
+              <span>{{ t('benefit.keys') }} ·</span>
+              <span
+                v-if="packAuxLoading && !packAuxLoaded"
+                data-test="pack-keys-loading"
+                role="status"
+                aria-busy="true"
+                class="inline-flex items-center"
+              >
+                <Skeleton width="128px" height="14px" class="rounded" />
+                <span class="sr-only">{{ t('common.loading') }}</span>
+              </span>
+              <span
+                v-else-if="packAuxFailed && !packAuxLoaded"
+                class="inline-flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300"
+              >
+                <span>{{ t('benefit.keysLoadFailed') }}</span>
+                <button
+                  type="button"
+                  data-test="pack-keys-retry-btn"
+                  class="font-medium underline underline-offset-2 hover:opacity-80"
+                  @click="loadPackAux"
+                >
+                  {{ t('benefit.retryLoad') }}
+                </button>
+              </span>
+              <span v-else>{{ matching(pack) || '—' }}</span>
+            </div>
+            <details @toggle="ledgerToggle(pack.id, $event)">
+              <summary class="cursor-pointer text-primary-600 dark:text-primary-400">
+                {{ t('benefit.ledger') }}
+              </summary>
+              <div
+                v-if="ledgerLoading[pack.id] && !(ledgers[pack.id]?.length)"
+                data-test="pack-ledger-loading"
+                role="status"
+                aria-busy="true"
+                class="mt-2 space-y-2"
+              >
+                <span class="sr-only">{{ t('common.loading') }}</span>
+                <div
+                  v-for="row in 3"
+                  :key="row"
+                  class="h-8 animate-pulse rounded bg-gray-100 dark:bg-dark-800/70"
+                ></div>
+              </div>
+              <div
+                v-else-if="ledgerError[pack.id] && !(ledgers[pack.id]?.length)"
+                role="alert"
+                class="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-600 dark:text-red-400"
+              >
+                <span>{{ t('benefit.ledgerLoadFailed') }}</span>
+                <button
+                  type="button"
+                  class="font-medium underline underline-offset-2 hover:opacity-80"
+                  @click="ledger(pack.id)"
+                >
+                  {{ t('benefit.retryLoad') }}
+                </button>
+              </div>
+              <template v-else-if="ledgers[pack.id]?.length">
+                <div class="overflow-x-auto">
+                  <table class="w-full whitespace-nowrap text-left">
+                    <tbody>
+                      <tr
+                        v-for="entry in ledgers[pack.id]"
+                        :key="entry.id"
+                        class="border-b border-gray-100 dark:border-dark-700"
+                      >
+                        <td class="px-3 py-2">{{ benefitDate(entry.created_at) }}</td>
+                        <td class="px-3 py-2">{{ t('benefit.' + entry.action) }}</td>
+                        <td class="px-3 py-2">{{ entry.category ? t('benefit.' + entry.category) : '—' }}</td>
+                        <td class="px-3 py-2">{{ entry.amount.toLocaleString() }}</td>
+                        <td class="select-all px-3 py-2 font-mono text-xs">{{ entry.event }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <button
+                  v-if="more[pack.id]"
+                  type="button"
+                  class="btn btn-secondary mt-2"
+                  :disabled="ledgerLoading[pack.id]"
+                  @click="ledger(pack.id)"
+                >
+                  <Icon v-if="ledgerLoading[pack.id]" name="refresh" size="xs" class="animate-spin" />
+                  {{ t('benefit.next') }}
+                </button>
+              </template>
+              <p v-else-if="ledgers[pack.id]" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                {{ t('benefit.empty') }}
+              </p>
+            </details>
+          </section>
+        </div>
+      </template>
+      <p v-else data-test="packs-empty" class="card p-8 text-center text-gray-500 dark:text-gray-400">
         {{ t('benefit.empty') }}
       </p>
-      <BenefitPanel kind="usage" :key="'usage' + version" expanded :show-link="false" />
+      <BenefitPanel kind="usage" :refresh-key="packsRefreshSeq" expanded :show-link="false" :show-skeleton="true" />
       </template>
     </div>
   </AppLayout>
 </template>
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BenefitPanel from '@/components/user/BenefitPanel.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
+import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
 import { keysAPI, userGroupsAPI } from '@/api'
 import type { ApiKey, Group } from '@/types'
@@ -281,7 +523,6 @@ const { t, te } = useI18n(),
 const activeTab = ref<'packs' | 'timed-open'>(
   route.query.tab === 'timed-open' ? 'timed-open' : 'packs'
 )
-const timedOpenItems = ref<UserTimedOpenItem[]>([])
 const nowMs = ref(Date.now())
 let tickTimer: ReturnType<typeof setInterval> | null = null
 watch(
@@ -357,14 +598,57 @@ const colors = {
   revoked: 'bg-red-400'
 }
 const fields = Object.keys(colors) as (keyof typeof colors)[]
-const busy = ref(false),
-  version = ref(0),
-  packs = ref<TokenPack[]>([]),
-  choices = ref<Grant[]>([])
-const groups = ref<Group[]>([]),
-  keys = ref<ApiKey[]>([]),
-  ledgers = ref<Record<number, Entry[]>>({}),
-  more = ref<Record<number, boolean>>({})
+const timedOpenItems = ref<UserTimedOpenItem[]>([])
+const timedOpenLoading = ref(true)
+const timedOpenError = ref(false)
+let timedOpenReqId = 0
+
+const packs = ref<TokenPack[]>([])
+const choices = ref<Grant[]>([])
+const packsLoading = ref(true)
+const packsError = ref(false)
+const packsRefreshSeq = ref(0)
+const choosingGrantId = ref<number | null>(null)
+let packsReqId = 0
+
+const groups = ref<Group[]>([])
+const groupsLoading = ref(true)
+const groupsLoaded = ref(false)
+const groupsError = ref(false)
+let groupsReqId = 0
+
+const keys = ref<ApiKey[]>([])
+const keysLoading = ref(true)
+const keysLoaded = ref(false)
+const keysError = ref(false)
+let keysReqId = 0
+
+const ledgers = ref<Record<number, Entry[]>>({})
+const more = ref<Record<number, boolean>>({})
+const ledgerLoading = ref<Record<number, boolean>>({})
+const ledgerError = ref<Record<number, boolean>>({})
+
+const packAuxLoading = computed(() => groupsLoading.value || keysLoading.value)
+const packAuxLoaded = computed(() => groupsLoaded.value && keysLoaded.value)
+const packAuxFailed = computed(() => !packAuxLoading.value && (groupsError.value || keysError.value))
+const showTimedOpenSkeleton = computed(
+  () => timedOpenLoading.value && timedOpenItems.value.length === 0
+)
+const showPacksSkeleton = computed(
+  () => packsLoading.value && packs.value.length === 0 && choices.value.length === 0
+)
+const activeTabLoading = computed(() =>
+  activeTab.value === 'timed-open'
+    ? timedOpenLoading.value
+    : packsLoading.value || packAuxLoading.value
+)
+const isRefreshingWithData = computed(() =>
+  activeTab.value === 'timed-open'
+    ? timedOpenLoading.value && timedOpenItems.value.length > 0
+    : (packsLoading.value || packAuxLoading.value) &&
+      (packs.value.length > 0 || choices.value.length > 0)
+)
+
 const routeName = (r: BenefitRoute) =>
   [
     groups.value.find((g) => g.id === r.group)?.name || '#' + r.group,
@@ -389,29 +673,112 @@ async function all<T>(kind: string) {
     if (page.length < 100) return rows
   } while (true)
 }
-async function load() {
-  busy.value = true
+async function loadTimedOpen() {
+  const reqId = ++timedOpenReqId
+  timedOpenLoading.value = true
+  timedOpenError.value = false
   try {
-    const [list, grants, available, page, timedOpen] = await Promise.all([
+    const list = await getUserTimedOpenCampaigns()
+    if (reqId !== timedOpenReqId) return
+    timedOpenItems.value = list || []
+  } catch {
+    if (reqId !== timedOpenReqId) return
+    timedOpenError.value = true
+    if (activeTab.value === 'timed-open') {
+      app.showError(t('benefit.error'))
+    }
+  } finally {
+    if (reqId === timedOpenReqId) {
+      timedOpenLoading.value = false
+    }
+  }
+}
+async function loadPacksCore() {
+  const reqId = ++packsReqId
+  packsLoading.value = true
+  packsError.value = false
+  try {
+    const [list, grants] = await Promise.all([
       all<TokenPack>(''),
-      all<Grant>('grants'),
-      userGroupsAPI.getAvailable(),
-      keysAPI.list(1, 100),
-      getUserTimedOpenCampaigns().catch(() => [] as UserTimedOpenItem[])
+      all<Grant>('grants')
     ])
+    if (reqId !== packsReqId) return
     packs.value = list
     choices.value = grants.filter((g) => g.status === 'choice')
-    groups.value = available
-    timedOpenItems.value = timedOpen || []
-    keys.value = page.items
-    for (let i = 2; i <= page.pages; i++) keys.value.push(...(await keysAPI.list(i, 100)).items)
     ledgers.value = {}
     more.value = {}
-    version.value++
+    ledgerLoading.value = {}
+    ledgerError.value = {}
   } catch {
-    app.showError(t('benefit.error'))
+    if (reqId !== packsReqId) return
+    packsError.value = true
+    if (activeTab.value === 'packs') {
+      app.showError(t('benefit.error'))
+    }
   } finally {
-    busy.value = false
+    if (reqId === packsReqId) {
+      packsLoading.value = false
+    }
+  }
+}
+async function loadAvailableGroups() {
+  const reqId = ++groupsReqId
+  groupsLoading.value = true
+  groupsError.value = false
+  try {
+    const available = await userGroupsAPI.getAvailable()
+    if (reqId !== groupsReqId) return
+    groups.value = available || []
+    groupsLoaded.value = true
+  } catch {
+    if (reqId !== groupsReqId) return
+    groupsError.value = true
+  } finally {
+    if (reqId === groupsReqId) {
+      groupsLoading.value = false
+    }
+  }
+}
+async function loadUserKeys() {
+  const reqId = ++keysReqId
+  keysLoading.value = true
+  keysError.value = false
+  try {
+    const page = await keysAPI.list(1, 100)
+    if (reqId !== keysReqId) return
+    const collected = [...page.items]
+    for (let i = 2; i <= page.pages; i++) {
+      const nextPage = await keysAPI.list(i, 100)
+      if (reqId !== keysReqId) return
+      collected.push(...nextPage.items)
+    }
+    keys.value = collected
+    keysLoaded.value = true
+  } catch {
+    if (reqId !== keysReqId) return
+    keysError.value = true
+  } finally {
+    if (reqId === keysReqId) {
+      keysLoading.value = false
+    }
+  }
+}
+function loadPackAux() {
+  void loadAvailableGroups()
+  void loadUserKeys()
+}
+function loadPacksTab(refreshPanels = false) {
+  void loadPacksCore()
+  loadPackAux()
+  if (refreshPanels) {
+    packsRefreshSeq.value++
+  }
+}
+function refreshActiveTab() {
+  if (activeTab.value === 'timed-open') {
+    void loadTimedOpen()
+  } else {
+    loadPacksTab(true)
   }
 }
 async function choose(id: number, index: number, item: Reward) {
@@ -419,30 +786,40 @@ async function choose(id: number, index: number, item: Reward) {
     !window.confirm(t('benefit.choose') + ' · ' + item.name + ' · ' + item.tokens.toLocaleString() + ' Token')
   )
     return
-  busy.value = true
+  choosingGrantId.value = id
   try {
     await chooseBenefit(id, index)
   } catch {
     app.showError(t('benefit.error'))
   } finally {
-    await load()
+    choosingGrantId.value = null
+    loadPacksTab(true)
   }
 }
 function ledgerToggle(id: number, event: Event) {
-  if ((event.target as HTMLDetailsElement).open && !ledgers.value[id]) void ledger(id)
+  if ((event.target as HTMLDetailsElement).open && !ledgers.value[id] && !ledgerLoading.value[id]) {
+    void ledger(id)
+  }
 }
 async function ledger(id: number) {
+  if (ledgerLoading.value[id]) return
+  ledgerLoading.value[id] = true
+  ledgerError.value[id] = false
   try {
     const entries = ledgers.value[id] || []
     const page = await benefits<Entry>('ledger', id, entries.length)
     ledgers.value[id] = entries.concat(page)
     more.value[id] = page.length === 100
   } catch {
+    ledgerError.value[id] = true
     app.showError(t('benefit.error'))
+  } finally {
+    ledgerLoading.value[id] = false
   }
 }
 onMounted(() => {
-  void load()
+  void loadTimedOpen()
+  loadPacksTab(false)
   tickTimer = setInterval(() => {
     nowMs.value = Date.now()
   }, 1000)

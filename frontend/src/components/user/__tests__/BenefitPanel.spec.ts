@@ -52,4 +52,55 @@ describe('benefit usage ledger', () => {
       expect(wrapper.get('[data-field="' + field + '"]').text()).toContain('—')
     }
   })
+
+  it('shows summary skeleton when showSkeleton is enabled while loading and transitions to values', async () => {
+    let resolveSummary!: (value: Array<Record<string, number>>) => void
+    benefits.mockReturnValueOnce(
+      new Promise<Array<Record<string, number>>>((resolve) => {
+        resolveSummary = resolve
+      })
+    )
+    const wrapper = mount(BenefitPanel, {
+      props: { kind: 'summary', showLink: false, showSkeleton: true },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
+    })
+
+    const skeleton = wrapper.get('[data-test="benefit-panel-summary-skeleton"]')
+    expect(skeleton.attributes('role')).toBe('status')
+    expect(skeleton.attributes('aria-busy')).toBe('true')
+
+    resolveSummary([{ available: 1000, used: 250, held: 50, saved: 1.5 }])
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="benefit-panel-summary-skeleton"]').exists()).toBe(false)
+    expect(wrapper.text().replaceAll(',', '')).toContain('1000')
+    expect(wrapper.text()).toContain('250')
+  })
+
+  it('reloads summary in place when refreshKey increments without hiding existing content', async () => {
+    benefits.mockResolvedValueOnce([{ available: 1000, used: 200, held: 0, saved: 0.5 }])
+    const wrapper = mount(BenefitPanel, {
+      props: { kind: 'summary', showLink: false, showSkeleton: true, refreshKey: 0 },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
+    })
+    await flushPromises()
+    expect(wrapper.text().replaceAll(',', '')).toContain('1000')
+
+    let resolveNext!: (value: Array<Record<string, number>>) => void
+    benefits.mockReturnValueOnce(
+      new Promise<Array<Record<string, number>>>((resolve) => {
+        resolveNext = resolve
+      })
+    )
+    await wrapper.setProps({ refreshKey: 1 })
+
+    expect(wrapper.find('[data-test="benefit-panel-summary-skeleton"]').exists()).toBe(false)
+    expect(wrapper.text().replaceAll(',', '')).toContain('1000')
+    expect(wrapper.get('section').attributes('aria-busy')).toBe('true')
+
+    resolveNext([{ available: 800, used: 400, held: 0, saved: 1.2 }])
+    await flushPromises()
+    expect(wrapper.text()).toContain('800')
+    expect(wrapper.get('section').attributes('aria-busy')).toBe('false')
+  })
 })

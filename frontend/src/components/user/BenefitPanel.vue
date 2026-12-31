@@ -1,5 +1,44 @@
 <template>
-  <section v-if="visible" class="card min-w-0 space-y-3 p-4 text-sm text-gray-700 dark:text-gray-200">
+  <section
+    v-if="props.showSkeleton && loading && !visible && kind === 'summary'"
+    data-test="benefit-panel-summary-skeleton"
+    role="status"
+    aria-busy="true"
+    :aria-label="t('common.loading')"
+    class="card min-w-0 p-4"
+  >
+    <span class="sr-only">{{ t('common.loading') }}</span>
+    <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div v-for="i in 4" :key="i" class="space-y-2">
+        <Skeleton width="48px" height="12px" class="rounded" />
+        <Skeleton width="88px" height="24px" class="rounded" />
+      </div>
+    </div>
+  </section>
+  <section
+    v-else-if="props.showSkeleton && loading && !visible && kind === 'usage'"
+    data-test="benefit-panel-usage-skeleton"
+    role="status"
+    aria-busy="true"
+    :aria-label="t('common.loading')"
+    class="card min-w-0 space-y-3 p-4"
+  >
+    <span class="sr-only">{{ t('common.loading') }}</span>
+    <Skeleton width="112px" height="16px" class="rounded" />
+    <div class="space-y-2">
+      <div
+        v-for="i in 3"
+        :key="i"
+        class="h-9 animate-pulse rounded-lg bg-gray-100 dark:bg-dark-800/70"
+      ></div>
+    </div>
+  </section>
+  <section
+    v-else-if="visible"
+    class="card min-w-0 space-y-3 p-4 text-sm text-gray-700 transition-opacity duration-200 dark:text-gray-200"
+    :class="{ 'opacity-80': loading }"
+    :aria-busy="loading"
+  >
     <router-link v-if="showLink" class="font-semibold text-primary-600 dark:text-primary-400" to="/benefits"
       >{{ t('benefit.title') }} →</router-link
     >
@@ -50,9 +89,11 @@
         </table>
       </div>
       <div v-if="offset || usage.length === 100" class="flex gap-2">
-        <button class="btn btn-secondary" :disabled="offset === 0" @click="page(offset - 100)">
+        <button class="btn btn-secondary" :disabled="paging || offset === 0" @click="page(offset - 100)">
+          <Icon v-if="paging" name="refresh" size="xs" class="animate-spin" />
           {{ t('benefit.previous') }}</button
-        ><button class="btn btn-secondary" :disabled="usage.length < 100" @click="page(offset + 100)">
+        ><button class="btn btn-secondary" :disabled="paging || usage.length < 100" @click="page(offset + 100)">
+          <Icon v-if="paging" name="refresh" size="xs" class="animate-spin" />
           {{ t('benefit.next') }}
         </button>
       </div>
@@ -62,6 +103,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import Skeleton from '@/components/common/Skeleton.vue'
+import Icon from '@/components/icons/Icon.vue'
 import {
   benefits,
   benefitDate,
@@ -76,7 +119,9 @@ const props = withDefaults(defineProps<{
   orderId?: number
   expanded?: boolean
   showLink?: boolean
-}>(), { showLink: true })
+  refreshKey?: number
+  showSkeleton?: boolean
+}>(), { showLink: true, refreshKey: 0, showSkeleton: false })
 const { t } = useI18n()
 const summaryFields = ['available', 'used', 'held', 'saved']
 const fields = [
@@ -97,7 +142,9 @@ const fields = [
 const order = ref<BenefitOrder>(),
   summary = ref<Record<string, number>>(),
   usage = ref<BenefitUsage[]>([]),
-  offset = ref(0)
+  offset = ref(0),
+  loading = ref(false),
+  paging = ref(false)
 const visible = computed(
   () => order.value || usage.value.length > 0 || offset.value > 0 || summary.value?.used != null
 )
@@ -128,12 +175,17 @@ const usageRows = computed(() => usage.value.map(row => {
 }))
 
 async function page(start: number) {
-  usage.value = await benefits<BenefitUsage>('usage', undefined, start)
-  offset.value = start
+  paging.value = true
+  try {
+    usage.value = await benefits<BenefitUsage>('usage', undefined, start)
+    offset.value = start
+  } finally {
+    paging.value = false
+  }
 }
 watch(
-  () => props.orderId,
-  async (id, _, cleanup) => {
+  [() => props.orderId, () => props.refreshKey],
+  async ([id], _, cleanup) => {
     let disposed = false
     let timer: ReturnType<typeof setTimeout>
     cleanup(() => {
@@ -142,6 +194,10 @@ watch(
     })
     let attempts = 0
     async function refresh() {
+      const isInitialAttempt = attempts === 0
+      if (isInitialAttempt) {
+        loading.value = true
+      }
       try {
         if (props.kind === 'order' && id) {
           const [row] = await benefits<BenefitOrder>('orders', id)
@@ -153,11 +209,22 @@ watch(
             attempts++ < 15
           )
             timer = setTimeout(refresh, 2500)
-        } else if (props.kind === 'summary')
-          summary.value = (await benefits<Record<string, number>>('summary'))[0]
-        else if (props.kind === 'usage') await page(0)
+        } else if (props.kind === 'summary') {
+          const row = (await benefits<Record<string, number>>('summary'))[0]
+          if (disposed) return
+          summary.value = row
+        } else if (props.kind === 'usage') {
+          const rows = await benefits<BenefitUsage>('usage', undefined, 0)
+          if (disposed) return
+          usage.value = rows
+          offset.value = 0
+        }
       } catch {
         /* Optional panel on an older server. */
+      } finally {
+        if (!disposed && isInitialAttempt) {
+          loading.value = false
+        }
       }
     }
     await refresh()

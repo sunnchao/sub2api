@@ -961,6 +961,31 @@ describe('user KeysView column settings', () => {
       expect(optionGroupIds(wrapper)).toEqual([])
     })
 
+    it('opens timed_open_group modal immediately with group skeleton and avoids flashing empty state', async () => {
+      let resolveGroups!: (value: typeof availableGroups) => void
+      getAvailableGroups.mockReturnValue(
+        new Promise((resolve) => {
+          resolveGroups = resolve
+        })
+      )
+      const originalSearch = window.location.search
+      window.history.replaceState({}, '', '/keys?timed_open_group=5')
+      try {
+        const wrapper = await mountView()
+        expect(wrapper.find('[data-test="form-groups-loading"]').exists()).toBe(true)
+        expect(wrapper.get('[data-test="form-groups-loading"]').attributes('aria-busy')).toBe('true')
+        expect(wrapper.get('[data-tour="key-form-provider"]').text()).not.toContain('common.noGroupsAvailable')
+
+        resolveGroups(availableGroups)
+        await flushPromises()
+
+        expect(wrapper.find('[data-test="form-groups-loading"]').exists()).toBe(false)
+        expect(selectedGroupIds(wrapper)).toEqual([5])
+      } finally {
+        window.history.replaceState({}, '', originalSearch || '/')
+      }
+    })
+
     it('renders ordered multi-group badges in the table and hydrates ordered groups in edit modal', async () => {
       listKeys.mockResolvedValue({
         items: [

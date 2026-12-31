@@ -569,7 +569,7 @@
             :aria-label="t('keys.providerLabel')"
             :model-value="selectedProviderFilter"
             :options="providerFilterOptions"
-            :placeholder="groups.length === 0 ? t('common.noGroupsAvailable') : t('keys.selectProvider')"
+            :placeholder="loadingGroups ? t('common.loading') : groups.length === 0 ? t('common.noGroupsAvailable') : t('keys.selectProvider')"
             :empty-text="t('common.noGroupsAvailable')"
             :disabled="providerFilterOptions.length === 0"
             searchable="auto"
@@ -595,7 +595,7 @@
                 </span>
               </span>
               <span v-else class="text-gray-400">
-                {{ groups.length === 0 ? t('common.noGroupsAvailable') : t('keys.selectProvider') }}
+                {{ loadingGroups ? t('common.loading') : groups.length === 0 ? t('common.noGroupsAvailable') : t('keys.selectProvider') }}
               </span>
             </template>
             <template #option="{ option, selected }">
@@ -633,7 +633,7 @@
               </div>
             </template>
           </Select>
-          <p v-if="groups.length === 0" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
+          <p v-if="!loadingGroups && !groupsLoadError && groups.length === 0" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400" aria-live="polite">
             {{ t('common.noGroupsAvailable') }}
           </p>
         </div>
@@ -667,58 +667,98 @@
               </div>
             </div>
             <div class="max-h-56 divide-y divide-gray-100 overflow-y-auto p-1.5 dark:divide-dark-700">
-              <button
-                v-for="option in filteredFormGroupOptions"
-                :key="option.value"
-                type="button"
-                data-test="form-group-option"
-                :data-group-id="option.value"
-                @click="toggleFormGroup(option.value)"
-                :class="[
-                  'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm transition-colors',
-                  getFormGroupOrder(option.value) > 0
-                    ? 'bg-primary-50/80 dark:bg-primary-900/20'
-                    : 'hover:bg-gray-50 dark:hover:bg-dark-700/70'
-                ]"
+              <div
+                v-if="loadingGroups && groups.length === 0"
+                data-test="form-groups-loading"
+                role="status"
+                aria-busy="true"
+                :aria-label="t('common.loading')"
+                class="space-y-1.5 p-1"
               >
-                <span
+                <span class="sr-only">{{ t('common.loading') }}</span>
+                <div
+                  v-for="i in 3"
+                  :key="i"
+                  class="flex items-center gap-3 rounded-lg px-2 py-2"
+                >
+                  <div class="h-5 w-5 shrink-0 animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
+                  <div class="min-w-0 flex-1 space-y-1.5">
+                    <div class="h-3.5 w-36 max-w-full animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
+                    <div class="h-3 w-52 max-w-full animate-pulse rounded bg-gray-100 dark:bg-dark-700/70"></div>
+                  </div>
+                  <div class="h-4 w-12 shrink-0 animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
+                </div>
+              </div>
+              <div
+                v-else-if="groupsLoadError && groups.length === 0"
+                data-test="form-groups-error"
+                role="alert"
+                class="flex flex-col items-center justify-center gap-2 py-5 text-center text-xs text-red-600 dark:text-red-400"
+              >
+                <span>{{ t('benefit.loadFailed') }}</span>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  data-test="form-groups-retry-btn"
+                  @click="loadGroups"
+                >
+                  {{ t('benefit.retryLoad') }}
+                </button>
+              </div>
+              <template v-else>
+                <button
+                  v-for="option in filteredFormGroupOptions"
+                  :key="option.value"
+                  type="button"
+                  data-test="form-group-option"
+                  :data-group-id="option.value"
+                  @click="toggleFormGroup(option.value)"
                   :class="[
-                    'flex h-5 w-5 shrink-0 items-center justify-center rounded border text-[11px] font-bold tabular-nums transition-colors',
+                    'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm transition-colors',
                     getFormGroupOrder(option.value) > 0
-                      ? 'border-primary-600 bg-primary-600 text-white'
-                      : 'border-gray-300 bg-white text-transparent dark:border-dark-500 dark:bg-dark-700'
+                      ? 'bg-primary-50/80 dark:bg-primary-900/20'
+                      : 'hover:bg-gray-50 dark:hover:bg-dark-700/70'
                   ]"
                 >
-                  {{ getFormGroupOrder(option.value) > 0 ? getFormGroupOrder(option.value) : '' }}
-                </span>
-                <GroupOptionItem
-                  :name="option.label"
-                  :platform="option.platform"
-                  :subscription-type="option.subscriptionType"
-                  :rate-multiplier="option.rate"
-                  :user-rate-multiplier="option.userRate"
-                  :peak-rate-enabled="option.peakRateEnabled"
-                  :peak-start="option.peakStart"
-                  :peak-end="option.peakEnd"
-                  :peak-rate-multiplier="option.peakRateMultiplier"
-                  :description="option.description"
-                  :selected="getFormGroupOrder(option.value) > 0"
-                  :show-checkmark="false"
-                />
-                <span
-                  v-if="timedOpenBadgeFromInfo(option.timedOpen)"
-                  class="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
-                  :class="timedOpenBadgeFromInfo(option.timedOpen)!.className"
+                  <span
+                    :class="[
+                      'flex h-5 w-5 shrink-0 items-center justify-center rounded border text-[11px] font-bold tabular-nums transition-colors',
+                      getFormGroupOrder(option.value) > 0
+                        ? 'border-primary-600 bg-primary-600 text-white'
+                        : 'border-gray-300 bg-white text-transparent dark:border-dark-500 dark:bg-dark-700'
+                    ]"
+                  >
+                    {{ getFormGroupOrder(option.value) > 0 ? getFormGroupOrder(option.value) : '' }}
+                  </span>
+                  <GroupOptionItem
+                    :name="option.label"
+                    :platform="option.platform"
+                    :subscription-type="option.subscriptionType"
+                    :rate-multiplier="option.rate"
+                    :user-rate-multiplier="option.userRate"
+                    :peak-rate-enabled="option.peakRateEnabled"
+                    :peak-start="option.peakStart"
+                    :peak-end="option.peakEnd"
+                    :peak-rate-multiplier="option.peakRateMultiplier"
+                    :description="option.description"
+                    :selected="getFormGroupOrder(option.value) > 0"
+                    :show-checkmark="false"
+                  />
+                  <span
+                    v-if="timedOpenBadgeFromInfo(option.timedOpen)"
+                    class="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="timedOpenBadgeFromInfo(option.timedOpen)!.className"
+                  >
+                    {{ timedOpenBadgeFromInfo(option.timedOpen)!.label }}
+                  </span>
+                </button>
+                <div
+                  v-if="filteredFormGroupOptions.length === 0"
+                  class="py-4 text-center text-sm text-gray-400 dark:text-gray-500"
                 >
-                  {{ timedOpenBadgeFromInfo(option.timedOpen)!.label }}
-                </span>
-              </button>
-              <div
-                v-if="filteredFormGroupOptions.length === 0"
-                class="py-4 text-center text-sm text-gray-400 dark:text-gray-500"
-              >
-                {{ t('common.noGroupsAvailable') }}
-              </div>
+                  {{ t('common.noGroupsAvailable') }}
+                </div>
+              </template>
             </div>
           </div>
 
@@ -2091,11 +2131,19 @@ const loadUsageStats = async (keyIds: number[], signal: AbortSignal) => {
   }
 }
 
+const loadingGroups = ref(false)
+const groupsLoadError = ref(false)
+
 const loadGroups = async () => {
+  loadingGroups.value = true
+  groupsLoadError.value = false
   try {
     groups.value = await userGroupsAPI.getAvailable()
   } catch (error) {
+    groupsLoadError.value = true
     console.error('Failed to load groups:', error)
+  } finally {
+    loadingGroups.value = false
   }
 }
 
@@ -2567,6 +2615,10 @@ onMounted(async () => {
     showCreateModal.value = true
   }
   const timedOpenGroupId = Number(params.get('timed_open_group') || 0)
+  const hasTimedOpenGroupParam = Number.isInteger(timedOpenGroupId) && timedOpenGroupId > 0
+  if (hasTimedOpenGroupParam) {
+    showCreateModal.value = true
+  }
   loadSavedColumns()
   loadApiKeys()
   const groupsPromise = loadGroups()
@@ -2574,13 +2626,12 @@ onMounted(async () => {
   loadPublicSettings()
   document.addEventListener('click', closeGroupSelector)
   resetTimer = setInterval(() => { now.value = new Date() }, 60000)
-  if (Number.isInteger(timedOpenGroupId) && timedOpenGroupId > 0) {
+  if (hasTimedOpenGroupParam) {
     await groupsPromise
-    if (groups.value.some((g) => g.id === timedOpenGroupId)) {
+    if (showCreateModal.value && groups.value.some((g) => g.id === timedOpenGroupId)) {
       if (!formData.value.group_ids.includes(timedOpenGroupId)) {
-        formData.value.group_ids = [timedOpenGroupId]
+        formData.value.group_ids = [timedOpenGroupId, ...formData.value.group_ids]
       }
-      showCreateModal.value = true
     }
   }
 })
