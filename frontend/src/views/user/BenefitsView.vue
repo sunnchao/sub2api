@@ -1,62 +1,265 @@
 <template>
   <AppLayout>
     <div class="min-w-0 space-y-5 text-sm text-gray-800 dark:text-gray-100">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap gap-2">
+      <section class="space-y-3" :aria-label="t('benefit.switcher.sectionLabel')">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+            {{ t('benefit.switcher.sectionLabel') }}
+          </span>
+          <div class="flex items-center gap-2.5">
+            <span
+              v-if="isRefreshingWithData"
+              data-test="benefits-refreshing-indicator"
+              role="status"
+              aria-live="polite"
+              class="inline-flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400"
+            >
+              <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-primary-500"></span>
+              {{ t('benefit.refreshing') }}
+            </span>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm focus:ring-0 focus-visible:ring-2 focus-visible:ring-primary-500/50 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-dark-950"
+              data-test="benefits-refresh-btn"
+              :disabled="activeTabLoading"
+              :aria-busy="activeTabLoading"
+              @click="refreshActiveTab"
+            >
+              <Icon name="refresh" size="sm" :class="activeTabLoading ? 'animate-spin' : ''" />
+              <span>{{ t('benefit.refresh') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          role="tablist"
+          :aria-label="t('benefit.switcher.sectionLabel')"
+          class="grid grid-cols-2 gap-2.5 sm:gap-3.5"
+          @keydown="onTablistKeydown"
+        >
           <button
+            ref="packsTabRef"
+            id="benefits-tab-packs"
             type="button"
-            class="btn"
-            :class="activeTab === 'packs' ? 'btn-primary' : 'btn-secondary'"
+            role="tab"
+            :aria-selected="activeTab === 'packs'"
+            :tabindex="activeTab === 'packs' ? 0 : -1"
+            aria-controls="benefits-panel-packs"
             data-test="benefits-tab-packs"
+            class="group relative flex min-w-0 flex-col gap-2 rounded-xl border p-3 text-left transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/60 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-dark-950 sm:gap-2.5 sm:p-4"
+            :class="
+              activeTab === 'packs'
+                ? 'border-primary-500 bg-gradient-to-br from-primary-50/85 via-white to-white shadow-sm ring-1 ring-primary-500/20 dark:border-primary-400/80 dark:from-primary-950/55 dark:via-dark-900 dark:to-dark-900 dark:ring-primary-400/25'
+                : 'border-gray-200 bg-white shadow-card hover:border-gray-300 hover:bg-gray-50/60 dark:border-dark-700/90 dark:bg-dark-900 dark:hover:border-dark-600 dark:hover:bg-dark-800/75'
+            "
             @click="switchBenefitTab('packs')"
           >
-            {{ t('benefit.timedOpen.tabTokenPacks') }}
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <span
+                data-test="benefits-tab-packs-index"
+                class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-wide transition-colors sm:text-xs"
+                :class="
+                  activeTab === 'packs'
+                    ? 'bg-primary-600 text-white shadow-sm dark:bg-primary-500'
+                    : 'bg-gray-100 text-gray-700 ring-1 ring-inset ring-gray-200/80 group-hover:bg-gray-200/70 dark:bg-dark-800 dark:text-gray-200 dark:ring-dark-700 dark:group-hover:bg-dark-700'
+                "
+              >
+                {{ t('benefit.switcher.benefitOneLabel') }}
+              </span>
+              <div
+                v-if="pendingChoicesCount > 0 || availablePacksCount > 0"
+                class="flex flex-wrap items-center justify-end gap-1"
+              >
+                <span
+                  v-if="pendingChoicesCount > 0"
+                  data-test="benefits-tab-packs-pending"
+                  class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium tabular-nums text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                >
+                  <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"></span>
+                  {{ t('benefit.switcher.pendingChoices', { count: pendingChoicesCount }) }}
+                </span>
+                <span
+                  v-if="availablePacksCount > 0"
+                  data-test="benefits-tab-packs-count"
+                  class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums"
+                  :class="
+                    activeTab === 'packs'
+                      ? 'bg-primary-100/90 text-primary-700 dark:bg-primary-500/20 dark:text-primary-200'
+                      : 'bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-gray-300'
+                  "
+                >
+                  {{ t('benefit.switcher.availablePacks', { count: availablePacksCount }) }}
+                </span>
+              </div>
+            </div>
+            <div class="flex min-w-0 items-start gap-2.5 sm:gap-3">
+              <span
+                class="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors sm:inline-flex"
+                :class="
+                  activeTab === 'packs'
+                    ? 'bg-primary-100 text-primary-600 dark:bg-primary-500/20 dark:text-primary-300'
+                    : 'bg-gray-100 text-gray-500 group-hover:text-gray-700 dark:bg-dark-800 dark:text-gray-400 dark:group-hover:text-gray-200'
+                "
+              >
+                <Icon name="gift" size="md" />
+              </span>
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <Icon
+                    name="gift"
+                    size="sm"
+                    class="shrink-0 sm:hidden"
+                    :class="
+                      activeTab === 'packs'
+                        ? 'text-primary-600 dark:text-primary-300'
+                        : 'text-gray-500 dark:text-gray-400'
+                    "
+                  />
+                  <span
+                    class="min-w-0 break-words text-sm font-semibold leading-snug sm:text-[15px]"
+                    :class="
+                      activeTab === 'packs'
+                        ? 'text-gray-900 dark:text-white'
+                        : 'text-gray-800 dark:text-gray-100'
+                    "
+                  >
+                    {{ t('benefit.timedOpen.tabTokenPacks') }}
+                  </span>
+                </div>
+                <p
+                  class="break-words text-[11px] leading-relaxed sm:text-xs"
+                  :class="
+                    activeTab === 'packs'
+                      ? 'text-gray-600 dark:text-gray-300'
+                      : 'text-gray-500 dark:text-gray-400'
+                  "
+                >
+                  {{ t('benefit.switcher.packsSubtitle') }}
+                </p>
+              </div>
+            </div>
           </button>
+
           <button
+            ref="timedOpenTabRef"
+            id="benefits-tab-timed-open"
             type="button"
-            class="btn"
-            :class="activeTab === 'timed-open' ? 'btn-primary' : 'btn-secondary'"
+            role="tab"
+            :aria-selected="activeTab === 'timed-open'"
+            :tabindex="activeTab === 'timed-open' ? 0 : -1"
+            aria-controls="benefits-panel-timed-open"
             data-test="benefits-tab-timed-open"
+            class="group relative flex min-w-0 flex-col gap-2 rounded-xl border p-3 text-left transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/60 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-dark-950 sm:gap-2.5 sm:p-4"
+            :class="
+              activeTab === 'timed-open'
+                ? 'border-primary-500 bg-gradient-to-br from-primary-50/85 via-white to-white shadow-sm ring-1 ring-primary-500/20 dark:border-primary-400/80 dark:from-primary-950/55 dark:via-dark-900 dark:to-dark-900 dark:ring-primary-400/25'
+                : 'border-gray-200 bg-white shadow-card hover:border-gray-300 hover:bg-gray-50/60 dark:border-dark-700/90 dark:bg-dark-900 dark:hover:border-dark-600 dark:hover:bg-dark-800/75'
+            "
             @click="switchBenefitTab('timed-open')"
           >
-            {{ t('benefit.timedOpen.tabTimedOpen') }}
-            <span
-              v-if="timedOpenItems.length"
-              class="ml-1 rounded-full bg-white/25 px-1.5 text-[11px] tabular-nums"
-            >
-              {{ timedOpenItems.length }}
-            </span>
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <span
+                data-test="benefits-tab-timed-open-index"
+                class="inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-wide transition-colors sm:text-xs"
+                :class="
+                  activeTab === 'timed-open'
+                    ? 'bg-primary-600 text-white shadow-sm dark:bg-primary-500'
+                    : 'bg-gray-100 text-gray-700 ring-1 ring-inset ring-gray-200/80 group-hover:bg-gray-200/70 dark:bg-dark-800 dark:text-gray-200 dark:ring-dark-700 dark:group-hover:bg-dark-700'
+                "
+              >
+                {{ t('benefit.switcher.benefitTwoLabel') }}
+              </span>
+              <div
+                v-if="timedOpenCount > 0"
+                class="flex flex-wrap items-center justify-end gap-1"
+              >
+                <span
+                  v-if="timedOpenLiveCount > 0"
+                  data-test="benefits-tab-timed-open-live"
+                  class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                >
+                  <span class="relative flex h-1.5 w-1.5 shrink-0">
+                    <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
+                    <span class="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                  </span>
+                  {{ t('benefit.timedOpen.statusOpen') }}
+                </span>
+                <span
+                  data-test="benefits-tab-timed-open-count"
+                  class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums"
+                  :class="
+                    activeTab === 'timed-open'
+                      ? 'bg-primary-100/90 text-primary-700 dark:bg-primary-500/20 dark:text-primary-200'
+                      : 'bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-gray-300'
+                  "
+                >
+                  {{ t('benefit.switcher.timedOpenCount', { count: timedOpenCount }, timedOpenCount) }}
+                </span>
+              </div>
+            </div>
+            <div class="flex min-w-0 items-start gap-2.5 sm:gap-3">
+              <span
+                class="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors sm:inline-flex"
+                :class="
+                  activeTab === 'timed-open'
+                    ? 'bg-primary-100 text-primary-600 dark:bg-primary-500/20 dark:text-primary-300'
+                    : 'bg-gray-100 text-gray-500 group-hover:text-gray-700 dark:bg-dark-800 dark:text-gray-400 dark:group-hover:text-gray-200'
+                "
+              >
+                <Icon name="clock" size="md" />
+              </span>
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <Icon
+                    name="clock"
+                    size="sm"
+                    class="shrink-0 sm:hidden"
+                    :class="
+                      activeTab === 'timed-open'
+                        ? 'text-primary-600 dark:text-primary-300'
+                        : 'text-gray-500 dark:text-gray-400'
+                    "
+                  />
+                  <span
+                    class="min-w-0 break-words text-sm font-semibold leading-snug sm:text-[15px]"
+                    :class="
+                      activeTab === 'timed-open'
+                        ? 'text-gray-900 dark:text-white'
+                        : 'text-gray-800 dark:text-gray-100'
+                    "
+                  >
+                    {{ t('benefit.timedOpen.tabTimedOpen') }}
+                  </span>
+                </div>
+                <p
+                  class="break-words text-[11px] leading-relaxed sm:text-xs"
+                  :class="
+                    activeTab === 'timed-open'
+                      ? 'text-gray-600 dark:text-gray-300'
+                      : 'text-gray-500 dark:text-gray-400'
+                  "
+                >
+                  {{ t('benefit.switcher.timedOpenSubtitle') }}
+                </p>
+              </div>
+            </div>
           </button>
         </div>
-        <div class="flex items-center gap-2.5">
-          <span
-            v-if="isRefreshingWithData"
-            data-test="benefits-refreshing-indicator"
-            role="status"
-            aria-live="polite"
-            class="inline-flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400"
-          >
-            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-primary-500"></span>
-            {{ t('benefit.refreshing') }}
-          </span>
-          <button
-            type="button"
-            class="btn btn-secondary"
-            data-test="benefits-refresh-btn"
-            :disabled="activeTabLoading"
-            :aria-busy="activeTabLoading"
-            @click="refreshActiveTab"
-          >
-            <Icon name="refresh" size="sm" :class="activeTabLoading ? 'animate-spin' : ''" />
-            <span>{{ t('benefit.refresh') }}</span>
-          </button>
-        </div>
-      </div>
+      </section>
 
-      <template v-if="activeTab === 'timed-open'">
-        <div class="space-y-1 text-gray-600 dark:text-gray-300">
-          <p class="font-medium text-gray-900 dark:text-white">{{ t('benefit.timedOpen.subtitle') }}</p>
-          <p class="text-xs">{{ t('benefit.timedOpen.multiGroupTip') }}</p>
+      <div
+        v-if="activeTab === 'timed-open'"
+        id="benefits-panel-timed-open"
+        role="tabpanel"
+        aria-labelledby="benefits-tab-timed-open"
+        class="space-y-5"
+      >
+        <div
+          data-test="timed-open-fallback-tip"
+          class="flex items-start gap-2 rounded-lg border border-gray-200/80 bg-white/70 px-3.5 py-2.5 text-xs text-gray-600 dark:border-dark-800 dark:bg-dark-900/60 dark:text-gray-300"
+        >
+          <Icon name="infoCircle" size="sm" class="mt-0.5 shrink-0 text-gray-400 dark:text-gray-500" />
+          <p class="min-w-0 leading-relaxed">{{ t('benefit.timedOpen.multiGroupTip') }}</p>
         </div>
         <div
           v-if="showTimedOpenSkeleton"
@@ -357,9 +560,15 @@
         <p v-else data-test="timed-open-empty" class="card p-8 text-center text-gray-500 dark:text-gray-400">
           {{ t('benefit.timedOpen.emptyUser') }}
         </p>
-      </template>
+      </div>
 
-      <template v-else>
+      <div
+        v-else
+        id="benefits-panel-packs"
+        role="tabpanel"
+        aria-labelledby="benefits-tab-packs"
+        class="space-y-5"
+      >
       <div class="flex flex-wrap items-center gap-3">
         <router-link class="btn btn-primary" to="/keys?benefit=1">{{ t('benefit.createKey') }}</router-link>
         <router-link class="btn btn-secondary" to="/keys">{{ t('benefit.reorder') }}</router-link>
@@ -590,7 +799,7 @@
         {{ t('benefit.empty') }}
       </p>
       <BenefitPanel kind="usage" :refresh-key="packsRefreshSeq" expanded :show-link="false" :show-skeleton="true" />
-      </template>
+      </div>
     </div>
   </AppLayout>
 </template>
@@ -642,6 +851,8 @@ const { t, te } = useI18n(),
 const activeTab = ref<'packs' | 'timed-open'>(
   route.query.tab === 'timed-open' ? 'timed-open' : 'packs'
 )
+const packsTabRef = ref<HTMLButtonElement | null>(null)
+const timedOpenTabRef = ref<HTMLButtonElement | null>(null)
 const nowMs = ref(Date.now())
 let tickTimer: ReturnType<typeof setInterval> | null = null
 watch(
@@ -653,6 +864,22 @@ watch(
 function switchBenefitTab(next: 'packs' | 'timed-open') {
   activeTab.value = next
   void router.replace({ query: next === 'timed-open' ? { tab: 'timed-open' } : {} })
+}
+function onTablistKeydown(event: KeyboardEvent) {
+  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+    event.preventDefault()
+    const next = activeTab.value === 'packs' ? 'timed-open' : 'packs'
+    switchBenefitTab(next)
+    ;(next === 'packs' ? packsTabRef.value : timedOpenTabRef.value)?.focus()
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    switchBenefitTab('packs')
+    packsTabRef.value?.focus()
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    switchBenefitTab('timed-open')
+    timedOpenTabRef.value?.focus()
+  }
 }
 function timedCardBorderClass(status: TimedOpenEffectiveStatus): string {
   if (status === 'open') return 'border-t-emerald-500'
@@ -769,6 +996,21 @@ const more = ref<Record<number, boolean>>({})
 const ledgerLoading = ref<Record<number, boolean>>({})
 const ledgerError = ref<Record<number, boolean>>({})
 
+const timedOpenCount = computed(() => timedOpenItems.value.length)
+const timedOpenLiveCount = computed(
+  () => timedOpenCardEntries.value.filter(({ view }) => view.effectiveStatus === 'open').length
+)
+const pendingChoicesCount = computed(
+  () =>
+    choices.value.filter((g) => !g.frozen && (!g.choose_by || Date.parse(g.choose_by) > nowMs.value))
+      .length
+)
+const availablePacksCount = computed(
+  () =>
+    packs.value.filter(
+      (p) => !p.blocked && p.available > 0 && (!p.expires_at || Date.parse(p.expires_at) > nowMs.value)
+    ).length
+)
 const packAuxLoading = computed(() => groupsLoading.value || keysLoading.value)
 const packAuxLoaded = computed(() => groupsLoaded.value && keysLoaded.value)
 const packAuxFailed = computed(() => !packAuxLoading.value && (groupsError.value || keysError.value))

@@ -195,6 +195,16 @@ export default {
   createRechargeBenefit: 'New recharge benefit',
   manageSchedules: 'Schedules',
   viewStats: 'Stats',
+  switcher: {
+    sectionLabel: 'Available benefits',
+    benefitOneLabel: 'Benefit 1',
+    benefitTwoLabel: 'Benefit 2',
+    packsSubtitle: 'Recharge bonus token packs applied automatically on eligible models',
+    timedOpenSubtitle: 'Daily timed access to selected groups at regular rates',
+    availablePacks: '{count} active',
+    pendingChoices: '{count} to claim',
+    timedOpenCount: '{count} campaign | {count} campaigns'
+  },
   timedOpen: {
     tabTokenPacks: 'Token benefit packs',
     tabTimedOpen: 'Timed-open groups',

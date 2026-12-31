@@ -192,6 +192,16 @@ export default {
   createRechargeBenefit: '新建充值赠礼',
   manageSchedules: '排期管理',
   viewStats: '效果统计',
+  switcher: {
+    sectionLabel: '当前福利活动',
+    benefitOneLabel: '福利一',
+    benefitTwoLabel: '福利二',
+    packsSubtitle: '充值赠 Token 额度，调用指定模型自动抵扣',
+    timedOpenSubtitle: '每日限时开放指定分组，原价放行调用',
+    availablePacks: '{count} 个可用',
+    pendingChoices: '{count} 项待领取',
+    timedOpenCount: '{count} 个活动'
+  },
   timedOpen: {
     tabTokenPacks: 'Token 福利包',
     tabTimedOpen: '分组限时开放',

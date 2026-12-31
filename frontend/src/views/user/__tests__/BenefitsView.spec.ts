@@ -205,6 +205,7 @@ describe('BenefitsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.useFakeTimers()
+    i18n.global.locale.value = 'zh'
     routeMock.query = {}
     benefitsMock.mockResolvedValue([])
     getUserTimedOpenCampaignsMock.mockResolvedValue([])
@@ -586,5 +587,185 @@ describe('BenefitsView', () => {
     expect(cards[2].text()).not.toContain('19:00')
     expect(cards[2].text()).not.toContain('20:00')
     expect(cards[2].find('[data-test="timed-open-countdown"]').exists()).toBe(false)
+  })
+
+  it('renders clear Benefit 1 and Benefit 2 card tabs with accessible tablist semantics and deduplicated intro', async () => {
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([sampleTimedOpenItem])
+    const wrapper = mountBenefits('timed-open')
+    await flushPromises()
+
+    const tablist = wrapper.get('[role="tablist"]')
+    const packsTab = tablist.get('[data-test="benefits-tab-packs"]')
+    const timedOpenTab = tablist.get('[data-test="benefits-tab-timed-open"]')
+
+    expect(packsTab.attributes('role')).toBe('tab')
+    expect(packsTab.attributes('aria-selected')).toBe('false')
+    expect(packsTab.attributes('tabindex')).toBe('-1')
+    expect(packsTab.attributes('aria-controls')).toBe('benefits-panel-packs')
+    expect(packsTab.get('[data-test="benefits-tab-packs-index"]').text()).toBe('福利一')
+    expect(packsTab.text()).toContain('Token 福利包')
+    expect(packsTab.text()).toContain(zhBenefit.switcher.packsSubtitle)
+    expect(packsTab.classes()).not.toContain('btn')
+    expect(packsTab.classes()).toContain('focus-visible:ring-2')
+    expect(packsTab.classes()).not.toContain('focus:ring-2')
+
+    expect(timedOpenTab.attributes('role')).toBe('tab')
+    expect(timedOpenTab.attributes('aria-selected')).toBe('true')
+    expect(timedOpenTab.attributes('tabindex')).toBe('0')
+    expect(timedOpenTab.attributes('aria-controls')).toBe('benefits-panel-timed-open')
+    expect(timedOpenTab.get('[data-test="benefits-tab-timed-open-index"]').text()).toBe('福利二')
+    expect(timedOpenTab.text()).toContain('分组限时开放')
+    expect(timedOpenTab.text()).toContain(zhBenefit.switcher.timedOpenSubtitle)
+    expect(timedOpenTab.classes()).not.toContain('btn')
+    expect(timedOpenTab.classes()).toContain('focus-visible:ring-2')
+    expect(timedOpenTab.classes()).not.toContain('focus:ring-2')
+
+    const panel = wrapper.get('[role="tabpanel"]')
+    expect(panel.attributes('id')).toBe('benefits-panel-timed-open')
+    expect(wrapper.get('[data-test="timed-open-fallback-tip"]').text()).toContain(
+      zhBenefit.timedOpen.multiGroupTip
+    )
+    expect(panel.text()).not.toContain(zhBenefit.timedOpen.subtitle)
+
+    // English locale check including singular campaign label.
+    i18n.global.locale.value = 'en'
+    await flushPromises()
+    expect(packsTab.get('[data-test="benefits-tab-packs-index"]').text()).toBe('Benefit 1')
+    expect(packsTab.text()).toContain('Token benefit packs')
+    expect(timedOpenTab.get('[data-test="benefits-tab-timed-open-index"]').text()).toBe('Benefit 2')
+    expect(timedOpenTab.text()).toContain('Timed-open groups')
+    expect(timedOpenTab.get('[data-test="benefits-tab-timed-open-count"]').text()).toBe('1 campaign')
+
+    // Plural campaign label check.
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([
+      sampleTimedOpenItem,
+      { ...sampleTimedOpenItem, campaign_id: 2, name: 'Weekend Open', status: 'closed_today' }
+    ])
+    await wrapper.get('[data-test="benefits-refresh-btn"]').trigger('click')
+    await flushPromises()
+    expect(timedOpenTab.get('[data-test="benefits-tab-timed-open-count"]').text()).toBe('2 campaigns')
+  })
+
+  it('syncs tab switching with URL query parameters and supports keyboard navigation', async () => {
+    const wrapper = mountBenefits('packs')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="benefits-tab-packs"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[role="tabpanel"]').attributes('id')).toBe('benefits-panel-packs')
+
+    await wrapper.get('[data-test="benefits-tab-timed-open"]').trigger('click')
+    expect(routerReplaceMock).toHaveBeenCalledWith({ query: { tab: 'timed-open' } })
+    expect(wrapper.get('[data-test="benefits-tab-timed-open"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[role="tabpanel"]').attributes('id')).toBe('benefits-panel-timed-open')
+
+    await wrapper.get('[data-test="benefits-tab-packs"]').trigger('click')
+    expect(routerReplaceMock).toHaveBeenCalledWith({ query: {} })
+    expect(wrapper.get('[data-test="benefits-tab-packs"]').attributes('aria-selected')).toBe('true')
+
+    // External route query mutation updates active tab.
+    routeMock.query.tab = 'timed-open'
+    await flushPromises()
+    expect(wrapper.get('[data-test="benefits-tab-timed-open"]').attributes('aria-selected')).toBe('true')
+
+    // Keyboard ArrowLeft / ArrowRight toggles between Benefit 1 and Benefit 2.
+    await wrapper.get('[role="tablist"]').trigger('keydown', { key: 'ArrowLeft' })
+    expect(wrapper.get('[data-test="benefits-tab-packs"]').attributes('aria-selected')).toBe('true')
+    await wrapper.get('[role="tablist"]').trigger('keydown', { key: 'ArrowRight' })
+    expect(wrapper.get('[data-test="benefits-tab-timed-open"]').attributes('aria-selected')).toBe('true')
+  })
+
+  it('shows accurate dynamic badges without flashing zero during initial load', async () => {
+    vi.setSystemTime(new Date('2026-12-31T17:20:41+08:00'))
+    const packsDef = createDeferred<TokenPack[]>()
+    const grantsDef = createDeferred<Grant[]>()
+    const timedOpenDef = createDeferred<UserTimedOpenItem[]>()
+
+    benefitsMock.mockImplementation((kind: string) => {
+      if (kind === '') return packsDef.promise
+      if (kind === 'grants') return grantsDef.promise
+      return Promise.resolve([])
+    })
+    getUserTimedOpenCampaignsMock.mockReturnValueOnce(timedOpenDef.promise)
+
+    const wrapper = mountBenefits('packs')
+
+    // Frame 0: no count or status badges flash before initial fetch settles.
+    expect(wrapper.find('[data-test="benefits-tab-packs-count"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="benefits-tab-packs-pending"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="benefits-tab-timed-open-count"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="benefits-tab-timed-open-live"]').exists()).toBe(false)
+
+    packsDef.resolve([
+      samplePack,
+      { ...samplePack, id: 8, blocked: true },
+      { ...samplePack, id: 9, expires_at: '2026-12-01T00:00:00Z' }
+    ])
+    grantsDef.resolve([
+      {
+        id: 101,
+        order_id: 201,
+        state: 'granted',
+        status: 'choice',
+        frozen: false,
+        mode: 'choice',
+        tier: { cents: 1000, rewards: [] },
+        choose_by: '2027-01-10T00:00:00Z'
+      },
+      {
+        id: 102,
+        order_id: 202,
+        state: 'granted',
+        status: 'choice',
+        frozen: true,
+        mode: 'choice',
+        tier: { cents: 1000, rewards: [] },
+        choose_by: '2027-01-10T00:00:00Z'
+      }
+    ])
+    timedOpenDef.resolve([
+      {
+        ...sampleTimedOpenItem,
+        campaign_id: 1,
+        status: 'open',
+        current_window_ends_at: '2026-12-31T18:30:00+08:00',
+        today_windows: [
+          { starts_at: '2026-12-31T16:30:00+08:00', ends_at: '2026-12-31T18:30:00+08:00' }
+        ]
+      },
+      {
+        ...sampleTimedOpenItem,
+        campaign_id: 2,
+        status: 'closed_today',
+        current_window_ends_at: null,
+        today_windows: [
+          { starts_at: '2026-12-31T10:00:00+08:00', ends_at: '2026-12-31T12:00:00+08:00' }
+        ]
+      }
+    ])
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="benefits-tab-packs-count"]').text()).toBe('1 个可用')
+    expect(wrapper.get('[data-test="benefits-tab-packs-pending"]').text()).toBe('1 项待领取')
+    expect(wrapper.get('[data-test="benefits-tab-timed-open-count"]').text()).toBe('2 个活动')
+    expect(wrapper.get('[data-test="benefits-tab-timed-open-live"]').text()).toBe('开放中')
+
+    // Refresh to only a closed campaign -> live badge disappears while count stays visible.
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([
+      {
+        ...sampleTimedOpenItem,
+        campaign_id: 2,
+        status: 'closed_today',
+        current_window_ends_at: null,
+        today_windows: [
+          { starts_at: '2026-12-31T10:00:00+08:00', ends_at: '2026-12-31T12:00:00+08:00' }
+        ]
+      }
+    ])
+    await wrapper.get('[data-test="benefits-tab-timed-open"]').trigger('click')
+    await wrapper.get('[data-test="benefits-refresh-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="benefits-tab-timed-open-count"]').text()).toBe('1 个活动')
+    expect(wrapper.find('[data-test="benefits-tab-timed-open-live"]').exists()).toBe(false)
   })
 })
