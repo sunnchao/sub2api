@@ -1,0 +1,695 @@
+<template>
+  <form class="card space-y-6 p-5 text-sm text-gray-800 dark:text-gray-100" @submit.prevent="save">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3 dark:border-dark-700">
+      <h2 class="text-base font-semibold">
+        {{ existingId ? t('benefit.timedOpen.editor.editTitle') : t('benefit.timedOpen.editor.createTitle') }}
+      </h2>
+      <button type="button" class="btn btn-secondary" @click="emit('cancel')">{{ t('benefit.cancel') }}</button>
+    </div>
+
+    <!-- Basic Settings -->
+    <fieldset class="space-y-4">
+      <legend class="text-sm font-semibold text-gray-900 dark:text-white">
+        {{ t('benefit.timedOpen.editor.basicSection') }}
+      </legend>
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <label class="space-y-1">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{ t('benefit.name') }}</span>
+          <input v-model.trim="form.name" class="input" required />
+        </label>
+        <label class="space-y-1 sm:col-span-2 lg:col-span-2">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.targetGroup')
+          }}</span>
+          <select v-model.number="form.group_id" class="input" required data-test="timed-open-group-select">
+            <option disabled :value="0">{{ t('benefit.timedOpen.editor.selectGroup') }}</option>
+            <option
+              v-for="g in groups"
+              :key="g.id"
+              :value="g.id"
+              :disabled="!isEligibleStandardGroup(g)"
+              :title="groupOptionTitle(g)"
+            >
+              #{{ g.id }} {{ g.name }} · {{ g.platform }} · {{ g.rate_multiplier }}x
+              <template v-if="g.subscription_type === 'subscription'">
+                — {{ t('benefit.timedOpen.editor.groupDisabledSubscription') }}
+              </template>
+              <template v-else-if="g.status !== 'active'">
+                — {{ t('benefit.timedOpen.editor.groupDisabledInactive') }}
+              </template>
+            </option>
+          </select>
+          <span class="block text-xs text-amber-700 dark:text-amber-300">
+            {{ t('benefit.timedOpen.editor.standardOnlyNote') }}
+          </span>
+        </label>
+        <label class="space-y-1 sm:col-span-2 lg:col-span-3">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.description')
+          }}</span>
+          <input v-model.trim="form.description" class="input" />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{ t('benefit.starts') }}</span>
+          <input v-model="startsLocal" type="datetime-local" class="input" required />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{ t('benefit.ends') }}</span>
+          <input v-model="endsLocal" type="datetime-local" class="input" required />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.timezone')
+          }}</span>
+          <select v-model="form.timezone" class="input">
+            <option value="Asia/Shanghai">Asia/Shanghai (UTC+8)</option>
+            <option value="UTC">UTC</option>
+            <option value="America/New_York">America/New_York</option>
+            <option value="Europe/London">Europe/London</option>
+            <option value="Asia/Tokyo">Asia/Tokyo</option>
+          </select>
+        </label>
+        <label class="space-y-1 sm:col-span-2">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.visibilityMode')
+          }}</span>
+          <select v-model="form.visibility_mode" class="input" data-test="timed-open-visibility">
+            <option value="advance_preview">{{ t('benefit.timedOpen.editor.advancePreview') }}</option>
+            <option value="blind_box">{{ t('benefit.timedOpen.editor.blindBox') }}</option>
+          </select>
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.previewAheadHours')
+          }}</span>
+          <input v-model.number="form.preview_ahead_hours" type="number" min="0" max="720" class="input" />
+        </label>
+      </div>
+      <label class="flex items-center gap-2 text-sm">
+        <input v-model="allowPrebind" type="checkbox" class="rounded" />
+        <span>{{ t('benefit.timedOpen.editor.allowPrebind') }}</span>
+      </label>
+    </fieldset>
+
+    <!-- Schedule Rules -->
+    <fieldset class="space-y-4 rounded-xl border border-gray-200 p-4 dark:border-dark-600">
+      <legend class="px-1 text-sm font-semibold text-gray-900 dark:text-white">
+        {{ t('benefit.timedOpen.editor.scheduleSection') }}
+      </legend>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          class="btn"
+          :class="form.schedule_mode === 'manual' ? 'btn-primary' : 'btn-secondary'"
+          @click="form.schedule_mode = 'manual'"
+        >
+          {{ t('benefit.timedOpen.editor.manualMode') }}
+        </button>
+        <button
+          type="button"
+          class="btn"
+          :class="form.schedule_mode === 'auto_random' ? 'btn-primary' : 'btn-secondary'"
+          @click="form.schedule_mode = 'auto_random'"
+        >
+          {{ t('benefit.timedOpen.editor.autoRandomMode') }}
+        </button>
+      </div>
+
+      <template v-if="form.schedule_mode === 'manual'">
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-medium">{{ t('benefit.timedOpen.editor.defaultWindows') }}</span>
+            <button type="button" class="btn btn-secondary" @click="addDefaultWindow">
+              + {{ t('benefit.timedOpen.editor.addWindow') }}
+            </button>
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('benefit.timedOpen.editor.crossMidnightHint') }}
+          </p>
+          <div
+            v-for="(seg, idx) in form.manual_rule.default_windows"
+            :key="idx"
+            class="flex flex-wrap items-center gap-2"
+          >
+            <input v-model="seg.start" type="time" class="input w-32" required />
+            <span>–</span>
+            <input v-model="seg.end" type="time" class="input w-32" required />
+            <button
+              v-if="form.manual_rule.default_windows.length > 1"
+              type="button"
+              class="btn btn-secondary"
+              @click="form.manual_rule.default_windows.splice(idx, 1)"
+            >
+              {{ t('benefit.remove') }}
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-2 border-t border-gray-100 pt-3 dark:border-dark-700">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-medium">{{ t('benefit.timedOpen.editor.weekdayRules') }}</span>
+            <div class="flex items-center gap-2">
+              <select v-model="newWeekdayKey" class="input w-28">
+                <option v-for="wd in weekdayOptions" :key="wd" :value="wd">
+                  {{ t('benefit.timedOpen.editor.weekdays.' + wd) }}
+                </option>
+              </select>
+              <button type="button" class="btn btn-secondary" @click="addWeekdayRule">
+                + {{ t('benefit.timedOpen.editor.addWeekdayRule') }}
+              </button>
+            </div>
+          </div>
+          <div
+            v-for="rule in weekdayEntries"
+            :key="rule.day"
+            class="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800/60"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <strong>{{ t('benefit.timedOpen.editor.weekdays.' + rule.day) }}</strong>
+              <div class="flex flex-wrap items-center gap-3">
+                <label class="flex items-center gap-1.5 text-xs">
+                  <input
+                    type="checkbox"
+                    :checked="rule.windows.length === 0"
+                    @change="toggleWeekdayClosed(rule.day, ($event.target as HTMLInputElement).checked)"
+                  />
+                  {{ t('benefit.timedOpen.editor.weekdayClosed') }}
+                </label>
+                <button type="button" class="text-xs text-red-600" @click="removeWeekdayRule(rule.day)">
+                  {{ t('benefit.remove') }}
+                </button>
+              </div>
+            </div>
+            <div v-for="(seg, sIdx) in rule.windows" :key="sIdx" class="flex flex-wrap items-center gap-2">
+              <input v-model="seg.start" type="time" class="input w-32" required />
+              <span>–</span>
+              <input v-model="seg.end" type="time" class="input w-32" required />
+              <button
+                type="button"
+                class="btn btn-secondary"
+                @click="form.manual_rule.weekday_rules?.[rule.day]?.splice(sIdx, 1)"
+              >
+                {{ t('benefit.remove') }}
+              </button>
+            </div>
+            <button
+              v-if="rule.windows.length > 0"
+              type="button"
+              class="text-xs font-medium text-primary-600 dark:text-primary-400"
+              @click="form.manual_rule.weekday_rules?.[rule.day]?.push({ start: '14:00', end: '16:00' })"
+            >
+              + {{ t('benefit.timedOpen.editor.addWindow') }}
+            </button>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.allowedStart')
+            }}</span>
+            <input v-model="form.random_rule.allowed_start" type="time" class="input" required />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.allowedEnd')
+            }}</span>
+            <input v-model="form.random_rule.allowed_end" type="time" class="input" required />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.segmentsMin')
+            }}</span>
+            <input v-model.number="form.random_rule.segments_min" type="number" min="1" max="12" class="input" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.segmentsMax')
+            }}</span>
+            <input v-model.number="form.random_rule.segments_max" type="number" min="1" max="12" class="input" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.durationMin')
+            }}</span>
+            <input v-model.number="form.random_rule.duration_min_minutes" type="number" min="5" class="input" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.durationMax')
+            }}</span>
+            <input v-model.number="form.random_rule.duration_max_minutes" type="number" min="5" class="input" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.dailyCap')
+            }}</span>
+            <input v-model.number="form.random_rule.total_daily_minutes_cap" type="number" min="0" class="input" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.minGap')
+            }}</span>
+            <input v-model.number="form.random_rule.min_gap_minutes" type="number" min="0" class="input" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.stepMinutes')
+            }}</span>
+            <select v-model.number="form.random_rule.step_minutes" class="input">
+              <option v-for="step in [5, 10, 15, 30, 60]" :key="step" :value="step">{{ step }} min</option>
+            </select>
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.generateAheadDays')
+            }}</span>
+            <input
+              v-model.number="form.random_rule.generate_ahead_days"
+              type="number"
+              min="0"
+              max="14"
+              class="input"
+            />
+          </label>
+        </div>
+        <div class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.activeWeekdays')
+          }}</span>
+          <div class="flex flex-wrap gap-3">
+            <label v-for="wd in [1, 2, 3, 4, 5, 6, 0]" :key="wd" class="flex items-center gap-1.5 text-xs">
+              <input v-model="form.random_rule.active_weekdays" type="checkbox" :value="wd" class="rounded" />
+              <span>{{ t('benefit.timedOpen.editor.weekdays.' + wd) }}</span>
+            </label>
+          </div>
+        </div>
+      </template>
+
+      <div class="flex flex-wrap items-center gap-3 pt-1">
+        <button type="button" class="btn btn-secondary" :disabled="previewBusy" @click="runPreview">
+          {{ previewBusy ? '…' : t('benefit.timedOpen.editor.previewBtn') }}
+        </button>
+        <span v-if="previewError" class="text-xs text-red-600 dark:text-red-400">{{ previewError }}</span>
+      </div>
+
+      <!-- 7-Day Visual Timeline Preview -->
+      <div
+        v-if="previewDays.length"
+        data-test="timed-open-preview-timeline"
+        class="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800/70"
+      >
+        <div class="text-xs font-semibold text-gray-700 dark:text-gray-200">
+          {{ t('benefit.timedOpen.editor.previewTitle') }}
+        </div>
+        <div v-for="day in previewDays" :key="day.schedule_date" class="space-y-1">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+            <span class="font-medium">
+              {{ day.schedule_date }} ({{ t('benefit.timedOpen.editor.weekdays.' + day.weekday) }})
+            </span>
+            <span class="text-gray-500 dark:text-gray-400">
+              <template v-if="day.is_closed || !day.windows.length">
+                {{ t('benefit.timedOpen.editor.previewClosed') }}
+              </template>
+              <template v-else>
+                {{ day.windows.map((w) => formatWindowSpan(w, day.timezone)).join(' / ') }}
+              </template>
+              <template v-if="day.seed">
+                · {{ t('benefit.timedOpen.editor.previewSeed', { seed: day.seed }) }}
+              </template>
+            </span>
+          </div>
+          <div class="relative h-3 w-full overflow-hidden rounded bg-gray-200 dark:bg-dark-700">
+            <div
+              v-for="(bar, bIdx) in timelineBars(day)"
+              :key="bIdx"
+              class="absolute top-0 h-full bg-emerald-500/85"
+              :style="{ left: bar.left + '%', width: bar.width + '%' }"
+              :title="bar.label"
+            ></div>
+          </div>
+        </div>
+        <div class="flex justify-between text-[10px] tabular-nums text-gray-400">
+          <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
+        </div>
+      </div>
+    </fieldset>
+
+    <!-- Audience Targeting -->
+    <fieldset class="space-y-4 rounded-xl border border-gray-200 p-4 dark:border-dark-600">
+      <legend class="px-1 text-sm font-semibold text-gray-900 dark:text-white">
+        {{ t('benefit.timedOpen.editor.audienceSection') }}
+      </legend>
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.audienceMode')
+          }}</span>
+          <select v-model="form.audience.mode" class="input">
+            <option value="all">{{ t('benefit.timedOpen.editor.audienceAll') }}</option>
+            <option value="filtered">{{ t('benefit.timedOpen.editor.audienceFiltered') }}</option>
+            <option value="whitelist">{{ t('benefit.timedOpen.editor.audienceWhitelist') }}</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-2 pt-5">
+          <input v-model="form.audience.include_restricted_public_users" type="checkbox" class="rounded" />
+          <span class="text-xs">{{ t('benefit.timedOpen.editor.includeRestricted') }}</span>
+        </label>
+        <label class="flex items-center gap-2 pt-5">
+          <input v-model="form.audience.require_real_payment" type="checkbox" class="rounded" />
+          <span class="text-xs">{{ t('benefit.timedOpen.editor.requireRealPayment') }}</span>
+        </label>
+      </div>
+
+      <div v-if="form.audience.mode === 'filtered'" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.minAccountAgeDays')
+          }}</span>
+          <input v-model.number="form.audience.min_account_age_days" type="number" min="0" class="input" />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.minTotalRecharged')
+          }}</span>
+          <input
+            v-model.number="form.audience.min_total_recharged"
+            type="number"
+            min="0"
+            step="0.01"
+            class="input"
+          />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.minBalance')
+          }}</span>
+          <input v-model.number="form.audience.min_balance" type="number" min="0" step="0.01" class="input" />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.allowedSignupSources')
+          }}</span>
+          <input v-model="signupSourcesText" class="input" placeholder="email, linuxdo" />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.subscriptionFilter')
+          }}</span>
+          <select v-model="form.audience.subscription_filter" class="input">
+            <option value="any">{{ t('benefit.timedOpen.editor.subAny') }}</option>
+            <option value="has_active">{{ t('benefit.timedOpen.editor.subHasActive') }}</option>
+            <option value="no_active">{{ t('benefit.timedOpen.editor.subNoActive') }}</option>
+          </select>
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.subGroupIDs')
+          }}</span>
+          <input v-model="subGroupIdsText" class="input" placeholder="1, 2" />
+        </label>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.whitelistIDs')
+          }}</span>
+          <input v-model="whitelistText" class="input" placeholder="101, 102" />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.blacklistIDs')
+          }}</span>
+          <input v-model="blacklistText" class="input" placeholder="201, 202" />
+        </label>
+      </div>
+    </fieldset>
+
+    <label class="block space-y-1">
+      <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{ t('benefit.reason') }}</span>
+      <input v-model.trim="reason" class="input" required />
+    </label>
+
+    <div class="flex flex-wrap gap-2">
+      <button type="submit" class="btn btn-primary" :disabled="saving || !form.group_id">
+        {{ t('benefit.timedOpen.editor.saveDraft') }}
+      </button>
+      <button type="button" class="btn btn-secondary" @click="emit('cancel')">{{ t('benefit.cancel') }}</button>
+    </div>
+  </form>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useAppStore } from '@/stores/app'
+import type { Group } from '@/types'
+import {
+  editMarketing,
+  previewTimedOpenSchedule,
+  type TimedOpenCampaignSpec,
+  type TimedOpenDayPreview,
+  type TimedOpenMaterializedWindow
+} from '@/api/benefits'
+
+const props = defineProps<{
+  groups: Group[]
+  initialRow?: { id?: number; version?: number; spec?: TimedOpenCampaignSpec } | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'saved'): void
+  (e: 'cancel'): void
+}>()
+
+const { t } = useI18n()
+const app = useAppStore()
+
+const weekdayOptions = ['1', '2', '3', '4', '5', '6', '0']
+const existingId = computed(() => props.initialRow?.id ?? 0)
+const existingVersion = computed(() => props.initialRow?.version ?? 0)
+
+function defaultSpec(): TimedOpenCampaignSpec {
+  return {
+    name: '',
+    description: '',
+    group_id: 0,
+    starts_at: new Date().toISOString(),
+    ends_at: new Date(Date.now() + 7 * 86400000).toISOString(),
+    timezone: 'Asia/Shanghai',
+    visibility_mode: 'advance_preview',
+    allow_prebind: true,
+    preview_ahead_hours: 24,
+    schedule_mode: 'manual',
+    manual_rule: {
+      default_windows: [{ start: '10:00', end: '12:00' }],
+      weekday_rules: {}
+    },
+    random_rule: {
+      allowed_start: '09:00',
+      allowed_end: '22:00',
+      segments_min: 1,
+      segments_max: 2,
+      duration_min_minutes: 60,
+      duration_max_minutes: 120,
+      total_daily_minutes_cap: 180,
+      min_gap_minutes: 30,
+      step_minutes: 15,
+      active_weekdays: [1, 2, 3, 4, 5, 6, 0],
+      generate_ahead_days: 7
+    },
+    audience: {
+      mode: 'all',
+      include_restricted_public_users: false,
+      min_account_age_days: 0,
+      min_total_recharged: 0,
+      require_real_payment: false,
+      min_balance: 0,
+      subscription_filter: 'any'
+    }
+  }
+}
+
+function toShanghaiInput(isoStr: string): string {
+  if (!isoStr) return ''
+  const d = new Date(isoStr)
+  if (Number.isNaN(d.getTime())) return ''
+  return new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 16)
+}
+
+function fromShanghaiInput(val: string): string {
+  if (!val) return ''
+  return new Date(val + '+08:00').toISOString()
+}
+
+const form = ref<TimedOpenCampaignSpec>(defaultSpec())
+const allowPrebind = ref(true)
+const startsLocal = ref('')
+const endsLocal = ref('')
+const signupSourcesText = ref('')
+const subGroupIdsText = ref('')
+const whitelistText = ref('')
+const blacklistText = ref('')
+const reason = ref('')
+const newWeekdayKey = ref('6')
+const saving = ref(false)
+const previewBusy = ref(false)
+const previewError = ref('')
+const previewDays = ref<TimedOpenDayPreview[]>([])
+
+function hydrateFromProps() {
+  const src = props.initialRow?.spec
+  const next = src ? (JSON.parse(JSON.stringify(src)) as TimedOpenCampaignSpec) : defaultSpec()
+  if (!next.manual_rule) next.manual_rule = { default_windows: [{ start: '10:00', end: '12:00' }] }
+  if (!next.manual_rule.default_windows?.length) next.manual_rule.default_windows = [{ start: '10:00', end: '12:00' }]
+  if (!next.manual_rule.weekday_rules) next.manual_rule.weekday_rules = {}
+  if (!next.random_rule) next.random_rule = defaultSpec().random_rule
+  if (!next.audience) next.audience = defaultSpec().audience
+  form.value = next
+  allowPrebind.value = next.allow_prebind !== false
+  startsLocal.value = toShanghaiInput(next.starts_at)
+  endsLocal.value = toShanghaiInput(next.ends_at)
+  signupSourcesText.value = (next.audience.allowed_signup_sources || []).join(', ')
+  subGroupIdsText.value = (next.audience.subscription_group_ids || []).join(', ')
+  whitelistText.value = (next.audience.whitelist_user_ids || []).join(', ')
+  blacklistText.value = (next.audience.blacklist_user_ids || []).join(', ')
+  reason.value = ''
+  previewDays.value = []
+  previewError.value = ''
+}
+
+watch(() => props.initialRow, hydrateFromProps, { immediate: true })
+
+function isEligibleStandardGroup(g: Group): boolean {
+  return g.subscription_type === 'standard' && g.status === 'active'
+}
+
+function groupOptionTitle(g: Group): string {
+  if (g.subscription_type === 'subscription') return t('benefit.timedOpen.editor.groupDisabledSubscription')
+  if (g.status !== 'active') return t('benefit.timedOpen.editor.groupDisabledInactive')
+  return g.name
+}
+
+const weekdayEntries = computed(() =>
+  Object.entries(form.value.manual_rule.weekday_rules || {}).map(([day, windows]) => ({
+    day,
+    windows: windows || []
+  }))
+)
+
+function addDefaultWindow() {
+  form.value.manual_rule.default_windows.push({ start: '14:00', end: '16:00' })
+}
+
+function addWeekdayRule() {
+  if (!form.value.manual_rule.weekday_rules) form.value.manual_rule.weekday_rules = {}
+  if (!form.value.manual_rule.weekday_rules[newWeekdayKey.value]) {
+    form.value.manual_rule.weekday_rules[newWeekdayKey.value] = [{ start: '12:00', end: '14:00' }]
+  }
+}
+
+function removeWeekdayRule(day: string) {
+  if (form.value.manual_rule.weekday_rules) delete form.value.manual_rule.weekday_rules[day]
+}
+
+function toggleWeekdayClosed(day: string, closed: boolean) {
+  if (!form.value.manual_rule.weekday_rules) form.value.manual_rule.weekday_rules = {}
+  form.value.manual_rule.weekday_rules[day] = closed ? [] : [{ start: '12:00', end: '14:00' }]
+}
+
+function parseIds(text: string): number[] | undefined {
+  const ids = text
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0)
+  return ids.length ? ids : undefined
+}
+
+function buildPayloadSpec(): TimedOpenCampaignSpec {
+  const spec = JSON.parse(JSON.stringify(form.value)) as TimedOpenCampaignSpec
+  spec.starts_at = fromShanghaiInput(startsLocal.value)
+  spec.ends_at = fromShanghaiInput(endsLocal.value)
+  spec.allow_prebind = allowPrebind.value
+  spec.audience.allowed_signup_sources = signupSourcesText.value
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+  spec.audience.subscription_group_ids = parseIds(subGroupIdsText.value)
+  spec.audience.whitelist_user_ids = parseIds(whitelistText.value)
+  spec.audience.blacklist_user_ids = parseIds(blacklistText.value)
+  return spec
+}
+
+function formatClock(isoStr: string, tz: string): string {
+  return new Date(isoStr).toLocaleTimeString('en-GB', {
+    timeZone: tz || 'Asia/Shanghai',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
+}
+
+function formatWindowSpan(w: TimedOpenMaterializedWindow, tz: string): string {
+  return `${formatClock(w.starts_at, tz)}–${formatClock(w.ends_at, tz)}`
+}
+
+function minutesOfDay(isoStr: string, tz: string): number {
+  const hhmm = formatClock(isoStr, tz)
+  const [h, m] = hhmm.split(':').map(Number)
+  return h * 60 + m
+}
+
+function timelineBars(day: TimedOpenDayPreview) {
+  return day.windows.map((w) => {
+    const startMin = minutesOfDay(w.starts_at, day.timezone)
+    let endMin = minutesOfDay(w.ends_at, day.timezone)
+    if (endMin <= startMin) endMin = 1440
+    return {
+      left: Math.max(0, Math.min(100, (startMin / 1440) * 100)),
+      width: Math.max(1, Math.min(100, ((endMin - startMin) / 1440) * 100)),
+      label: formatWindowSpan(w, day.timezone)
+    }
+  })
+}
+
+async function runPreview() {
+  previewBusy.value = true
+  previewError.value = ''
+  try {
+    const spec = buildPayloadSpec()
+    previewDays.value = await previewTimedOpenSchedule(spec, 7)
+  } catch (err) {
+    previewDays.value = []
+    previewError.value = (err as Error)?.message || t('benefit.error')
+  } finally {
+    previewBusy.value = false
+  }
+}
+
+async function save() {
+  if (saving.value) return
+  saving.value = true
+  try {
+    const spec = buildPayloadSpec()
+    const payload: Record<string, unknown> = {
+      campaign_type: 'group_timed_open',
+      timed_open: spec,
+      reason: reason.value
+    }
+    if (existingId.value > 0) {
+      payload.id = existingId.value
+      payload.version = existingVersion.value
+    }
+    await editMarketing('campaigns', payload)
+    app.showSuccess(t('benefit.timedOpen.editor.savedSuccess'))
+    emit('saved')
+  } catch (err) {
+    app.showError((err as Error)?.message || t('benefit.error'))
+  } finally {
+    saving.value = false
+  }
+}
+</script>

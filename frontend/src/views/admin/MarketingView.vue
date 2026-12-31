@@ -13,7 +13,31 @@
         </button>
       </nav>
       <div class="flex flex-wrap items-center gap-3">
-        <button v-if="isDefinition" class="btn btn-primary" @click="openEditor()">
+        <template v-if="tab === 'campaigns'">
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="ft in campaignTypeFilters"
+              :key="ft.value"
+              type="button"
+              class="btn text-xs"
+              :class="campaignTypeFilter === ft.value ? 'btn-primary' : 'btn-secondary'"
+              @click="setCampaignTypeFilter(ft.value)"
+            >
+              {{ ft.label }}
+            </button>
+          </div>
+          <button class="btn btn-primary" @click="openEditor()">
+            + {{ t('benefit.createRechargeBenefit') }}
+          </button>
+          <button
+            class="btn btn-primary"
+            data-test="create-timed-open-btn"
+            @click="openTimedOpenEditor()"
+          >
+            + {{ t('benefit.createTimedOpen') }}
+          </button>
+        </template>
+        <button v-else-if="isDefinition" class="btn btn-primary" @click="openEditor()">
           + {{ label('create') }}
         </button>
         <input
@@ -25,8 +49,18 @@
           :placeholder="label('filter')"
           @keyup.enter="load(0)"
         />
-        <button class="btn btn-secondary" :disabled="busy" @click="load(0)">{{ label('refresh') }}</button>
+        <button v-if="tab !== 'timed_open_stats'" class="btn btn-secondary" :disabled="busy" @click="load(0)">
+          {{ label('refresh') }}
+        </button>
       </div>
+      <TimedOpenStatsTab v-if="tab === 'timed_open_stats'" :initial-campaign-id="statsCampaignId" />
+      <TimedOpenCampaignEditor
+        v-if="editingTimedOpen"
+        :groups="groups"
+        :initial-row="target"
+        @saved="onTimedOpenSaved"
+        @cancel="editingTimedOpen = false"
+      />
       <form v-if="editing" class="card space-y-5 p-5" @submit.prevent="save">
         <template v-if="tab === 'templates'">
           <div class="grid gap-4 sm:grid-cols-3">
@@ -215,7 +249,7 @@
           </button>
         </div>
       </form>
-      <div class="card overflow-x-auto">
+      <div v-if="tab !== 'timed_open_stats'" class="card overflow-x-auto">
         <table class="w-full whitespace-nowrap text-left tabular-nums">
           <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-800 dark:text-gray-300">
             <tr>
@@ -248,7 +282,7 @@
         <div v-if="!rows.length" class="p-8 text-center text-gray-500">{{ busy ? '…' : label('empty') }}</div>
       </div>
 
-      <div class="flex gap-2" v-if="offset || rows.length === 100">
+      <div class="flex gap-2" v-if="tab !== 'timed_open_stats' && (offset || rows.length === 100)">
         <button class="btn btn-secondary" :disabled="!offset" @click="load(offset - 100)">
           {{ label('previous') }}</button
         ><button class="btn btn-secondary" :disabled="rows.length < 100" @click="load(offset + 100)">
@@ -256,16 +290,45 @@
         </button>
       </div>
     </section>
+    <TimedOpenScheduleDrawer
+      :show="scheduleDrawer.show"
+      :campaign-id="scheduleDrawer.id"
+      :campaign-name="scheduleDrawer.name"
+      :schedule-mode="scheduleDrawer.mode"
+      @close="scheduleDrawer.show = false"
+      @updated="load(offset)"
+    />
     <BaseDialog :show="!!operation" :title="operation ? label(operation) : ''" @close="operation = ''">
       <form class="space-y-4" @submit.prevent="execute">
         <p class="break-all">{{ target.spec?.name || target.request_id || target.id || target.order_id }}</p>
         <p v-if="operation === 'resolve'">{{ label('reviewNote') }}</p>
         <div v-if="operation === 'publish'" class="space-y-2">
-          <p>{{ label('contract') }}</p>
-          <p v-for="tier in target.spec.tiers" :key="tier.cents">
-            ¥{{ (tier.cents / 100).toFixed(2) }} · {{ label('cost') }}
-            {{ rewardBudget(target.spec.mode, tier).toLocaleString() }} Token
-          </p>
+          <template v-if="target.campaign_type === 'group_timed_open'">
+            <p class="text-amber-700 dark:text-amber-300">
+              {{ t('benefit.timedOpen.originalPriceNote') }}
+            </p>
+            <p>
+              #{{ target.spec?.group_id }} ·
+              {{
+                target.spec?.schedule_mode === 'auto_random'
+                  ? t('benefit.timedOpen.editor.autoRandomMode')
+                  : t('benefit.timedOpen.editor.manualMode')
+              }}
+              ·
+              {{
+                target.spec?.visibility_mode === 'blind_box'
+                  ? t('benefit.timedOpen.editor.blindBox')
+                  : t('benefit.timedOpen.editor.advancePreview')
+              }}
+            </p>
+          </template>
+          <template v-else>
+            <p>{{ label('contract') }}</p>
+            <p v-for="tier in target.spec?.tiers || []" :key="tier.cents">
+              ¥{{ (tier.cents / 100).toFixed(2) }} · {{ label('cost') }}
+              {{ rewardBudget(target.spec.mode, tier).toLocaleString() }} Token
+            </p>
+          </template>
         </div>
         <label v-if="['release', 'meter', 'verify', 'resume'].includes(operation)" class="block"
           >{{ label('receipt') }}<input v-model.trim="receipt" class="input" required
@@ -299,6 +362,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import TimedOpenCampaignEditor from '@/components/admin/marketing/TimedOpenCampaignEditor.vue'
+import TimedOpenScheduleDrawer from '@/components/admin/marketing/TimedOpenScheduleDrawer.vue'
+import TimedOpenStatsTab from '@/components/admin/marketing/TimedOpenStatsTab.vue'
 import { useAppStore } from '@/stores/app'
 import { getAll, getModelAllowlistCandidates } from '@/api/admin/groups'
 import type { GroupPlatform } from '@/types'
@@ -318,7 +384,7 @@ const { t, te } = useI18n()
 const app = useAppStore()
 const label = (key: string) => (te('benefit.' + key) ? t('benefit.' + key) : key)
 const columns = {
-  campaigns: ['id', 'name', 'status', 'mode', 'version', 'published_version', 'budget'],
+  campaigns: ['id', 'name', 'campaign_type', 'status', 'mode', 'version', 'published_version', 'budget'],
   templates: ['id', 'name', 'version', 'tokens', 'days', 'model'],
   grants: [
     'order_id',
@@ -367,12 +433,22 @@ const columns = {
     'loss'
   ],
   exceptions: ['request_id', 'user_id', 'group_id', 'model', 'state', 'reserved', 'loss', 'created_at'],
-  audit: ['created_at', 'actor', 'action', 'target', 'reason', 'before_value', 'after_value']
+  audit: ['created_at', 'actor', 'action', 'target', 'reason', 'before_value', 'after_value'],
+  timed_open_stats: []
 }
 type Tab = keyof typeof columns
 type Row = Record<string, any>
 const sections = Object.keys(columns) as Tab[]
 const tab = ref<Tab>('campaigns')
+const campaignTypeFilter = ref<'all' | 'recharge_token_benefit' | 'group_timed_open'>('all')
+const campaignTypeFilters = computed(() => [
+  { value: 'all' as const, label: t('benefit.allTypes') },
+  { value: 'recharge_token_benefit' as const, label: t('benefit.recharge_token_benefit') },
+  { value: 'group_timed_open' as const, label: t('benefit.group_timed_open') }
+])
+const editingTimedOpen = ref(false)
+const statsCampaignId = ref<number>(0)
+const scheduleDrawer = ref({ show: false, id: 0, name: '', mode: 'manual' })
 const isDefinition = computed(() => tab.value === 'campaigns' || tab.value === 'templates')
 const canFilter = computed(() => tab.value === 'grants' || tab.value === 'packs')
 const offset = ref(0),
@@ -416,7 +492,26 @@ watch(
   { deep: true }
 )
 function display(row: Row, key: string) {
+  if (key === 'campaign_type') {
+    const ctype = row.campaign_type || 'recharge_token_benefit'
+    return label(ctype)
+  }
   if (key === 'model' && row.spec) return row.spec.routes.map((r: BenefitRoute) => r.model).join(' / ')
+  if (row.campaign_type === 'group_timed_open') {
+    if (key === 'mode') {
+      const m = row.spec?.schedule_mode
+      const vis = row.spec?.visibility_mode
+      const modeText =
+        m === 'auto_random'
+          ? t('benefit.timedOpen.editor.autoRandomMode')
+          : t('benefit.timedOpen.editor.manualMode')
+      const visText = vis === 'blind_box' ? ' · ' + t('benefit.timedOpen.badgeBlindBox') : ''
+      return modeText + visText
+    }
+    if (key === 'budget') {
+      return row.spec?.group_id ? `#${row.spec.group_id}` : '—'
+    }
+  }
   const value = row[key] ?? row.spec?.[key] ?? row.scope?.[key]
   if (key === 'mode' && value === 'choice') return label('choiceMode')
   if (key === 'estimated' && value == null) return label('unknown')
@@ -428,10 +523,19 @@ function display(row: Row, key: string) {
 }
 function actions(row: Row) {
   if (tab.value === 'templates') return ['edit']
-  if (tab.value === 'campaigns')
-    return row.status === 'ended'
-      ? []
-      : ['edit', 'publish', ...(row.status === 'published' ? ['pause'] : []), 'end']
+  if (tab.value === 'campaigns') {
+    const isTimed = row.campaign_type === 'group_timed_open'
+    if (row.status === 'ended') {
+      return isTimed ? ['manageSchedules', 'viewStats'] : []
+    }
+    return [
+      ...(isTimed ? ['manageSchedules', 'viewStats'] : []),
+      'edit',
+      'publish',
+      ...(row.status === 'published' ? ['pause'] : []),
+      'end'
+    ]
+  }
   if (tab.value === 'grants')
     return [
       row.state === 'failed' ? 'retry' : row.state === 'review' ? 'resolve' : '',
@@ -450,10 +554,20 @@ function actions(row: Row) {
 }
 let revision = 0
 async function load(start = 0) {
+  if (tab.value === 'timed_open_stats') return
   const active = ++revision
   busy.value = true
   try {
-    const data = await marketing<Row>(tab.value, canFilter.value ? orderId.value : undefined, start)
+    const extra =
+      tab.value === 'campaigns' && campaignTypeFilter.value !== 'all'
+        ? { type: campaignTypeFilter.value }
+        : undefined
+    const data = await marketing<Row>(
+      tab.value,
+      canFilter.value ? orderId.value : undefined,
+      start,
+      extra
+    )
     if (active === revision) {
       rows.value = data
       offset.value = start
@@ -464,12 +578,31 @@ async function load(start = 0) {
     if (active === revision) busy.value = false
   }
 }
+function setCampaignTypeFilter(val: 'all' | 'recharge_token_benefit' | 'group_timed_open') {
+  campaignTypeFilter.value = val
+  void load(0)
+}
 function switchTab(kind: Tab, id?: number) {
   tab.value = kind
   rows.value = []
   editing.value = false
+  editingTimedOpen.value = false
   orderId.value = id
   void load()
+}
+async function openTimedOpenEditor(row: Row = {}) {
+  editing.value = false
+  target.value = row
+  try {
+    if (!groups.value.length) groups.value = await getAll()
+  } catch (err) {
+    fail(err)
+  }
+  editingTimedOpen.value = true
+}
+function onTimedOpenSaved() {
+  editingTimedOpen.value = false
+  void load(offset.value)
 }
 async function models(route: BenefitRoute) {
   if (!route.group) return
@@ -543,7 +676,26 @@ async function simulate() {
   }
 }
 function begin(action: string, row: Row) {
-  if (action === 'edit') return openEditor(row)
+  if (action === 'edit') {
+    if (row.campaign_type === 'group_timed_open') return openTimedOpenEditor(row)
+    return openEditor(row)
+  }
+  if (action === 'manageSchedules') {
+    scheduleDrawer.value = {
+      show: true,
+      id: row.id,
+      name: row.spec?.name || '',
+      mode: row.spec?.schedule_mode || 'manual'
+    }
+    return
+  }
+  if (action === 'viewStats') {
+    statsCampaignId.value = row.id
+    tab.value = 'timed_open_stats'
+    editing.value = false
+    editingTimedOpen.value = false
+    return
+  }
   if (action === 'packs') return switchTab('packs', row.order_id)
   confirmed.value = ''
   receipt.value = ''

@@ -104,6 +104,13 @@
                     always-show-rate
                   />
                   <span
+                    v-if="timedOpenBadgeLabel(g)"
+                    class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="timedOpenBadgeClass(g)"
+                  >
+                    {{ timedOpenBadgeLabel(g) }}
+                  </span>
+                  <span
                     v-if="hasPeakRate(g)"
                     class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
                     :title="peakRateTitle(g)"
@@ -137,6 +144,13 @@
                     :user-rate-multiplier="userGroupRates[g.id] ?? null"
                     always-show-rate
                   />
+                  <span
+                    v-if="timedOpenBadgeLabel(g)"
+                    class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="timedOpenBadgeClass(g)"
+                  >
+                    {{ timedOpenBadgeLabel(g) }}
+                  </span>
                   <span
                     v-if="hasPeakRate(g)"
                     class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
@@ -243,6 +257,13 @@
                         always-show-rate
                       />
                       <span
+                        v-if="timedOpenBadgeLabel(g)"
+                        class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                        :class="timedOpenBadgeClass(g)"
+                      >
+                        {{ timedOpenBadgeLabel(g) }}
+                      </span>
+                      <span
                         v-if="hasPeakRate(g)"
                         class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
                         :title="peakRateTitle(g)"
@@ -277,6 +298,13 @@
                         :user-rate-multiplier="userGroupRates[g.id] ?? null"
                         always-show-rate
                       />
+                      <span
+                        v-if="timedOpenBadgeLabel(g)"
+                        class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                        :class="timedOpenBadgeClass(g)"
+                      >
+                        {{ timedOpenBadgeLabel(g) }}
+                      </span>
                       <span
                         v-if="hasPeakRate(g)"
                         class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
@@ -375,5 +403,22 @@ function peakRateLabel(group: UserAvailableGroup): string {
 
 function peakRateTitle(group: UserAvailableGroup): string {
   return t('common.peakRateTooltip', { window: peakRateLabel(group) }) + t('common.peakRateImageNote')
+}
+
+function timedOpenBadgeLabel(group: UserAvailableGroup): string {
+  const info = group.timed_open
+  if (!info) return ''
+  if (info.status === 'open') return t('benefit.timedOpen.badgeOpen')
+  if (info.blind_box) return t('benefit.timedOpen.badgeBlindBox')
+  if (info.status === 'prewarm') return t('benefit.timedOpen.badgePrewarm')
+  return t('benefit.timedOpen.badgeUpcoming')
+}
+
+function timedOpenBadgeClass(group: UserAvailableGroup): string {
+  const info = group.timed_open
+  if (!info) return ''
+  if (info.status === 'open') return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+  if (info.blind_box) return 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
+  return 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
 }
 </script>

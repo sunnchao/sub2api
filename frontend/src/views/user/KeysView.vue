@@ -175,6 +175,13 @@
                     :peak-end="getKeyGroups(row)[0].peak_end"
                     :peak-rate-multiplier="getKeyGroups(row)[0].peak_rate_multiplier"
                   />
+                  <span
+                    v-if="timedOpenBadgeForGroup(getKeyGroups(row)[0])"
+                    class="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="timedOpenBadgeForGroup(getKeyGroups(row)[0])!.className"
+                  >
+                    {{ timedOpenBadgeForGroup(getKeyGroups(row)[0])!.label }}
+                  </span>
                 </template>
                 <template v-else-if="getKeyGroups(row).length > 1">
                   <span
@@ -196,6 +203,13 @@
                       :peak-end="g.peak_end"
                       :peak-rate-multiplier="g.peak_rate_multiplier"
                     />
+                    <span
+                      v-if="timedOpenBadgeForGroup(g)"
+                      class="inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-medium"
+                      :class="timedOpenBadgeForGroup(g)!.className"
+                    >
+                      {{ timedOpenBadgeForGroup(g)!.label }}
+                    </span>
                   </span>
                   <span
                     v-if="getKeyGroups(row).length > 2"
@@ -631,6 +645,13 @@
               {{ t('keys.selectedGroupsCount', { count: formData.group_ids.length }) }}
             </span>
           </div>
+          <p
+            v-if="hasSelectedTimedOpenGroup"
+            data-test="timed-open-multigroup-tip"
+            class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/25 dark:text-amber-200"
+          >
+            {{ t('benefit.timedOpen.multiGroupTip') }}
+          </p>
 
           <div class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-800">
             <div class="border-b border-gray-100 p-2 dark:border-dark-700">
@@ -684,6 +705,13 @@
                   :selected="getFormGroupOrder(option.value) > 0"
                   :show-checkmark="false"
                 />
+                <span
+                  v-if="timedOpenBadgeFromInfo(option.timedOpen)"
+                  class="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                  :class="timedOpenBadgeFromInfo(option.timedOpen)!.className"
+                >
+                  {{ timedOpenBadgeFromInfo(option.timedOpen)!.label }}
+                </span>
               </button>
               <div
                 v-if="filteredFormGroupOptions.length === 0"
@@ -1489,6 +1517,7 @@ interface GroupOption {
   subscriptionType: SubscriptionType
   platform: GroupPlatform
   supportedPlatforms: GroupPlatform[]
+  timedOpen?: Group['timed_open']
 }
 
 const appStore = useAppStore()
@@ -1793,9 +1822,45 @@ const groupOption = (group: Group): GroupOption => ({
     peakRateMultiplier: group.peak_rate_multiplier,
     subscriptionType: group.subscription_type,
     platform: group.platform,
-    supportedPlatforms: group.supported_platforms ?? []
+    supportedPlatforms: group.supported_platforms ?? [],
+    timedOpen: group.timed_open ?? null
 })
 const groupOptions = computed(() => groups.value.map(groupOption))
+
+const timedOpenBadgeFromInfo = (info?: Group['timed_open']) => {
+  if (!info) return null
+  if (info.status === 'open') {
+    return {
+      label: t('benefit.timedOpen.badgeOpen'),
+      className: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+    }
+  }
+  if (info.blind_box) {
+    return {
+      label: t('benefit.timedOpen.badgeBlindBox'),
+      className: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
+    }
+  }
+  if (info.status === 'prewarm') {
+    return {
+      label: t('benefit.timedOpen.badgePrewarm'),
+      className: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+    }
+  }
+  return {
+    label: t('benefit.timedOpen.badgeUpcoming'),
+    className: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+  }
+}
+
+const timedOpenBadgeForGroup = (group: Group) => {
+  const live = groups.value.find((g) => g.id === group.id)?.timed_open
+  return timedOpenBadgeFromInfo(live ?? group.timed_open)
+}
+
+const hasSelectedTimedOpenGroup = computed(() =>
+  formData.value.group_ids.some((id) => Boolean(groupOptionsById.value.get(id)?.timedOpen))
+)
 
 const selectedProviderFilter = ref<GroupPlatform | 'all'>('all')
 const formGroupSearchQuery = ref('')
@@ -2495,18 +2560,29 @@ function formatResetTime(resetAt: string | null): string {
   return `${mins}m`
 }
 
-onMounted(() => {
-  if (new URLSearchParams(window.location.search).get('benefit') === '1') {
+onMounted(async () => {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('benefit') === '1') {
     dedicated.value = true
     showCreateModal.value = true
   }
+  const timedOpenGroupId = Number(params.get('timed_open_group') || 0)
   loadSavedColumns()
   loadApiKeys()
-  loadGroups()
+  const groupsPromise = loadGroups()
   loadUserGroupRates()
   loadPublicSettings()
   document.addEventListener('click', closeGroupSelector)
   resetTimer = setInterval(() => { now.value = new Date() }, 60000)
+  if (Number.isInteger(timedOpenGroupId) && timedOpenGroupId > 0) {
+    await groupsPromise
+    if (groups.value.some((g) => g.id === timedOpenGroupId)) {
+      if (!formData.value.group_ids.includes(timedOpenGroupId)) {
+        formData.value.group_ids = [timedOpenGroupId]
+      }
+      showCreateModal.value = true
+    }
+  }
 })
 
 onUnmounted(() => {

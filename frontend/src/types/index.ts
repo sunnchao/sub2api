@@ -588,6 +588,18 @@ export interface GroupLocaleText {
 /** 以语言代码（en、zh…）为键的分组文案译文。 */
 export type GroupI18n = Record<string, GroupLocaleText>
 
+/** 分组限时开放活动的实时状态信息。盲盒模式在开窗前不会下发具体未来时间。 */
+export interface GroupTimedOpenInfo {
+  grant_only: boolean
+  campaign_id: number
+  campaign_name: string
+  status: 'open' | 'upcoming' | 'closed_today' | 'blind_box' | 'prewarm' | 'ended'
+  blind_box: boolean
+  current_window_ends_at: string | null
+  next_window_starts_at: string | null
+  next_window_ends_at: string | null
+}
+
 // 用户侧接口返回的 name / description 已由后端按请求语言（Accept-Language）选好
 export interface Group {
   id: number
@@ -602,6 +614,7 @@ export interface Group {
   max_reasoning_effort_over_limit?: string // downgrade (default) or deny when over the ceiling
   reasoning_effort_mappings?: ReasoningEffortMapping[]
   is_exclusive: boolean
+  timed_open?: GroupTimedOpenInfo | null
   show_in_model_plaza?: boolean
   status: 'active' | 'inactive'
   subscription_type: SubscriptionType

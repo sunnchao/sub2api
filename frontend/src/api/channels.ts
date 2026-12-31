@@ -5,6 +5,7 @@
 
 import { apiClient } from './client'
 import type { BillingMode } from '@/constants/channel'
+import type { GroupTimedOpenInfo } from '@/types'
 
 export interface UserAvailableGroup {
   id: number
@@ -20,6 +21,7 @@ export interface UserAvailableGroup {
   peak_rate_multiplier: number
   /** true = 专属分组（小范围授权）；false = 公开分组。 */
   is_exclusive: boolean
+  timed_open?: GroupTimedOpenInfo | null
 }
 
 export interface UserPricingInterval {

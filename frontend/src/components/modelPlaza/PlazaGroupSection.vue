@@ -31,6 +31,13 @@
         >
           {{ t('modelPlaza.badges.subscription') }}
         </span>
+        <span
+          v-if="timedOpenBadge"
+          class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium"
+          :class="timedOpenBadge.className"
+        >
+          {{ timedOpenBadge.label }}
+        </span>
       </div>
       <p v-if="group.description" class="mt-2 text-sm text-gray-500 dark:text-dark-400">
         {{ group.description }}
@@ -115,5 +122,32 @@ const longContextNote = computed(() => {
     (m) => (m.official_pricing?.intervals?.length ?? 0) > 1
   )
   return hasOfficialLadder ? t('modelPlaza.detail.longContextDisabledNote') : ''
+})
+
+const timedOpenBadge = computed(() => {
+  const info = props.group.timed_open
+  if (!info) return null
+  if (info.status === 'open') {
+    return {
+      label: t('benefit.timedOpen.badgeOpen'),
+      className: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+    }
+  }
+  if (info.blind_box) {
+    return {
+      label: t('benefit.timedOpen.badgeBlindBox'),
+      className: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
+    }
+  }
+  if (info.status === 'prewarm') {
+    return {
+      label: t('benefit.timedOpen.badgePrewarm'),
+      className: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+    }
+  }
+  return {
+    label: t('benefit.timedOpen.badgeUpcoming'),
+    className: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+  }
 })
 </script>

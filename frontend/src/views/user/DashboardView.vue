@@ -3,6 +3,7 @@
     <div class="space-y-6">
       <div v-if="loading" class="flex items-center justify-center py-12"><LoadingSpinner /></div>
       <template v-else-if="stats">
+        <TimedOpenBanner />
         <BenefitPanel kind="summary" />
         <UserDashboardStats
           :stats="stats"
@@ -27,6 +28,7 @@
 
 <script setup lang="ts">
 import BenefitPanel from '@/components/user/BenefitPanel.vue'
+import TimedOpenBanner from '@/components/user/TimedOpenBanner.vue'
 import { ref, computed, onMounted } from 'vue'; import { useAuthStore } from '@/stores/auth'; import { usageAPI, type UserDashboardStats as UserStatsType } from '@/api/usage'
 import AppLayout from '@/components/layout/AppLayout.vue'; import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import UserDashboardStats from '@/components/user/dashboard/UserDashboardStats.vue'; import UserDashboardCharts from '@/components/user/dashboard/UserDashboardCharts.vue'
