@@ -222,31 +222,87 @@
             <span class="block text-xs text-gray-600 dark:text-gray-300">{{
               t('benefit.timedOpen.editor.segmentsMin')
             }}</span>
-            <input v-model.number="form.random_rule.segments_min" type="number" min="1" max="12" class="input" />
+            <input v-model.number="form.random_rule.segments_min" type="number" min="1" max="8" class="input" />
           </label>
           <label class="space-y-1">
             <span class="block text-xs text-gray-600 dark:text-gray-300">{{
               t('benefit.timedOpen.editor.segmentsMax')
             }}</span>
-            <input v-model.number="form.random_rule.segments_max" type="number" min="1" max="12" class="input" />
+            <input v-model.number="form.random_rule.segments_max" type="number" min="1" max="8" class="input" />
           </label>
-          <label class="space-y-1">
-            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-              t('benefit.timedOpen.editor.durationMin')
-            }}</span>
-            <input v-model.number="form.random_rule.duration_min_minutes" type="number" min="5" class="input" />
-          </label>
-          <label class="space-y-1">
-            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-              t('benefit.timedOpen.editor.durationMax')
-            }}</span>
-            <input v-model.number="form.random_rule.duration_max_minutes" type="number" min="5" class="input" />
-          </label>
+          <div class="space-y-1">
+            <label class="block space-y-1">
+              <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+                t('benefit.timedOpen.editor.durationMin')
+              }}</span>
+              <input
+                v-model.number="form.random_rule.duration_min_minutes"
+                type="number"
+                min="5"
+                class="input"
+                data-test="duration-min-input"
+              />
+            </label>
+            <div class="flex flex-wrap gap-1">
+              <button
+                v-for="preset in DURATION_PRESETS"
+                :key="'min-' + preset.value"
+                type="button"
+                :data-test="`duration-min-preset-${preset.value}`"
+                class="rounded border px-1.5 py-0.5 text-[11px] transition-colors"
+                :class="
+                  form.random_rule.duration_min_minutes === preset.value
+                    ? 'border-primary-500 bg-primary-50 font-medium text-primary-700 dark:border-primary-400 dark:bg-primary-900/30 dark:text-primary-300'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300'
+                "
+                @click="form.random_rule.duration_min_minutes = preset.value"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <label class="block space-y-1">
+              <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+                t('benefit.timedOpen.editor.durationMax')
+              }}</span>
+              <input
+                v-model.number="form.random_rule.duration_max_minutes"
+                type="number"
+                min="5"
+                class="input"
+                data-test="duration-max-input"
+              />
+            </label>
+            <div class="flex flex-wrap gap-1">
+              <button
+                v-for="preset in DURATION_PRESETS"
+                :key="'max-' + preset.value"
+                type="button"
+                :data-test="`duration-max-preset-${preset.value}`"
+                class="rounded border px-1.5 py-0.5 text-[11px] transition-colors"
+                :class="
+                  form.random_rule.duration_max_minutes === preset.value
+                    ? 'border-primary-500 bg-primary-50 font-medium text-primary-700 dark:border-primary-400 dark:bg-primary-900/30 dark:text-primary-300'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300'
+                "
+                @click="form.random_rule.duration_max_minutes = preset.value"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+          </div>
           <label class="space-y-1">
             <span class="block text-xs text-gray-600 dark:text-gray-300">{{
               t('benefit.timedOpen.editor.dailyCap')
             }}</span>
-            <input v-model.number="form.random_rule.total_daily_minutes_cap" type="number" min="0" class="input" />
+            <input
+              v-model.number="form.random_rule.total_daily_minutes_cap"
+              type="number"
+              min="0"
+              class="input"
+              data-test="daily-cap-input"
+            />
           </label>
           <label class="space-y-1">
             <span class="block text-xs text-gray-600 dark:text-gray-300">{{
@@ -258,8 +314,14 @@
             <span class="block text-xs text-gray-600 dark:text-gray-300">{{
               t('benefit.timedOpen.editor.stepMinutes')
             }}</span>
-            <select v-model.number="form.random_rule.step_minutes" class="input">
-              <option v-for="step in [5, 10, 15, 30, 60]" :key="step" :value="step">{{ step }} min</option>
+            <select
+              v-model.number="form.random_rule.step_minutes"
+              class="input"
+              data-test="timed-open-step-select"
+            >
+              <option v-for="opt in stepMinuteOptions" :key="opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
             </select>
           </label>
           <label class="space-y-1">
@@ -270,7 +332,7 @@
               v-model.number="form.random_rule.generate_ahead_days"
               type="number"
               min="0"
-              max="14"
+              max="7"
               class="input"
             />
           </label>
@@ -287,6 +349,14 @@
           </div>
         </div>
       </template>
+
+      <p
+        v-if="randomFeasibilityWarning"
+        data-test="timed-open-feasibility-warning"
+        class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/25 dark:text-amber-200"
+      >
+        {{ randomFeasibilityWarning }}
+      </p>
 
       <div class="flex flex-wrap items-center gap-3 pt-1">
         <button type="button" class="btn btn-secondary" :disabled="previewBusy" @click="runPreview">
@@ -495,9 +565,9 @@ function defaultSpec(): TimedOpenCampaignSpec {
       segments_max: 2,
       duration_min_minutes: 60,
       duration_max_minutes: 120,
-      total_daily_minutes_cap: 180,
+      total_daily_minutes_cap: 240,
       min_gap_minutes: 30,
-      step_minutes: 15,
+      step_minutes: 60,
       active_weekdays: [1, 2, 3, 4, 5, 6, 0],
       generate_ahead_days: 7
     },
@@ -526,6 +596,85 @@ function fromShanghaiInput(val: string): string {
 }
 
 const form = ref<TimedOpenCampaignSpec>(defaultSpec())
+const legacyStepMinute = ref<number | null>(null)
+const DURATION_PRESETS = computed(() => [
+  { value: 60, label: t('benefit.timedOpen.editor.durationOption60') },
+  { value: 120, label: t('benefit.timedOpen.editor.durationOption120') }
+])
+const stepMinuteOptions = computed(() => {
+  const opts = [...DURATION_PRESETS.value]
+  if (
+    legacyStepMinute.value !== null &&
+    legacyStepMinute.value > 0 &&
+    !opts.some((opt) => opt.value === legacyStepMinute.value)
+  ) {
+    opts.unshift({
+      value: legacyStepMinute.value,
+      label: t('benefit.timedOpen.editor.durationOptionLegacy', {
+        minutes: legacyStepMinute.value
+      })
+    })
+  }
+  return opts
+})
+
+function parseHHMM(raw: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec((raw || '').trim())
+  if (!match) return null
+  const hh = Number(match[1])
+  const mm = Number(match[2])
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null
+  }
+  return hh * 60 + mm
+}
+
+const randomFeasibilityWarning = computed(() => {
+  if (form.value.schedule_mode !== 'auto_random') return ''
+  const rule = form.value.random_rule
+  const st = parseHHMM(rule.allowed_start)
+  const enRaw = parseHHMM(rule.allowed_end)
+  if (st === null || enRaw === null || st === enRaw) return ''
+  const en = enRaw < st ? enRaw + 1440 : enRaw
+  const rangeMinutes = en - st
+  const segMin = Number(rule.segments_min)
+  const segMax = Number(rule.segments_max)
+  if (!Number.isFinite(segMin) || !Number.isFinite(segMax) || segMin < 1 || segMax < segMin || segMax > 8) {
+    return t('benefit.timedOpen.editor.feasibilityInvalidSegments')
+  }
+  const durMin = Number(rule.duration_min_minutes)
+  const durMax = Number(rule.duration_max_minutes)
+  if (!Number.isFinite(durMin) || !Number.isFinite(durMax) || durMin < 1 || durMax < durMin || durMax > rangeMinutes) {
+    return t('benefit.timedOpen.editor.feasibilityInvalidDuration')
+  }
+  const step = Number(rule.step_minutes)
+  if (!Number.isFinite(step) || step <= 0) return ''
+  const rangeSteps = Math.floor(rangeMinutes / step)
+  const minDurSteps = Math.ceil(durMin / step)
+  const maxDurSteps = Math.floor(durMax / step)
+  const gapSteps = Math.ceil(Math.max(0, Number(rule.min_gap_minutes) || 0) / step)
+  if (minDurSteps <= 0 || maxDurSteps < minDurSteps) {
+    return t('benefit.timedOpen.editor.feasibilityNoStepMultiple', { step })
+  }
+  const requiredSteps = segMax * minDurSteps + (segMax - 1) * gapSteps
+  if (requiredSteps > rangeSteps) {
+    return t('benefit.timedOpen.editor.feasibilityRangeTooShort', { segments: segMax })
+  }
+  const cap = Number(rule.total_daily_minutes_cap) || 0
+  if (cap > 0) {
+    const capSteps = Math.floor(cap / step)
+    const minCapSteps = segMax * minDurSteps
+    if (capSteps < minCapSteps) {
+      return t('benefit.timedOpen.editor.feasibilityCapTooSmall', {
+        cap,
+        segments: segMax,
+        required: minCapSteps * step
+      })
+    }
+  }
+  return ''
+})
+
 const allowPrebind = ref(true)
 const startsLocal = ref('')
 const endsLocal = ref('')
@@ -547,6 +696,11 @@ function hydrateFromProps() {
   if (!next.manual_rule.default_windows?.length) next.manual_rule.default_windows = [{ start: '10:00', end: '12:00' }]
   if (!next.manual_rule.weekday_rules) next.manual_rule.weekday_rules = {}
   if (!next.random_rule) next.random_rule = defaultSpec().random_rule
+  const savedStep = Number(next.random_rule.step_minutes)
+  legacyStepMinute.value =
+    src && Number.isFinite(savedStep) && savedStep > 0 && savedStep !== 60 && savedStep !== 120
+      ? savedStep
+      : null
   if (!next.audience) next.audience = defaultSpec().audience
   form.value = next
   allowPrebind.value = next.allow_prebind !== false

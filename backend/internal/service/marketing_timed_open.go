@@ -48,7 +48,7 @@ const (
 	TimedOpenStatusEnded       = "ended"
 )
 
-var allowedTimedOpenSteps = []int{1, 5, 10, 15, 30, 60}
+var allowedTimedOpenSteps = []int{1, 5, 10, 15, 30, 60, 120}
 
 // TimedOpenGrant is transient request metadata attached only when a user without
 // permanent or subscription access is admitted by a group_timed_open campaign.
@@ -314,7 +314,7 @@ func validateRandomRule(rule TimedOpenRandomRule) error {
 	}
 	rangeMinutes := en - st
 	if !slices.Contains(allowedTimedOpenSteps, rule.StepMinutes) {
-		return invalidTimedOpen("step_minutes must be one of 1, 5, 10, 15, 30, 60")
+		return invalidTimedOpen("step_minutes must be one of 1, 5, 10, 15, 30, 60, 120")
 	}
 	if rule.SegmentsMin < 1 || rule.SegmentsMax < rule.SegmentsMin || rule.SegmentsMax > 8 {
 		return invalidTimedOpen("segments_min must be >= 1 and segments_max in [segments_min, 8]")

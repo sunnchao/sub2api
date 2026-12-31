@@ -98,3 +98,21 @@ describe('AppSidebar logo navigation', () => {
     expect(componentSource).toContain(':to="homePath"')
   })
 })
+
+describe('AppSidebar distinct marketing/promo and benefits/redeem icons', () => {
+  const iconSource = readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), '../../icons/Icon.vue'),
+    'utf8'
+  )
+
+  it('uses distinct icons for marketing vs promo codes and benefits vs redeem', () => {
+    expect(iconSource).toContain('megaphone:')
+    expect(iconSource).toContain('sparkles:')
+    expect(componentSource).toContain("render: () => h(Icon, { name: 'megaphone' })")
+    expect(componentSource).toContain("render: () => h(Icon, { name: 'sparkles' })")
+    expect(componentSource).toMatch(/path: '\/admin\/marketing'[^\n]*icon: MarketingIcon/)
+    expect(componentSource).toMatch(/path: '\/admin\/promo-codes'[^\n]*icon: GiftIcon/)
+    expect(componentSource).toMatch(/path: '\/benefits'[^\n]*icon: BenefitsIcon/)
+    expect(componentSource).toMatch(/path: '\/redeem'[^\n]*icon: GiftIcon/)
+  })
+})

@@ -74,7 +74,7 @@ describe('TimedOpenBanner', () => {
     expect(wrapper.find('[data-test="timed-open-banner"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('今日将随机限时开放，敬请期待')
     expect(wrapper.text()).toContain('按分组原价计费')
-    expect(wrapper.text()).toContain('立即绑定到 API Key')
+    expect(wrapper.text()).toContain('绑定到 API Key')
     expect(wrapper.text()).not.toContain('距开放')
   })
 
@@ -116,6 +116,59 @@ describe('TimedOpenBanner', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('开放中')
-    expect(wrapper.text()).toContain('距关闭')
+    expect(wrapper.text()).toContain('距结束')
+  })
+
+  it('shows closed today and next tomorrow open instead of upcoming when today window has ended', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-31T17:20:41+08:00'))
+    try {
+      listMock.mockResolvedValue([
+        {
+          campaign_id: 11,
+          name: 'Ended Today VIP',
+          group_id: 11,
+          group_name: 'Codex Plus',
+          group_platform: 'openai',
+          rate_multiplier: 0.25,
+          timezone: 'Asia/Shanghai',
+          visibility_mode: 'advance_preview',
+          blind_box: false,
+          status: 'upcoming',
+          starts_at: '2026-12-31T08:00:00+08:00',
+          ends_at: '2027-01-07T08:00:00+08:00',
+          allow_prebind: true,
+          can_bind_now: true,
+          already_permanent: false,
+          eligible: true,
+          current_window_ends_at: null,
+          next_window_starts_at: '2027-01-01T11:00:00+08:00',
+          next_window_ends_at: '2027-01-01T12:00:00+08:00',
+          today_windows: [
+            {
+              starts_at: '2026-12-31T16:27:00+08:00',
+              ends_at: '2026-12-31T17:00:00+08:00'
+            }
+          ],
+          bound_key_ids: [],
+          bound_key_names: []
+        }
+      ])
+
+      const wrapper = mount(TimedOpenBanner, {
+        global: {
+          plugins: [i18n],
+          stubs: { RouterLink: RouterLinkStub }
+        }
+      })
+      await flushPromises()
+
+      expect(wrapper.get('[data-test="timed-open-banner-status"]').text()).toBe('今日已结束')
+      expect(wrapper.text()).toContain('下次开放：明日 11:00')
+      expect(wrapper.text()).not.toContain('今日即将开放')
+      expect(wrapper.text()).not.toContain('距开放')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

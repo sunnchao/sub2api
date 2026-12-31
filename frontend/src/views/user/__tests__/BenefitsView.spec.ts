@@ -424,4 +424,167 @@ describe('BenefitsView', () => {
     expect(clearSpy).toHaveBeenCalled()
     clearSpy.mockRestore()
   })
+
+  it('renders accurate status, next open hint, deduplicated description, and clean layout when today window has ended', async () => {
+    vi.setSystemTime(new Date('2026-12-31T17:20:41+08:00'))
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([
+      {
+        campaign_id: 21,
+        name: 'Codex 福利特惠',
+        description: 'Codex 福利特惠',
+        group_id: 11,
+        group_name: 'Codex Plus',
+        group_platform: 'openai',
+        rate_multiplier: 0.25,
+        timezone: 'Asia/Shanghai',
+        visibility_mode: 'advance_preview',
+        blind_box: false,
+        status: 'closed_today',
+        starts_at: '2026-12-31T16:27:00+08:00',
+        ends_at: '2027-01-07T16:27:00+08:00',
+        allow_prebind: true,
+        can_bind_now: true,
+        already_permanent: true,
+        eligible: true,
+        current_window_ends_at: null,
+        next_window_starts_at: '2027-01-01T11:00:00+08:00',
+        next_window_ends_at: '2027-01-01T12:00:00+08:00',
+        today_windows: [
+          {
+            starts_at: '2026-12-31T16:27:00+08:00',
+            ends_at: '2026-12-31T17:00:00+08:00'
+          }
+        ],
+        bound_key_ids: [10],
+        bound_key_names: ['Codex Plus']
+      }
+    ])
+
+    const wrapper = mountBenefits('timed-open')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="timed-open-status-badge"]').text()).toBe('今日已结束')
+    expect(wrapper.text()).not.toContain('今日即将开放')
+    expect(wrapper.text()).not.toContain('距开放')
+    expect(wrapper.text()).not.toContain('按分组原价计费 · 不额外补贴或打折')
+    expect(wrapper.text()).not.toContain('支持开窗前预绑定')
+    expect(wrapper.find('[data-test="timed-open-description"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Codex Plus · openai · 0.25x 原价')
+    expect(wrapper.get('[data-test="timed-open-window-item"]').text()).toContain('16:27–17:00')
+    expect(wrapper.get('[data-test="timed-open-window-item"]').attributes('data-window-state')).toBe('ended')
+    expect(wrapper.get('[data-test="timed-open-next-open"]').text()).toBe('下次开放：明日 11:00')
+    expect(wrapper.get('[data-test="timed-open-period"]').text()).toBe('活动期 12/31 – 01/07')
+    expect(wrapper.get('[data-test="timed-open-bind-cta"]').text()).toBe('管理绑定')
+  })
+
+  it('previews multiple today windows with per-window states, no-window state, and blind-box privacy', async () => {
+    vi.setSystemTime(new Date('2026-12-31T17:20:41+08:00'))
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([
+      {
+        campaign_id: 31,
+        name: '多时段体验活动',
+        description: '每日三段限时开放',
+        group_id: 12,
+        group_name: 'Standard Pro',
+        group_platform: 'openai',
+        rate_multiplier: 1,
+        timezone: 'Asia/Shanghai',
+        visibility_mode: 'advance_preview',
+        blind_box: false,
+        status: 'open',
+        starts_at: '2026-12-30T00:00:00+08:00',
+        ends_at: '2027-01-05T00:00:00+08:00',
+        allow_prebind: true,
+        can_bind_now: true,
+        already_permanent: false,
+        eligible: true,
+        current_window_ends_at: '2026-12-31T18:30:00+08:00',
+        next_window_starts_at: null,
+        next_window_ends_at: null,
+        today_windows: [
+          { starts_at: '2026-12-31T10:00:00+08:00', ends_at: '2026-12-31T12:00:00+08:00' },
+          { starts_at: '2026-12-31T16:30:00+08:00', ends_at: '2026-12-31T18:30:00+08:00' },
+          { starts_at: '2026-12-31T20:00:00+08:00', ends_at: '2026-12-31T21:00:00+08:00' }
+        ],
+        bound_key_ids: [],
+        bound_key_names: []
+      },
+      {
+        campaign_id: 32,
+        name: '周末关闭活动',
+        description: '',
+        group_id: 13,
+        group_name: 'Weekend Group',
+        group_platform: 'anthropic',
+        rate_multiplier: 0.8,
+        timezone: 'Asia/Shanghai',
+        visibility_mode: 'advance_preview',
+        blind_box: false,
+        status: 'closed_today',
+        starts_at: '2026-12-30T00:00:00+08:00',
+        ends_at: '2027-01-10T00:00:00+08:00',
+        allow_prebind: true,
+        can_bind_now: true,
+        already_permanent: false,
+        eligible: true,
+        current_window_ends_at: null,
+        next_window_starts_at: '2027-01-03T10:00:00+08:00',
+        next_window_ends_at: '2027-01-03T12:00:00+08:00',
+        today_windows: [],
+        bound_key_ids: [],
+        bound_key_names: []
+      },
+      {
+        campaign_id: 33,
+        name: '神秘盲盒开放',
+        description: '',
+        group_id: 14,
+        group_name: 'Mystery Group',
+        group_platform: 'openai',
+        rate_multiplier: 0.5,
+        timezone: 'Asia/Shanghai',
+        visibility_mode: 'blind_box',
+        blind_box: true,
+        status: 'blind_box',
+        starts_at: '2026-12-30T00:00:00+08:00',
+        ends_at: '2027-01-10T00:00:00+08:00',
+        allow_prebind: true,
+        can_bind_now: true,
+        already_permanent: false,
+        eligible: true,
+        current_window_ends_at: null,
+        next_window_starts_at: '2026-12-31T19:00:00+08:00',
+        next_window_ends_at: '2026-12-31T20:00:00+08:00',
+        today_windows: [
+          { starts_at: '2026-12-31T19:00:00+08:00', ends_at: '2026-12-31T20:00:00+08:00' }
+        ],
+        bound_key_ids: [],
+        bound_key_names: []
+      }
+    ])
+
+    const wrapper = mountBenefits('timed-open')
+    await flushPromises()
+
+    const cards = wrapper.findAll('[data-test="timed-open-card"]')
+    expect(cards).toHaveLength(3)
+
+    // Multi-window active card
+    expect(cards[0].get('[data-test="timed-open-description"]').text()).toBe('每日三段限时开放')
+    expect(cards[0].get('[data-test="timed-open-countdown"]').text()).toContain('距结束')
+    const chips = cards[0].findAll('[data-test="timed-open-window-item"]')
+    expect(chips.map((c) => c.attributes('data-window-state'))).toEqual(['ended', 'active', 'upcoming'])
+    expect(cards[0].get('[data-test="timed-open-bind-cta"]').text()).toBe('绑定到 API Key')
+
+    // Closed today (no windows)
+    expect(cards[1].get('[data-test="timed-open-status-badge"]').text()).toBe('今日暂不开放')
+    expect(cards[1].find('[data-test="timed-open-no-window-today"]').exists()).toBe(true)
+    expect(cards[1].get('[data-test="timed-open-next-open"]').text()).toBe('下次开放：01/03 10:00')
+
+    // Blind-box privacy
+    expect(cards[2].get('[data-test="timed-open-status-badge"]').text()).toBe('今日随机开放')
+    expect(cards[2].text()).not.toContain('19:00')
+    expect(cards[2].text()).not.toContain('20:00')
+    expect(cards[2].find('[data-test="timed-open-countdown"]').exists()).toBe(false)
+  })
 })

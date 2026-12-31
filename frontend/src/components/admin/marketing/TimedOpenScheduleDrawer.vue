@@ -10,13 +10,39 @@
           </button>
         </div>
         <div class="grid gap-3 sm:grid-cols-4">
-          <label class="space-y-1">
-            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-              t('benefit.timedOpen.drawer.durationMinutes')
-            }}</span>
-            <input v-model.number="emergencyMinutes" type="number" min="5" max="720" class="input" />
-          </label>
-          <label class="space-y-1 sm:col-span-3">
+          <div class="space-y-1.5 sm:col-span-2">
+            <label class="block space-y-1">
+              <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+                t('benefit.timedOpen.drawer.durationMinutes')
+              }}</span>
+              <input
+                v-model.number="emergencyMinutes"
+                type="number"
+                min="5"
+                max="720"
+                class="input"
+                data-test="emergency-duration-input"
+              />
+            </label>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="preset in emergencyPresets"
+                :key="preset.value"
+                type="button"
+                :data-test="`emergency-preset-${preset.value}`"
+                class="rounded border px-2 py-0.5 text-[11px] transition-colors"
+                :class="
+                  emergencyMinutes === preset.value
+                    ? 'border-amber-500 bg-amber-100 font-medium text-amber-900 dark:border-amber-400 dark:bg-amber-900/50 dark:text-amber-200'
+                    : 'border-amber-200 bg-white/80 text-amber-800 hover:bg-amber-100/60 dark:border-amber-800/60 dark:bg-dark-800 dark:text-amber-300'
+                "
+                @click="emergencyMinutes = preset.value"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+          </div>
+          <label class="space-y-1 sm:col-span-2">
             <span class="block text-xs text-gray-600 dark:text-gray-300">{{ t('benefit.reason') }}</span>
             <input
               v-model.trim="emergencyReason"
@@ -237,7 +263,11 @@ const dialogTitle = computed(() =>
 const schedules = ref<TimedOpenScheduleDTO[]>([])
 const loading = ref(false)
 const busy = ref(false)
-const emergencyMinutes = ref(30)
+const emergencyMinutes = ref(60)
+const emergencyPresets = computed(() => [
+  { value: 60, label: t('benefit.timedOpen.editor.durationOption60') },
+  { value: 120, label: t('benefit.timedOpen.editor.durationOption120') }
+])
 const emergencyReason = ref('')
 
 const overrideDate = ref('')

@@ -75,26 +75,29 @@
             <div class="space-y-3">
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0 flex-1 space-y-2">
-                  <Skeleton width="55%" height="20px" class="rounded" />
-                  <Skeleton width="72%" height="14px" class="rounded" />
+                  <Skeleton width="52%" height="20px" class="rounded" />
+                  <Skeleton width="68%" height="14px" class="rounded" />
                 </div>
-                <Skeleton width="68px" height="22px" class="shrink-0 rounded-md" />
+                <Skeleton width="76px" height="22px" class="shrink-0 rounded-md" />
               </div>
-              <Skeleton width="88%" height="14px" class="rounded" />
-              <Skeleton width="210px" height="24px" class="max-w-full rounded" />
-              <div class="space-y-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800/60">
+              <div class="space-y-2.5 rounded-xl border border-gray-100 bg-gray-50/80 p-3.5 dark:border-dark-700/80 dark:bg-dark-800/60">
+                <div class="flex items-center justify-between gap-2">
+                  <Skeleton width="42%" height="14px" class="rounded" />
+                  <Skeleton width="92px" height="14px" class="rounded" />
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <Skeleton width="132px" height="26px" class="rounded-lg" />
+                  <Skeleton width="132px" height="26px" class="rounded-lg" />
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2">
                 <Skeleton width="46%" height="14px" class="rounded" />
-                <Skeleton width="78%" height="12px" class="rounded" />
+                <Skeleton width="84px" height="18px" class="rounded" />
               </div>
-              <div class="flex flex-wrap gap-2">
-                <Skeleton width="76px" height="20px" class="rounded" />
-                <Skeleton width="108px" height="20px" class="rounded" />
-              </div>
-              <Skeleton width="52%" height="14px" class="rounded" />
             </div>
             <div class="flex items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-dark-700">
-              <Skeleton width="160px" height="12px" class="rounded" />
-              <Skeleton width="108px" height="30px" class="rounded-md" />
+              <Skeleton width="124px" height="12px" class="rounded" />
+              <Skeleton width="104px" height="30px" class="rounded-md" />
             </div>
           </div>
         </div>
@@ -140,106 +143,212 @@
             :class="timedOpenLoading ? 'opacity-80' : ''"
           >
           <article
-            v-for="item in timedOpenItems"
+            v-for="{ item, view } in timedOpenCardEntries"
             :key="item.campaign_id"
             data-test="timed-open-card"
             class="card flex min-w-0 flex-col justify-between gap-4 border-t-4 p-5"
-            :class="item.status === 'open' ? 'border-t-emerald-500' : item.blind_box ? 'border-t-purple-500' : 'border-t-amber-400'"
+            :class="timedCardBorderClass(view.effectiveStatus)"
           >
-            <div class="space-y-2">
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <h2 class="break-words text-base font-semibold text-gray-900 dark:text-white">
+            <div class="min-w-0 space-y-3.5">
+              <!-- Header -->
+              <div class="space-y-1.5">
+                <div class="flex items-start justify-between gap-2.5">
+                  <h2 class="min-w-0 break-words text-base font-semibold leading-snug text-gray-900 dark:text-white">
                     {{ item.name }}
                   </h2>
-                  <p class="text-xs text-gray-500 dark:text-gray-400">
-                    {{ item.group_name }} · {{ item.group_platform }} ·
-                    {{ t('benefit.timedOpen.rateLabel', { rate: item.rate_multiplier }) }}
-                  </p>
+                  <span
+                    data-test="timed-open-status-badge"
+                    class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium"
+                    :class="timedStatusClass(view.effectiveStatus)"
+                  >
+                    <span
+                      v-if="view.effectiveStatus === 'open'"
+                      class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"
+                    ></span>
+                    {{ timedStatusLabel(view) }}
+                  </span>
                 </div>
-                <span
-                  class="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium"
-                  :class="timedStatusClass(item.status)"
-                >
-                  {{ timedStatusLabel(item.status) }}
-                </span>
-              </div>
-
-              <p v-if="item.description" class="break-words text-xs text-gray-600 dark:text-gray-300">
-                {{ item.description }}
-              </p>
-
-              <p class="inline-flex rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-                {{ t('benefit.timedOpen.originalPriceNote') }}
-              </p>
-
-              <!-- Strict blind-box gate: never show future timestamps before opening -->
-              <div
-                v-if="item.blind_box && item.status !== 'open'"
-                class="rounded-lg bg-purple-50 p-3 text-xs text-purple-800 dark:bg-purple-900/25 dark:text-purple-200"
-              >
-                <p class="font-medium">{{ t('benefit.timedOpen.blindBoxHint') }}</p>
-                <p v-if="item.allow_prebind" class="mt-1 opacity-90">
-                  {{ t('benefit.timedOpen.blindBoxPrebindHint') }}
+                <p class="break-words text-xs text-gray-500 dark:text-gray-400">
+                  {{ item.group_name }} · {{ item.group_platform }} ·
+                  {{ t('benefit.timedOpen.rateOriginalPrice', { rate: item.rate_multiplier }) }}
                 </p>
-              </div>
-              <div v-else class="space-y-1 text-xs tabular-nums">
                 <p
-                  v-if="timedCountdown(item)"
-                  class="font-semibold text-emerald-700 dark:text-emerald-300"
+                  v-if="view.showDescription"
+                  data-test="timed-open-description"
+                  class="line-clamp-2 break-words text-xs text-gray-500 dark:text-gray-400"
                 >
-                  {{ timedCountdown(item) }}
-                </p>
-                <p v-if="item.today_windows?.length" class="text-gray-600 dark:text-gray-300">
-                  {{ t('benefit.timedOpen.todayWindows', { tz: item.timezone }) }}：
-                  {{ item.today_windows.map((w) => formatWindow(w.starts_at, w.ends_at, item.timezone)).join(' / ') }}
+                  {{ item.description }}
                 </p>
               </div>
 
-              <div class="flex flex-wrap gap-2 text-xs">
+              <!-- Core Schedule Preview -->
+              <div
+                v-if="view.effectiveStatus === 'blind_box'"
+                data-test="timed-open-schedule-box"
+                class="rounded-xl border border-purple-100 bg-purple-50/70 px-3.5 py-3 text-xs text-purple-800 dark:border-purple-900/40 dark:bg-purple-900/20 dark:text-purple-200"
+              >
+                <p class="font-medium">{{ t('benefit.timedOpen.blindBoxShortHint') }}</p>
+              </div>
+              <div
+                v-else-if="view.effectiveStatus === 'prewarm'"
+                data-test="timed-open-schedule-box"
+                class="space-y-2 rounded-xl border border-sky-100 bg-sky-50/70 p-3.5 text-xs dark:border-sky-900/40 dark:bg-sky-900/20"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="flex items-center gap-1.5 font-medium text-sky-900 dark:text-sky-200">
+                    <span>{{ t('benefit.timedOpen.statusPrewarm') }}</span>
+                    <span class="text-[11px] font-normal text-sky-700/70 dark:text-sky-300/70">
+                      {{ item.timezone }}
+                    </span>
+                  </span>
+                  <span class="font-semibold tabular-nums text-sky-800 dark:text-sky-200">
+                    {{ t('benefit.timedOpen.startsAtShort', { time: formatDateTimeShort(item.starts_at, item.timezone) }) }}
+                  </span>
+                </div>
+                <div v-if="!item.blind_box && view.todayWindows.length" data-test="timed-open-today-windows" class="flex flex-wrap gap-1.5">
+                  <span
+                    v-for="w in view.todayWindows"
+                    :key="w.startsAt + '-' + w.endsAt"
+                    data-test="timed-open-window-item"
+                    :data-window-state="w.state"
+                    class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs tabular-nums"
+                    :class="timedWindowChipClass(w.state)"
+                  >
+                    <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="timedWindowDotClass(w.state)"></span>
+                    <span class="font-medium">{{ w.spanLabel }}</span>
+                    <span class="text-[11px] opacity-80">{{ timedWindowStateLabel(w.state) }}</span>
+                  </span>
+                </div>
+              </div>
+              <div
+                v-else
+                data-test="timed-open-schedule-box"
+                class="space-y-2.5 rounded-xl border border-gray-100 bg-gray-50/80 p-3.5 text-xs dark:border-dark-700/80 dark:bg-dark-800/60"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex min-w-0 flex-wrap items-baseline gap-1.5">
+                    <span class="font-medium text-gray-700 dark:text-gray-200">
+                      {{
+                        item.blind_box
+                          ? t('benefit.timedOpen.currentOpenWindowLabel')
+                          : t('benefit.timedOpen.todayScheduleLabel')
+                      }}
+                    </span>
+                    <span class="text-[11px] text-gray-400 dark:text-gray-500">
+                      {{ item.timezone }}
+                    </span>
+                  </div>
+                  <span
+                    v-if="view.countdownKind"
+                    data-test="timed-open-countdown"
+                    class="font-semibold tabular-nums"
+                    :class="
+                      view.countdownKind === 'close'
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                    "
+                  >
+                    {{ timedCountdownText(view) }}
+                  </span>
+                </div>
+
+                <div
+                  v-if="view.todayWindows.length"
+                  data-test="timed-open-today-windows"
+                  class="flex flex-wrap gap-1.5"
+                >
+                  <span
+                    v-for="w in view.todayWindows"
+                    :key="w.startsAt + '-' + w.endsAt"
+                    data-test="timed-open-window-item"
+                    :data-window-state="w.state"
+                    class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs tabular-nums"
+                    :class="timedWindowChipClass(w.state)"
+                  >
+                    <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="timedWindowDotClass(w.state)"></span>
+                    <span class="font-medium">{{ w.spanLabel }}</span>
+                    <span class="text-[11px] opacity-80">{{ timedWindowStateLabel(w.state) }}</span>
+                  </span>
+                </div>
+                <p
+                  v-else
+                  data-test="timed-open-no-window-today"
+                  class="text-xs text-gray-500 dark:text-gray-400"
+                >
+                  {{ t('benefit.timedOpen.noWindowToday') }}
+                </p>
+
+                <div
+                  v-if="view.effectiveStatus === 'closed_today' && view.nextFutureOpen && !item.blind_box"
+                  data-test="timed-open-next-open"
+                  class="border-t border-gray-200/70 pt-2 text-xs font-medium tabular-nums text-gray-600 dark:border-dark-700 dark:text-gray-300"
+                >
+                  {{ formatNextOpenLabel(view.nextFutureOpen) }}
+                </div>
+              </div>
+
+              <!-- Compact Binding & Single Status Note -->
+              <div
+                data-test="timed-open-binding-row"
+                class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs"
+              >
+                <span class="min-w-0 break-words text-gray-600 dark:text-gray-300">
+                  <template v-if="item.bound_key_names?.length">
+                    <span class="text-gray-400 dark:text-gray-500">{{ t('benefit.timedOpen.boundShort') }}：</span>
+                    <span class="font-medium">{{ item.bound_key_names.join(' / ') }}</span>
+                  </template>
+                  <span v-else class="text-gray-400 dark:text-gray-500">
+                    {{ t('benefit.timedOpen.unboundShort') }}
+                  </span>
+                </span>
                 <span
-                  class="rounded px-2 py-0.5 font-medium"
-                  :class="
-                    item.already_permanent
-                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                      : item.eligible
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                        : 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-                  "
+                  v-if="!item.eligible"
+                  class="shrink-0 text-red-600 dark:text-red-400"
                 >
-                  {{
-                    item.already_permanent
-                      ? t('benefit.timedOpen.alreadyPermanent')
-                      : item.eligible
-                        ? t('benefit.timedOpen.eligible')
-                        : `${t('benefit.timedOpen.ineligible')} · ${timedReasonLabel(item.ineligible_reason)}`
-                  }}
+                  {{ t('benefit.timedOpen.ineligible') }} · {{ timedReasonLabel(item.ineligible_reason) }}
                 </span>
-                <span class="rounded bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-dark-700 dark:text-gray-300">
-                  {{
-                    item.allow_prebind
-                      ? t('benefit.timedOpen.prebindAllowedNote')
-                      : t('benefit.timedOpen.prebindClosedNote')
-                  }}
+                <span
+                  v-else-if="item.already_permanent"
+                  class="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
+                >
+                  {{ t('benefit.timedOpen.alreadyPermanent') }}
+                </span>
+                <span
+                  v-else-if="!item.can_bind_now && view.effectiveStatus === 'prewarm'"
+                  class="shrink-0 text-gray-400 dark:text-gray-500"
+                >
+                  {{ t('benefit.timedOpen.prewarmBindHint') }}
+                </span>
+                <span
+                  v-else-if="!item.can_bind_now && !item.allow_prebind"
+                  class="shrink-0 text-gray-400 dark:text-gray-500"
+                >
+                  {{ t('benefit.timedOpen.prebindClosedNote') }}
                 </span>
               </div>
-
-              <p class="text-xs text-gray-500 dark:text-gray-400">
-                {{ t('benefit.timedOpen.boundKeys') }}：
-                {{ item.bound_key_names?.length ? item.bound_key_names.join(' / ') : t('benefit.timedOpen.noBoundKeys') }}
-              </p>
             </div>
 
+            <!-- Footer -->
             <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-dark-700">
-              <span class="text-[11px] tabular-nums text-gray-400">
-                {{ benefitDate(item.starts_at) }} – {{ benefitDate(item.ends_at) }}
+              <span
+                data-test="timed-open-period"
+                class="text-[11px] tabular-nums text-gray-400 dark:text-gray-500"
+                :title="`${benefitDate(item.starts_at)} – ${benefitDate(item.ends_at)}`"
+              >
+                {{ t('benefit.timedOpen.periodShort', formatPeriodShort(item.starts_at, item.ends_at, item.timezone)) }}
               </span>
               <router-link
                 v-if="item.can_bind_now"
                 :to="{ path: '/keys', query: { timed_open_group: String(item.group_id) } }"
-                class="btn btn-primary px-3 py-1.5 text-xs"
+                data-test="timed-open-bind-cta"
+                class="btn px-3 py-1.5 text-xs"
+                :class="item.bound_key_names?.length ? 'btn-secondary' : 'btn-primary'"
               >
-                {{ t('benefit.timedOpen.bindNow') }}
+                {{
+                  item.bound_key_names?.length
+                    ? t('benefit.timedOpen.manageBind')
+                    : t('benefit.timedOpen.bindNow')
+                }}
               </router-link>
             </div>
           </article>
@@ -508,6 +617,16 @@ import {
   type Reward,
   type UserTimedOpenItem
 } from '@/api/benefits'
+import {
+  formatCountdownDuration,
+  formatDateTimeShort,
+  formatPeriodShort,
+  resolveTimedOpenViewState,
+  type TimedOpenEffectiveStatus,
+  type TimedOpenNextOpenInfo,
+  type TimedOpenViewState,
+  type TimedOpenWindowState
+} from '@/utils/timedOpen'
 interface Entry {
   id: number
   created_at: string
@@ -535,8 +654,20 @@ function switchBenefitTab(next: 'packs' | 'timed-open') {
   activeTab.value = next
   void router.replace({ query: next === 'timed-open' ? { tab: 'timed-open' } : {} })
 }
-function timedStatusLabel(status: UserTimedOpenItem['status']): string {
-  const map: Record<UserTimedOpenItem['status'], string> = {
+function timedCardBorderClass(status: TimedOpenEffectiveStatus): string {
+  if (status === 'open') return 'border-t-emerald-500'
+  if (status === 'upcoming') return 'border-t-amber-400'
+  if (status === 'blind_box') return 'border-t-purple-500'
+  if (status === 'prewarm') return 'border-t-sky-400'
+  return 'border-t-gray-300 dark:border-t-dark-600'
+}
+function timedStatusLabel(view: TimedOpenViewState): string {
+  if (view.effectiveStatus === 'closed_today') {
+    return view.hasTodayWindows
+      ? t('benefit.timedOpen.statusClosedToday')
+      : t('benefit.timedOpen.statusNoWindowToday')
+  }
+  const map: Record<TimedOpenEffectiveStatus, string> = {
     open: t('benefit.timedOpen.statusOpen'),
     upcoming: t('benefit.timedOpen.statusUpcoming'),
     blind_box: t('benefit.timedOpen.statusBlindBox'),
@@ -544,15 +675,33 @@ function timedStatusLabel(status: UserTimedOpenItem['status']): string {
     closed_today: t('benefit.timedOpen.statusClosedToday'),
     ended: t('benefit.timedOpen.statusEnded')
   }
-  return map[status] || status
+  return map[view.effectiveStatus] || view.effectiveStatus
 }
-function timedStatusClass(status: UserTimedOpenItem['status']): string {
+function timedStatusClass(status: TimedOpenEffectiveStatus): string {
   if (status === 'open') return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
   if (status === 'blind_box') return 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
-  if (status === 'upcoming' || status === 'prewarm') {
-    return 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
-  }
+  if (status === 'upcoming') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+  if (status === 'prewarm') return 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
   return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+}
+function timedWindowChipClass(state: TimedOpenWindowState): string {
+  if (state === 'active') {
+    return 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-900/35 dark:text-emerald-200'
+  }
+  if (state === 'upcoming') {
+    return 'border-amber-200 bg-amber-50/80 text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/25 dark:text-amber-200'
+  }
+  return 'border-gray-200/80 bg-gray-100/80 text-gray-400 dark:border-dark-600 dark:bg-dark-700/50 dark:text-gray-500'
+}
+function timedWindowDotClass(state: TimedOpenWindowState): string {
+  if (state === 'active') return 'bg-emerald-500'
+  if (state === 'upcoming') return 'bg-amber-500'
+  return 'bg-gray-300 dark:bg-dark-500'
+}
+function timedWindowStateLabel(state: TimedOpenWindowState): string {
+  if (state === 'active') return t('benefit.timedOpen.windowStateActive')
+  if (state === 'upcoming') return t('benefit.timedOpen.windowStateUpcoming')
+  return t('benefit.timedOpen.windowStateEnded')
 }
 function timedReasonLabel(reason?: string): string {
   if (reason && te('benefit.timedOpen.reasons.' + reason)) {
@@ -560,35 +709,17 @@ function timedReasonLabel(reason?: string): string {
   }
   return t('benefit.timedOpen.reasons.default')
 }
-function formatWindow(startIso: string, endIso: string, tz: string): string {
-  const fmt = (iso: string) =>
-    new Date(iso).toLocaleTimeString('en-GB', {
-      timeZone: tz || 'Asia/Shanghai',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    })
-  return `${fmt(startIso)}–${fmt(endIso)}`
+function timedCountdownText(view: TimedOpenViewState): string {
+  if (!view.countdownKind || view.countdownMs <= 0) return ''
+  const formatted = formatCountdownDuration(view.countdownMs)
+  return view.countdownKind === 'close'
+    ? t('benefit.timedOpen.countdownClose', { time: formatted })
+    : t('benefit.timedOpen.countdownOpen', { time: formatted })
 }
-function timedCountdown(item: UserTimedOpenItem): string {
-  if (item.blind_box && item.status !== 'open') return ''
-  const fmt = (ms: number) => {
-    const sec = Math.max(0, Math.floor(ms / 1000))
-    const h = Math.floor(sec / 3600)
-    const m = Math.floor((sec % 3600) / 60)
-    const s = sec % 60
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${pad(h)}:${pad(m)}:${pad(s)}`
-  }
-  if (item.status === 'open' && item.current_window_ends_at) {
-    const diff = Date.parse(item.current_window_ends_at) - nowMs.value
-    if (diff > 0) return t('benefit.timedOpen.countdownClose', { time: fmt(diff) })
-  }
-  if ((item.status === 'upcoming' || item.status === 'prewarm') && item.next_window_starts_at) {
-    const diff = Date.parse(item.next_window_starts_at) - nowMs.value
-    if (diff > 0) return t('benefit.timedOpen.countdownOpen', { time: fmt(diff) })
-  }
-  return ''
+function formatNextOpenLabel(next: TimedOpenNextOpenInfo): string {
+  return next.isTomorrow
+    ? t('benefit.timedOpen.nextOpenTomorrow', { time: next.timeLabel })
+    : t('benefit.timedOpen.nextOpenDate', { date: next.dateLabel, time: next.timeLabel })
 }
 const colors = {
   available: 'bg-emerald-500',
@@ -599,6 +730,16 @@ const colors = {
 }
 const fields = Object.keys(colors) as (keyof typeof colors)[]
 const timedOpenItems = ref<UserTimedOpenItem[]>([])
+const timedOpenCardEntries = computed(() => {
+  const labels = {
+    prevDay: t('benefit.timedOpen.windowPrevDay'),
+    nextDay: t('benefit.timedOpen.windowNextDay')
+  }
+  return timedOpenItems.value.map((item) => ({
+    item,
+    view: resolveTimedOpenViewState(item, nowMs.value, labels)
+  }))
+})
 const timedOpenLoading = ref(true)
 const timedOpenError = ref(false)
 let timedOpenReqId = 0

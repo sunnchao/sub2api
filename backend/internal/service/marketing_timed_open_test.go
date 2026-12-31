@@ -414,3 +414,136 @@ func TestTimedOpenPostCloseKeyRetentionAndEdit(t *testing.T) {
 	require.Len(t, groups, 1)
 	require.EqualValues(t, 20, groups[0].ID)
 }
+
+func TestTimedOpenStep60And120DurationSupport(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	day := time.Date(2027, 1, 4, 0, 0, 0, 0, loc)
+
+	makeRule := func(step, durMin, durMax, capMin int) TimedOpenCampaignSpec {
+		s := makeTimedOpenSpec(TimedOpenScheduleModeAutoRandom)
+		s.StartsAt = day.AddDate(0, 0, -1).UTC()
+		s.EndsAt = day.AddDate(0, 0, 10).UTC()
+		s.RandomRule.AllowedStart = "09:00"
+		s.RandomRule.AllowedEnd = "22:00"
+		s.RandomRule.SegmentsMin = 1
+		s.RandomRule.SegmentsMax = 2
+		s.RandomRule.DurationMinMinutes = durMin
+		s.RandomRule.DurationMaxMinutes = durMax
+		s.RandomRule.TotalDailyMinutesCap = capMin
+		s.RandomRule.MinGapMinutes = 30
+		s.RandomRule.StepMinutes = step
+		return s
+	}
+
+	// 60-minute step with 60–120 min duration and 240 min cap.
+	spec60 := makeRule(60, 60, 120, 240)
+	require.NoError(t, spec60.Validate())
+	seed := int64(42)
+	prev60, err := GenerateDailyWindows(spec60, day, &seed)
+	require.NoError(t, err)
+	require.NotEmpty(t, prev60.Windows)
+	for _, w := range prev60.Windows {
+		dur := int(w.EndsAt.Sub(w.StartsAt).Minutes())
+		require.GreaterOrEqual(t, dur, 60)
+		require.LessOrEqual(t, dur, 120)
+		require.Zero(t, dur%60)
+	}
+
+	// 120-minute step with 60–120 min duration and 240 min cap.
+	spec120a := makeRule(120, 60, 120, 240)
+	require.NoError(t, spec120a.Validate())
+	prev120a, err := GenerateDailyWindows(spec120a, day, &seed)
+	require.NoError(t, err)
+	require.NotEmpty(t, prev120a.Windows)
+	for _, w := range prev120a.Windows {
+		dur := int(w.EndsAt.Sub(w.StartsAt).Minutes())
+		require.Equal(t, 120, dur)
+		require.Zero(t, dur%120)
+	}
+
+	// 120-minute step with 120–240 min duration and unlimited daily cap.
+	spec120b := makeRule(120, 120, 240, 0)
+	require.NoError(t, spec120b.Validate())
+	prev120b, err := GenerateDailyWindows(spec120b, day, &seed)
+	require.NoError(t, err)
+	require.NotEmpty(t, prev120b.Windows)
+	for _, w := range prev120b.Windows {
+		dur := int(w.EndsAt.Sub(w.StartsAt).Minutes())
+		require.GreaterOrEqual(t, dur, 120)
+		require.LessOrEqual(t, dur, 240)
+		require.Zero(t, dur%120)
+	}
+
+	// Legacy steps 15 and 30 continue to validate and generate cleanly.
+	for _, legacyStep := range []int{15, 30} {
+		legacy := makeRule(legacyStep, 30, 90, 180)
+		require.NoError(t, legacy.Validate())
+		prev, genErr := GenerateDailyWindows(legacy, day, &seed)
+		require.NoError(t, genErr)
+		require.NotEmpty(t, prev.Windows)
+	}
+
+	// Invalid step 45 rejected.
+	invalidStep := makeRule(45, 60, 120, 240)
+	require.Error(t, invalidStep.Validate())
+
+	// Infeasible cap for step 120 with 2 segments (capSteps=1 < 2*1) rejected.
+	invalidCap := makeRule(120, 60, 120, 180)
+	require.Error(t, invalidCap.Validate())
+}
+
+func TestTimedOpenBuildStatusTodayEndedVsUpcoming(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+
+	spec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	spec.StartsAt = time.Date(2026, 12, 31, 0, 0, 0, 0, loc).UTC()
+	spec.EndsAt = time.Date(2027, 1, 7, 0, 0, 0, 0, loc).UTC()
+
+	todayStart := time.Date(2026, 12, 31, 16, 27, 0, 0, loc).UTC()
+	todayEnd := time.Date(2026, 12, 31, 17, 0, 0, 0, loc).UTC()
+	tomorrowStart := time.Date(2027, 1, 1, 11, 0, 0, 0, loc).UTC()
+	tomorrowEnd := time.Date(2027, 1, 1, 12, 0, 0, 0, loc).UTC()
+
+	comp := compileTimedOpenCampaign(1, spec)
+	comp.Windows = []timedOpenRuntimeWindow{
+		{ID: 1, CampaignID: 1, GroupID: 10, StartsAt: todayStart, EndsAt: todayEnd},
+		{ID: 2, CampaignID: 1, GroupID: 10, StartsAt: tomorrowStart, EndsAt: tomorrowEnd},
+	}
+
+	// At 17:20:41, today's 16:27-17:00 window has ended and next is tomorrow 11:00.
+	nowAfterToday := time.Date(2026, 12, 31, 17, 20, 41, 0, loc).UTC()
+	infoAfter := buildGroupTimedOpenInfo(comp, nowAfterToday, true)
+	require.Equal(t, TimedOpenStatusClosedToday, infoAfter.Status)
+	require.Nil(t, infoAfter.CurrentWindowEndsAt)
+	require.NotNil(t, infoAfter.NextWindowStartsAt)
+	require.Equal(t, tomorrowStart, *infoAfter.NextWindowStartsAt)
+	require.NotNil(t, infoAfter.NextWindowEndsAt)
+	require.Equal(t, tomorrowEnd, *infoAfter.NextWindowEndsAt)
+
+	// At 15:00:00, today's 16:27-17:00 window is still upcoming today.
+	nowBeforeToday := time.Date(2026, 12, 31, 15, 0, 0, 0, loc).UTC()
+	infoBefore := buildGroupTimedOpenInfo(comp, nowBeforeToday, true)
+	require.Equal(t, TimedOpenStatusUpcoming, infoBefore.Status)
+	require.NotNil(t, infoBefore.NextWindowStartsAt)
+	require.Equal(t, todayStart, *infoBefore.NextWindowStartsAt)
+
+	// At 16:30:00, inside today's window -> open.
+	nowDuring := time.Date(2026, 12, 31, 16, 30, 0, 0, loc).UTC()
+	infoDuring := buildGroupTimedOpenInfo(comp, nowDuring, true)
+	require.Equal(t, TimedOpenStatusOpen, infoDuring.Status)
+	require.NotNil(t, infoDuring.CurrentWindowEndsAt)
+	require.Equal(t, todayEnd, *infoDuring.CurrentWindowEndsAt)
+
+	// Blind-box mode at 17:20:41 must NOT leak tomorrow's timestamp.
+	blindSpec := spec
+	blindSpec.VisibilityMode = TimedOpenVisibilityBlindBox
+	blindComp := compileTimedOpenCampaign(2, blindSpec)
+	blindComp.Windows = comp.Windows
+	infoBlind := buildGroupTimedOpenInfo(blindComp, nowAfterToday, true)
+	require.Equal(t, TimedOpenStatusBlindBox, infoBlind.Status)
+	require.Nil(t, infoBlind.CurrentWindowEndsAt)
+	require.Nil(t, infoBlind.NextWindowStartsAt)
+	require.Nil(t, infoBlind.NextWindowEndsAt)
+}

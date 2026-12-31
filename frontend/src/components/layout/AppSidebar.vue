@@ -489,6 +489,14 @@ const MCPIcon = {
   render: () => h(Icon, { name: 'mcp' })
 }
 
+const MarketingIcon = {
+  render: () => h(Icon, { name: 'megaphone' })
+}
+
+const BenefitsIcon = {
+  render: () => h(Icon, { name: 'sparkles' })
+}
+
 const BellIcon = {
   render: () =>
     h(
@@ -765,7 +773,7 @@ function buildSelfNavItems(withDashboard: boolean): NavItem[] {
     { path: '/subscriptions', label: t('nav.mySubscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/purchase', label: purchaseNavLabel.value, icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPurchaseEntry },
     { path: '/orders', label: t('nav.myOrders'), icon: OrderListIcon, hideInSimpleMode: true, featureFlag: flagPayment },
-    { path: '/benefits', label: t('benefit.title'), icon: GiftIcon, hideInSimpleMode: true },
+    { path: '/benefits', label: t('benefit.title'), icon: BenefitsIcon, hideInSimpleMode: true },
     { path: '/redeem', label: t('nav.redeem'), icon: GiftIcon, hideInSimpleMode: true },
     { path: '/checkin', label: t('nav.checkin'), icon: CheckinIcon, hideInSimpleMode: true, featureFlag: flagCheckin },
     { path: '/new-api-migration', label: t('nav.newApiMigration'), icon: MigrationIcon, hideInSimpleMode: true, featureFlag: flagNewApiMigration },
@@ -849,7 +857,7 @@ const adminNavItems = computed((): NavItem[] => {
       ],
     },
     { path: '/admin/redeem', label: t('nav.redeemCodes'), icon: TicketIcon, hideInSimpleMode: true },
-    { path: '/admin/marketing', label: t('benefit.admin'), icon: GiftIcon, hideInSimpleMode: true },
+    { path: '/admin/marketing', label: t('benefit.admin'), icon: MarketingIcon, hideInSimpleMode: true },
     { path: '/admin/promo-codes', label: t('nav.promoCodes'), icon: GiftIcon, hideInSimpleMode: true },
     { path: '/admin/new-api-migration', label: t('nav.newApiMigration'), icon: MigrationIcon, hideInSimpleMode: true },
     { path: '/admin/checkin', label: t('nav.checkinManagement'), icon: CheckinIcon, hideInSimpleMode: true },

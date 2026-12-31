@@ -266,7 +266,7 @@ func (c *TimedOpenRuntimeCache) Reload(ctx context.Context) error {
 				AND w.ends_at > $1
 				AND w.starts_at < $2
 			ORDER BY w.starts_at ASC, w.id ASC
-		`, now.Add(-2*time.Hour), now.Add(48*time.Hour))
+		`, now.Add(-28*time.Hour), now.Add(8*24*time.Hour))
 		if err != nil {
 			return err
 		}
@@ -551,8 +551,9 @@ func activeWindowAt(comp *timedOpenCompiledCampaign, nowUTC time.Time) (timedOpe
 }
 
 func nextWindowAfter(comp *timedOpenCompiledCampaign, nowUTC time.Time) (timedOpenRuntimeWindow, bool) {
+	campaignEnd := comp.Spec.EndsAt.UTC()
 	for _, w := range comp.Windows {
-		if w.StartsAt.After(nowUTC) {
+		if w.StartsAt.After(nowUTC) && w.StartsAt.Before(campaignEnd) {
 			return w, true
 		}
 	}
@@ -588,9 +589,17 @@ func buildGroupTimedOpenInfo(comp *timedOpenCompiledCampaign, nowUTC time.Time, 
 	if next, ok := nextWindowAfter(comp, nowUTC); ok {
 		st := next.StartsAt
 		en := next.EndsAt
-		info.Status = TimedOpenStatusUpcoming
 		info.NextWindowStartsAt = &st
 		info.NextWindowEndsAt = &en
+		loc, err := comp.Spec.Location()
+		if err != nil {
+			loc = time.UTC
+		}
+		if next.StartsAt.In(loc).Format("2006-01-02") == nowUTC.In(loc).Format("2006-01-02") {
+			info.Status = TimedOpenStatusUpcoming
+		} else {
+			info.Status = TimedOpenStatusClosedToday
+		}
 		return info
 	}
 	info.Status = TimedOpenStatusClosedToday
