@@ -114,6 +114,8 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			sql.NullFloat64{}, // base_total_cost
 			sql.NullString{},  // base_cost_breakdown
 			false,             // group_selling_applied
+			sqlmock.AnyArg(),  // timed_open_campaign_id
+			sqlmock.AnyArg(),  // timed_open_window_id
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(99), createdAt))
 
@@ -220,6 +222,8 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			sql.NullFloat64{}, // base_total_cost
 			sql.NullString{},  // base_cost_breakdown
 			false,             // group_selling_applied
+			sqlmock.AnyArg(),  // timed_open_campaign_id
+			sqlmock.AnyArg(),  // timed_open_window_id
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(100), createdAt))
 
@@ -300,8 +304,8 @@ func TestPrepareUsageLogInsert_PersistsNativeCompactionV2WithoutChangingRequestT
 	prepared := prepareUsageLogInsert(log)
 
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
-	require.Equal(t, "boolean", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-7])
-	require.Equal(t, true, prepared.args[len(prepared.args)-7])
+	require.Equal(t, "boolean", usageLogInsertArgTypes[len(usageLogInsertArgTypes)-9])
+	require.Equal(t, true, prepared.args[len(prepared.args)-9])
 	require.Equal(t, int16(service.RequestTypeStream), prepared.args[30])
 	require.Equal(t, service.RequestTypeStream, log.RequestType)
 	require.True(t, log.Stream)
@@ -1015,6 +1019,8 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			0.0,               // benefit_original_usd
 			0.0,               // benefit_saved_usd
 			sql.NullString{},  // benefit_funding_source
+			sql.NullInt64{},   // timed_open_campaign_id
+			sql.NullInt64{},   // timed_open_window_id
 		}})
 		require.NoError(t, err)
 		require.Equal(t, 2, log.ImageCount)
@@ -1110,6 +1116,8 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			0.0,
 			0.0,
 			sql.NullString{},
+			sql.NullInt64{}, // timed_open_campaign_id
+			sql.NullInt64{}, // timed_open_window_id
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
@@ -1185,6 +1193,8 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			0.0,
 			0.0,
 			sql.NullString{},
+			sql.NullInt64{}, // timed_open_campaign_id
+			sql.NullInt64{}, // timed_open_window_id
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
@@ -1261,6 +1271,8 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			0.0,
 			0.0,
 			sql.NullString{},
+			sql.NullInt64{}, // timed_open_campaign_id
+			sql.NullInt64{}, // timed_open_window_id
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
