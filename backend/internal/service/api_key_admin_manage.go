@@ -82,8 +82,8 @@ func (s *APIKeyService) validateAdminOrderedAPIKeyGroups(ctx context.Context, us
 				}
 				return nil, err
 			}
-		} else if !s.canUserBindGroup(ctx, user, group) {
-			// Strict validation: admin creation never auto-grants allowed_groups.
+		} else if !s.canUserBindGroupPermanent(ctx, user, group) {
+			// Strict validation: admin creation never auto-grants allowed_groups or relies on temporary timed-open grants.
 			return nil, ErrGroupNotAllowed
 		}
 		groups = append(groups, group)

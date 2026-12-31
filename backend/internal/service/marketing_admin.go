@@ -13,18 +13,20 @@ import (
 )
 
 type MarketingEdit struct {
-	ID          int64             `json:"id"`
-	Version     int               `json:"version"`
-	Reason      string            `json:"reason"`
-	Campaign    MarketingCampaign `json:"campaign"`
-	Template    BenefitTemplate   `json:"template"`
-	Cents       int64             `json:"cents"`
-	Delta       int64             `json:"delta"`
-	Expires     *time.Time        `json:"expires"`
-	Receipt     string            `json:"receipt"`
-	Usage       string            `json:"usage"`
-	Request     string            `json:"request"`
-	ConfirmedAt *time.Time        `json:"confirmed_at"`
+	ID           int64                  `json:"id"`
+	Version      int                    `json:"version"`
+	Reason       string                 `json:"reason"`
+	CampaignType string                 `json:"campaign_type,omitempty"`
+	Campaign     MarketingCampaign      `json:"campaign"`
+	TimedOpen    *TimedOpenCampaignSpec `json:"timed_open,omitempty"`
+	Template     BenefitTemplate        `json:"template"`
+	Cents        int64                  `json:"cents"`
+	Delta        int64                  `json:"delta"`
+	Expires      *time.Time             `json:"expires"`
+	Receipt      string                 `json:"receipt"`
+	Usage        string                 `json:"usage"`
+	Request      string                 `json:"request"`
+	ConfirmedAt  *time.Time             `json:"confirmed_at"`
 }
 
 func (m *MarketingService) Edit(ctx context.Context, actor int64, action string, in MarketingEdit) (any, error) {
@@ -52,6 +54,7 @@ func (m *MarketingService) Edit(ctx context.Context, actor int64, action string,
 		in.Reason += " | " + in.Receipt
 	}
 	var result json.RawMessage
+	notifyTimedOpen := false
 	err := benefitTx(ctx, m.db, func(tx *sql.Tx) error {
 		id := in.ID
 		var before json.RawMessage
@@ -96,51 +99,139 @@ func (m *MarketingService) Edit(ctx context.Context, actor int64, action string,
 		switch action {
 		case "campaigns", "templates":
 			var spec string
+			campaignType := CampaignTypeRechargeTokenBenefit
 			if action == "templates" {
 				if err = in.Template.validate(); err != nil {
 					return err
 				}
 				spec = benefitJSON(in.Template)
 			} else {
-				if err = in.Campaign.validate(); err != nil {
-					return err
+				reqType := strings.TrimSpace(in.CampaignType)
+				if reqType == "" {
+					if in.TimedOpen != nil {
+						reqType = CampaignTypeGroupTimedOpen
+					} else {
+						reqType = CampaignTypeRechargeTokenBenefit
+					}
 				}
-				spec = benefitJSON(in.Campaign)
+				if reqType != CampaignTypeRechargeTokenBenefit && reqType != CampaignTypeGroupTimedOpen {
+					return invalidBenefit("Unknown campaign_type")
+				}
+				if id != 0 {
+					var existing struct {
+						CampaignType string `json:"campaign_type"`
+					}
+					if err = json.Unmarshal(before, &existing); err != nil {
+						return err
+					}
+					if existing.CampaignType == "" {
+						existing.CampaignType = CampaignTypeRechargeTokenBenefit
+					}
+					if existing.CampaignType != reqType {
+						return invalidBenefit("campaign_type cannot be changed after creation")
+					}
+				}
+				campaignType = reqType
+				if campaignType == CampaignTypeGroupTimedOpen {
+					if in.TimedOpen == nil {
+						return invalidTimedOpen("timed_open spec is required")
+					}
+					if err = in.TimedOpen.Validate(); err != nil {
+						return err
+					}
+					if err = validateTimedOpenTargetGroupTx(ctx, tx, in.TimedOpen.GroupID); err != nil {
+						return err
+					}
+					spec, err = marshalTimedOpenSpec(*in.TimedOpen)
+					if err != nil {
+						return err
+					}
+				} else {
+					if err = in.Campaign.validate(); err != nil {
+						return err
+					}
+					spec = benefitJSON(in.Campaign)
+				}
 			}
 			if id == 0 {
-				err = tx.QueryRowContext(ctx, "INSERT INTO "+table+" (spec) VALUES($1) RETURNING id", spec).Scan(&id)
+				if action == "campaigns" {
+					err = tx.QueryRowContext(ctx, "INSERT INTO marketing_campaigns (campaign_type,spec) VALUES($1,$2) RETURNING id", campaignType, spec).Scan(&id)
+				} else {
+					err = tx.QueryRowContext(ctx, "INSERT INTO "+table+" (spec) VALUES($1) RETURNING id", spec).Scan(&id)
+				}
 			} else {
-				err = tx.QueryRowContext(ctx, "UPDATE "+table+" SET spec=$1,version=version+1 WHERE id=$2 AND version=$3 RETURNING id", spec, id, in.Version).Scan(&id)
+				if action == "campaigns" {
+					err = tx.QueryRowContext(ctx, "UPDATE marketing_campaigns SET spec=$1,version=version+1,updated_at=now() WHERE id=$2 AND version=$3 RETURNING id", spec, id, in.Version).Scan(&id)
+				} else {
+					err = tx.QueryRowContext(ctx, "UPDATE "+table+" SET spec=$1,version=version+1 WHERE id=$2 AND version=$3 RETURNING id", spec, id, in.Version).Scan(&id)
+				}
 			}
 		case "publish", "pause", "end":
 			status := map[string]string{"publish": "published", "pause": "paused", "end": "ended"}[action]
+			var meta struct {
+				CampaignType string `json:"campaign_type"`
+			}
+			if err = json.Unmarshal(before, &meta); err != nil {
+				return err
+			}
+			if meta.CampaignType == "" {
+				meta.CampaignType = CampaignTypeRechargeTokenBenefit
+			}
+			var timedOpenSpec TimedOpenCampaignSpec
 			if action == "publish" {
-				var row struct{ Spec MarketingCampaign }
-				if err = json.Unmarshal(before, &row); err != nil {
-					return err
-				}
-				if err = row.Spec.validate(); err != nil {
-					return err
-				}
-				if !row.Spec.Ends.After(time.Now()) {
-					return invalidBenefit("Campaign has ended")
-				}
-				for _, tier := range row.Spec.Tiers {
-					for _, pack := range tier.Rewards {
-						for _, r := range pack.Routes {
-							var active bool
-							if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM groups WHERE id=$1 AND status='active' AND deleted_at IS NULL)", r.Group).Scan(&active); err != nil {
-								return err
-							}
-							if !active {
-								return invalidBenefit("Unknown or disabled billing group")
+				if meta.CampaignType == CampaignTypeGroupTimedOpen {
+					var row struct {
+						Spec TimedOpenCampaignSpec `json:"spec"`
+					}
+					if err = json.Unmarshal(before, &row); err != nil {
+						return err
+					}
+					if err = row.Spec.Validate(); err != nil {
+						return err
+					}
+					if !row.Spec.EndsAt.After(time.Now()) {
+						return invalidTimedOpen("Campaign has ended")
+					}
+					if err = validateTimedOpenTargetGroupTx(ctx, tx, row.Spec.GroupID); err != nil {
+						return err
+					}
+					timedOpenSpec = row.Spec
+				} else {
+					var row struct{ Spec MarketingCampaign }
+					if err = json.Unmarshal(before, &row); err != nil {
+						return err
+					}
+					if err = row.Spec.validate(); err != nil {
+						return err
+					}
+					if !row.Spec.Ends.After(time.Now()) {
+						return invalidBenefit("Campaign has ended")
+					}
+					for _, tier := range row.Spec.Tiers {
+						for _, pack := range tier.Rewards {
+							for _, r := range pack.Routes {
+								var active bool
+								if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM groups WHERE id=$1 AND status='active' AND deleted_at IS NULL)", r.Group).Scan(&active); err != nil {
+									return err
+								}
+								if !active {
+									return invalidBenefit("Unknown or disabled billing group")
+								}
 							}
 						}
 					}
 				}
 			}
 			err = tx.QueryRowContext(ctx, `UPDATE marketing_campaigns SET status=$2,published=CASE WHEN $2='published' THEN spec ELSE published END,
-    published_version=CASE WHEN $2='published' THEN version ELSE published_version END WHERE id=$1 AND version=$3 AND status<>'ended' RETURNING id`, id, status, in.Version).Scan(&id)
+    published_version=CASE WHEN $2='published' THEN version ELSE published_version END,updated_at=now() WHERE id=$1 AND version=$3 AND status<>'ended' RETURNING id`, id, status, in.Version).Scan(&id)
+			if err == nil && meta.CampaignType == CampaignTypeGroupTimedOpen {
+				if action == "publish" {
+					if _, err = ensureTimedOpenSchedulesTx(ctx, tx, id, timedOpenSpec, time.Now().UTC()); err != nil {
+						return err
+					}
+				}
+				notifyTimedOpen = true
+			}
 		case "retry":
 			err = tx.QueryRowContext(ctx, "UPDATE marketing_order_events SET attempts=0,retry_at=now() WHERE order_id=$1 AND state='failed' RETURNING order_id", id).Scan(&id)
 		case "verify":
@@ -178,7 +269,28 @@ func (m *MarketingService) Edit(ctx context.Context, actor int64, action string,
 		_, err = tx.ExecContext(ctx, `INSERT INTO marketing_audit(actor,action,target,reason,before_value,after_value) VALUES($1,$2,$3,$4,$5,$6)`, actor, action, id, in.Reason, benefitJSON(before), string(result))
 		return err
 	})
+	if err == nil && notifyTimedOpen {
+		m.notifyTimedOpenChanged(ctx)
+	}
 	return result, err
+}
+
+func validateTimedOpenTargetGroupTx(ctx context.Context, tx *sql.Tx, groupID int64) error {
+	var status, subType string
+	err := tx.QueryRowContext(ctx,
+		`SELECT status, subscription_type FROM groups WHERE id=$1 AND deleted_at IS NULL`,
+		groupID,
+	).Scan(&status, &subType)
+	if err != nil {
+		return invalidTimedOpen("Target group not found")
+	}
+	if status != StatusActive {
+		return invalidTimedOpen("Target group must be active")
+	}
+	if subType != SubscriptionTypeStandard {
+		return invalidTimedOpen("Only standard balance groups are supported for timed open campaigns")
+	}
+	return nil
 }
 func editPack(ctx context.Context, tx *sql.Tx, action string, in MarketingEdit) error {
 	var available, held, grant int64
@@ -234,7 +346,7 @@ const marketingStatsSQL = `WITH grants AS (
  SELECT c.id,c.spec->>'name' AS name,orders,paid,refunded,committed,pending,coalesce(g.loss,0)+coalesce(o.tokens,0) AS loss,
  issued,available,used,held,revoked,expired,saved,estimated FROM marketing_campaigns c
  LEFT JOIN grants g ON g.campaign_id=c.id LEFT JOIN packs p ON p.campaign_id=c.id
- LEFT JOIN overruns o ON o.campaign_id=c.id ORDER BY c.id DESC`
+ LEFT JOIN overruns o ON o.campaign_id=c.id WHERE c.campaign_type='recharge_token_benefit' ORDER BY c.id DESC`
 
 func (m *MarketingService) List(ctx context.Context, kind string, uid, filter int64, offset int) ([]json.RawMessage, error) {
 	var q string
@@ -271,7 +383,14 @@ func (m *MarketingService) List(ctx context.Context, kind string, uid, filter in
 		case "templates":
 			q = "SELECT * FROM benefit_templates ORDER BY id DESC"
 		case "campaigns":
-			q = "SELECT * FROM marketing_campaigns ORDER BY id DESC"
+			switch filter {
+			case 1:
+				q = "SELECT * FROM marketing_campaigns WHERE campaign_type='recharge_token_benefit' ORDER BY id DESC"
+			case 2:
+				q = "SELECT * FROM marketing_campaigns WHERE campaign_type='group_timed_open' ORDER BY id DESC"
+			default:
+				q = "SELECT * FROM marketing_campaigns ORDER BY id DESC"
+			}
 		case "grants":
 			q = `SELECT e.order_id,e.user_id,e.paid_cents,e.refund_cents,e.is_first,e.state,e.frozen,e.attempts,e.detail,g.id,g.status,g.budget,g.campaign_id,g.version,g.loss,g.choice,g.choose_by FROM marketing_order_events e LEFT JOIN marketing_grants g USING(order_id) WHERE e.state<>'pending' AND ($1::bigint=0 OR e.order_id=$1) ORDER BY e.order_id DESC`
 			args = []any{filter}

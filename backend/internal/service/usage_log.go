@@ -147,6 +147,11 @@ type UsageLog struct {
 	GroupID        *int64
 	SubscriptionID *int64
 
+	// TimedOpenCampaignID / TimedOpenWindowID attribute requests admitted solely
+	// via a group_timed_open campaign grant (nil for permanent or subscription access).
+	TimedOpenCampaignID *int64
+	TimedOpenWindowID   *int64
+
 	InputTokens         int
 	OutputTokens        int
 	CacheCreationTokens int

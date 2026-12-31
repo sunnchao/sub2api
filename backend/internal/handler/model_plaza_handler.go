@@ -110,8 +110,9 @@ type modelPlazaGroup struct {
 	PeakRateEnabled    bool     `json:"peak_rate_enabled"`
 	PeakStart          string   `json:"peak_start"`
 	PeakEnd            string   `json:"peak_end"`
-	PeakRateMultiplier float64  `json:"peak_rate_multiplier"`
-	IsExclusive        bool     `json:"is_exclusive"`
+	PeakRateMultiplier float64                     `json:"peak_rate_multiplier"`
+	IsExclusive        bool                        `json:"is_exclusive"`
+	TimedOpen          *service.GroupTimedOpenInfo `json:"timed_open,omitempty"`
 	// 生图独立倍率：为 true 时图片计费模型的实付倍率取 ImageRateMultiplier，
 	// 不取分组/用户专属倍率。
 	ImageRateIndependent bool    `json:"image_rate_independent"`
@@ -158,6 +159,7 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	var allowedGroups map[int64]struct{}
 	var restrictPublicGroups bool
 	var userRates map[int64]float64
+	var timedOpenMap map[int64]*service.GroupTimedOpenInfo
 	if authed {
 		allowedGroups, restrictPublicGroups, err = h.apiKeyService.GetUserGroupVisibility(c.Request.Context(), subject.UserID)
 		if err != nil {
@@ -171,6 +173,14 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 			slog.Warn("model_plaza_user_rates_failed", "error", err, "user_id", subject.UserID)
 			userRates = nil
 		}
+		if avail, aErr := h.apiKeyService.GetAvailableGroups(c.Request.Context(), subject.UserID); aErr == nil {
+			timedOpenMap = make(map[int64]*service.GroupTimedOpenInfo)
+			for i := range avail {
+				if avail[i].TimedOpen != nil {
+					timedOpenMap[avail[i].ID] = avail[i].TimedOpen
+				}
+			}
+		}
 	}
 
 	visible := filterPlazaVisibleGroups(groups, allowedGroups, restrictPublicGroups)
@@ -179,6 +189,13 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	// 追加而非覆盖：CORS 中间件已为具体来源写入 Vary: Origin。
 	c.Writer.Header().Add("Vary", "Accept-Language")
 	out := toLocalizedModelPlazaGroups(visible, userRates, c.GetHeader("Accept-Language"))
+	if len(timedOpenMap) > 0 {
+		for i := range out {
+			if info, ok := timedOpenMap[out[i].ID]; ok {
+				out[i].TimedOpen = info
+			}
+		}
+	}
 	response.Success(c, modelPlazaResponse{
 		Description: rt.Description,
 		Groups:      out,

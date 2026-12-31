@@ -355,6 +355,16 @@ func GroupSellingApplied(v bool) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldGroupSellingApplied, v))
 }
 
+// TimedOpenCampaignID applies equality check predicate on the "timed_open_campaign_id" field. It's identical to TimedOpenCampaignIDEQ.
+func TimedOpenCampaignID(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldTimedOpenCampaignID, v))
+}
+
+// TimedOpenWindowID applies equality check predicate on the "timed_open_window_id" field. It's identical to TimedOpenWindowIDEQ.
+func TimedOpenWindowID(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldTimedOpenWindowID, v))
+}
+
 // UserIDEQ applies the EQ predicate on the "user_id" field.
 func UserIDEQ(v int64) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldEQ(FieldUserID, v))
@@ -3153,6 +3163,106 @@ func GroupSellingAppliedEQ(v bool) predicate.UsageLog {
 // GroupSellingAppliedNEQ applies the NEQ predicate on the "group_selling_applied" field.
 func GroupSellingAppliedNEQ(v bool) predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldNEQ(FieldGroupSellingApplied, v))
+}
+
+// TimedOpenCampaignIDEQ applies the EQ predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldTimedOpenCampaignID, v))
+}
+
+// TimedOpenCampaignIDNEQ applies the NEQ predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDNEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldTimedOpenCampaignID, v))
+}
+
+// TimedOpenCampaignIDIn applies the In predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldTimedOpenCampaignID, vs...))
+}
+
+// TimedOpenCampaignIDNotIn applies the NotIn predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDNotIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldTimedOpenCampaignID, vs...))
+}
+
+// TimedOpenCampaignIDGT applies the GT predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDGT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldTimedOpenCampaignID, v))
+}
+
+// TimedOpenCampaignIDGTE applies the GTE predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDGTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldTimedOpenCampaignID, v))
+}
+
+// TimedOpenCampaignIDLT applies the LT predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDLT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldTimedOpenCampaignID, v))
+}
+
+// TimedOpenCampaignIDLTE applies the LTE predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDLTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldTimedOpenCampaignID, v))
+}
+
+// TimedOpenCampaignIDIsNil applies the IsNil predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldTimedOpenCampaignID))
+}
+
+// TimedOpenCampaignIDNotNil applies the NotNil predicate on the "timed_open_campaign_id" field.
+func TimedOpenCampaignIDNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldTimedOpenCampaignID))
+}
+
+// TimedOpenWindowIDEQ applies the EQ predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldEQ(FieldTimedOpenWindowID, v))
+}
+
+// TimedOpenWindowIDNEQ applies the NEQ predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDNEQ(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNEQ(FieldTimedOpenWindowID, v))
+}
+
+// TimedOpenWindowIDIn applies the In predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIn(FieldTimedOpenWindowID, vs...))
+}
+
+// TimedOpenWindowIDNotIn applies the NotIn predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDNotIn(vs ...int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotIn(FieldTimedOpenWindowID, vs...))
+}
+
+// TimedOpenWindowIDGT applies the GT predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDGT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGT(FieldTimedOpenWindowID, v))
+}
+
+// TimedOpenWindowIDGTE applies the GTE predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDGTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldGTE(FieldTimedOpenWindowID, v))
+}
+
+// TimedOpenWindowIDLT applies the LT predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDLT(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLT(FieldTimedOpenWindowID, v))
+}
+
+// TimedOpenWindowIDLTE applies the LTE predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDLTE(v int64) predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldLTE(FieldTimedOpenWindowID, v))
+}
+
+// TimedOpenWindowIDIsNil applies the IsNil predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldTimedOpenWindowID))
+}
+
+// TimedOpenWindowIDNotNil applies the NotNil predicate on the "timed_open_window_id" field.
+func TimedOpenWindowIDNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldTimedOpenWindowID))
 }
 
 // HasUser applies the HasEdge predicate on the "user" edge.

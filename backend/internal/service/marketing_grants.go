@@ -272,6 +272,7 @@ func (e marketingEvent) refundGrant(ctx context.Context, tx *sql.Tx) error {
 func (m *MarketingService) Run(stop <-chan struct{}) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
+	var lastScheduleSweep time.Time
 	for {
 		select {
 		case <-stop:
@@ -280,6 +281,12 @@ func (m *MarketingService) Run(stop <-chan struct{}) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			if err := m.sweep(ctx); err != nil {
 				slog.Error("marketing recovery", "error", err)
+			}
+			if time.Since(lastScheduleSweep) >= 30*time.Second {
+				if _, err := m.SweepTimedOpenSchedules(ctx, time.Now().UTC()); err != nil {
+					slog.Warn("timed_open.schedule_sweep_failed", "error", err)
+				}
+				lastScheduleSweep = time.Now()
 			}
 			cancel()
 		}

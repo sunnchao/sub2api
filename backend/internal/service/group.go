@@ -149,6 +149,10 @@ type Group struct {
 	AccountCount            int64
 	ActiveAccountCount      int64
 	RateLimitedAccountCount int64
+
+	// TimedOpen is transient display metadata populated only by user-facing
+	// group availability APIs when a group is exposed via group_timed_open.
+	TimedOpen *GroupTimedOpenInfo
 }
 
 // IsGroupBindableInSimpleMode is the shared policy for groups that may be

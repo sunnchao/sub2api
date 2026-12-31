@@ -204,6 +204,7 @@ func groupFromServiceBase(g *service.Group) Group {
 		IsExclusive:                     g.IsExclusive,
 		ShowInModelPlaza:                g.ShowInModelPlaza,
 		Status:                          g.Status,
+		TimedOpen:                       g.TimedOpen,
 		SubscriptionType:                g.SubscriptionType,
 		DailyLimitUSD:                   g.DailyLimitUSD,
 		WeeklyLimitUSD:                  g.WeeklyLimitUSD,

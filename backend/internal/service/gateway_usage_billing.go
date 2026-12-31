@@ -1749,6 +1749,12 @@ func (s *GatewayService) buildRecordUsageLog(
 	if input.CyberBlocked {
 		usageLog.RequestType = RequestTypeCyberBlocked
 	}
+	if apiKey != nil && apiKey.TimedOpenGrant != nil {
+		cid := apiKey.TimedOpenGrant.CampaignID
+		wid := apiKey.TimedOpenGrant.WindowID
+		usageLog.TimedOpenCampaignID = &cid
+		usageLog.TimedOpenWindowID = &wid
+	}
 	if cost != nil {
 		usageLog.InputCost = cost.InputCost
 		usageLog.ImageInputCost = cost.ImageInputCost

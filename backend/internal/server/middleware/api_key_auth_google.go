@@ -149,17 +149,23 @@ func apiKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			abortWithGoogleError(c, 403, message)
 			return
 		}
-		// 专属分组授权校验：用户对该专属分组的授权被撤销后应拒绝（持有该分组有效订阅自动放行）。
-		if !validateAPIKeyGroupAllowed(apiKey) &&
-			(apiKey.Group == nil || !hasActiveSubscriptionForGroup(c.Request.Context(), subscriptionService, apiKey.User.ID, apiKey.Group.ID)) {
-			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable)
-			MarkIngressRejected(c, IngressRejectGroupNotAllowed)
-			abortWithGoogleError(c, 403, "API Key 所属专属分组不再允许当前用户使用")
-			return
-		}
 
-		// 简易模式：跳过余额和订阅检查
+		// 简易模式：跳过余额和订阅检查，但仍校验专属/限时开放授权。
 		if cfg.RunMode == config.RunModeSimple {
+			if apiKey.Group != nil {
+				candidates, _, mgErr := expandGroupCandidates(
+					c.Request.Context(), apiKey, apiKey.Group, apiKeyService.TimedOpenEvaluator(), subscriptionService, cfg, false, false,
+				)
+				if len(candidates) == 0 {
+					abortWithMultiGroupAuthError(c, mgErr, true)
+					return
+				}
+				if candidates[0].TimedOpenGrant != nil {
+					cloned := *apiKey
+					cloned.TimedOpenGrant = candidates[0].TimedOpenGrant
+					apiKey = &cloned
+				}
+			}
 			c.Set(string(ContextKeyAPIKey), apiKey)
 			c.Set(string(ContextKeyUser), AuthSubject{
 				UserID:      apiKey.User.ID,
@@ -194,7 +200,7 @@ func apiKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 
 		if apiKey.Group != nil {
 			candidates, activeSubs, mgErr := expandGroupCandidates(
-				c.Request.Context(), apiKey, apiKey.Group, subscriptionService, cfg, false, false,
+				c.Request.Context(), apiKey, apiKey.Group, apiKeyService.TimedOpenEvaluator(), subscriptionService, cfg, false, false,
 			)
 			if len(activeSubs) > 0 {
 				c.Set(string(ContextKeyActiveSubscriptions), activeSubs)
@@ -205,6 +211,11 @@ func apiKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			}
 			if candidates[0].Subscription != nil {
 				c.Set(string(ContextKeySubscription), candidates[0].Subscription)
+			}
+			if candidates[0].TimedOpenGrant != nil {
+				cloned := *apiKey
+				cloned.TimedOpenGrant = candidates[0].TimedOpenGrant
+				apiKey = &cloned
 			}
 			if len(candidates) > 1 {
 				c.Set(string(ContextKeyGroupCandidates), candidates)

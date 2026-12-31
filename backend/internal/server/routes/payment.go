@@ -68,6 +68,7 @@ func RegisterPaymentRoutes(
 		benefits.GET("/"+kind, paymentHandler.MarketingList(kind, false))
 	}
 	benefits.POST("/grants/:id/choose", paymentHandler.ChooseBenefit)
+	benefits.GET("/timed-open", paymentHandler.ListUserTimedOpen)
 	marketing := v1.Group("/admin/marketing", gin.HandlerFunc(adminAuth), panelRateLimiter.Global(), gin.HandlerFunc(auditLog), middleware.AdminComplianceGuard(settingService))
 	for _, kind := range []string{"campaigns", "templates", "grants", "packs", "stats", "audit", "exceptions"} {
 		marketing.GET("/"+kind, paymentHandler.MarketingList(kind, true))
@@ -75,6 +76,12 @@ func RegisterPaymentRoutes(
 	for _, action := range []string{"campaigns", "templates", "simulate", "refund-preview", "publish", "pause", "end", "retry", "verify", "resolve", "adjust", "freeze", "unfreeze", "revoke", "release", "meter", "resume"} {
 		marketing.POST("/"+action, paymentHandler.MarketingEdit(action))
 	}
+	marketing.POST("/timed-open/preview-schedule", paymentHandler.PreviewTimedOpenSchedule)
+	marketing.GET("/timed-open/:id/schedules", paymentHandler.ListTimedOpenSchedules)
+	marketing.POST("/timed-open/:id/schedules/override", paymentHandler.OverrideTimedOpenSchedule)
+	marketing.POST("/timed-open/:id/schedules/regenerate", paymentHandler.RegenerateTimedOpenSchedule)
+	marketing.POST("/timed-open/:id/emergency-toggle", paymentHandler.EmergencyToggleTimedOpen)
+	marketing.GET("/timed-open/stats", paymentHandler.GetTimedOpenStats)
 	// --- Public payment endpoints (no auth) ---
 	// Signed resume-token recovery is the preferred public lookup path.
 	// The legacy anonymous out_trade_no verify endpoint remains available as a

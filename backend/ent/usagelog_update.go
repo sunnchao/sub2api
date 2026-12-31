@@ -1251,6 +1251,60 @@ func (_u *UsageLogUpdate) SetNillableGroupSellingApplied(v *bool) *UsageLogUpdat
 	return _u
 }
 
+// SetTimedOpenCampaignID sets the "timed_open_campaign_id" field.
+func (_u *UsageLogUpdate) SetTimedOpenCampaignID(v int64) *UsageLogUpdate {
+	_u.mutation.ResetTimedOpenCampaignID()
+	_u.mutation.SetTimedOpenCampaignID(v)
+	return _u
+}
+
+// SetNillableTimedOpenCampaignID sets the "timed_open_campaign_id" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableTimedOpenCampaignID(v *int64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetTimedOpenCampaignID(*v)
+	}
+	return _u
+}
+
+// AddTimedOpenCampaignID adds value to the "timed_open_campaign_id" field.
+func (_u *UsageLogUpdate) AddTimedOpenCampaignID(v int64) *UsageLogUpdate {
+	_u.mutation.AddTimedOpenCampaignID(v)
+	return _u
+}
+
+// ClearTimedOpenCampaignID clears the value of the "timed_open_campaign_id" field.
+func (_u *UsageLogUpdate) ClearTimedOpenCampaignID() *UsageLogUpdate {
+	_u.mutation.ClearTimedOpenCampaignID()
+	return _u
+}
+
+// SetTimedOpenWindowID sets the "timed_open_window_id" field.
+func (_u *UsageLogUpdate) SetTimedOpenWindowID(v int64) *UsageLogUpdate {
+	_u.mutation.ResetTimedOpenWindowID()
+	_u.mutation.SetTimedOpenWindowID(v)
+	return _u
+}
+
+// SetNillableTimedOpenWindowID sets the "timed_open_window_id" field if the given value is not nil.
+func (_u *UsageLogUpdate) SetNillableTimedOpenWindowID(v *int64) *UsageLogUpdate {
+	if v != nil {
+		_u.SetTimedOpenWindowID(*v)
+	}
+	return _u
+}
+
+// AddTimedOpenWindowID adds value to the "timed_open_window_id" field.
+func (_u *UsageLogUpdate) AddTimedOpenWindowID(v int64) *UsageLogUpdate {
+	_u.mutation.AddTimedOpenWindowID(v)
+	return _u
+}
+
+// ClearTimedOpenWindowID clears the value of the "timed_open_window_id" field.
+func (_u *UsageLogUpdate) ClearTimedOpenWindowID() *UsageLogUpdate {
+	_u.mutation.ClearTimedOpenWindowID()
+	return _u
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_u *UsageLogUpdate) SetUser(v *User) *UsageLogUpdate {
 	return _u.SetUserID(v.ID)
@@ -1774,6 +1828,24 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.GroupSellingApplied(); ok {
 		_spec.SetField(usagelog.FieldGroupSellingApplied, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.TimedOpenCampaignID(); ok {
+		_spec.SetField(usagelog.FieldTimedOpenCampaignID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTimedOpenCampaignID(); ok {
+		_spec.AddField(usagelog.FieldTimedOpenCampaignID, field.TypeInt64, value)
+	}
+	if _u.mutation.TimedOpenCampaignIDCleared() {
+		_spec.ClearField(usagelog.FieldTimedOpenCampaignID, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.TimedOpenWindowID(); ok {
+		_spec.SetField(usagelog.FieldTimedOpenWindowID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTimedOpenWindowID(); ok {
+		_spec.AddField(usagelog.FieldTimedOpenWindowID, field.TypeInt64, value)
+	}
+	if _u.mutation.TimedOpenWindowIDCleared() {
+		_spec.ClearField(usagelog.FieldTimedOpenWindowID, field.TypeInt64)
 	}
 	if _u.mutation.UserCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -3159,6 +3231,60 @@ func (_u *UsageLogUpdateOne) SetNillableGroupSellingApplied(v *bool) *UsageLogUp
 	return _u
 }
 
+// SetTimedOpenCampaignID sets the "timed_open_campaign_id" field.
+func (_u *UsageLogUpdateOne) SetTimedOpenCampaignID(v int64) *UsageLogUpdateOne {
+	_u.mutation.ResetTimedOpenCampaignID()
+	_u.mutation.SetTimedOpenCampaignID(v)
+	return _u
+}
+
+// SetNillableTimedOpenCampaignID sets the "timed_open_campaign_id" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableTimedOpenCampaignID(v *int64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetTimedOpenCampaignID(*v)
+	}
+	return _u
+}
+
+// AddTimedOpenCampaignID adds value to the "timed_open_campaign_id" field.
+func (_u *UsageLogUpdateOne) AddTimedOpenCampaignID(v int64) *UsageLogUpdateOne {
+	_u.mutation.AddTimedOpenCampaignID(v)
+	return _u
+}
+
+// ClearTimedOpenCampaignID clears the value of the "timed_open_campaign_id" field.
+func (_u *UsageLogUpdateOne) ClearTimedOpenCampaignID() *UsageLogUpdateOne {
+	_u.mutation.ClearTimedOpenCampaignID()
+	return _u
+}
+
+// SetTimedOpenWindowID sets the "timed_open_window_id" field.
+func (_u *UsageLogUpdateOne) SetTimedOpenWindowID(v int64) *UsageLogUpdateOne {
+	_u.mutation.ResetTimedOpenWindowID()
+	_u.mutation.SetTimedOpenWindowID(v)
+	return _u
+}
+
+// SetNillableTimedOpenWindowID sets the "timed_open_window_id" field if the given value is not nil.
+func (_u *UsageLogUpdateOne) SetNillableTimedOpenWindowID(v *int64) *UsageLogUpdateOne {
+	if v != nil {
+		_u.SetTimedOpenWindowID(*v)
+	}
+	return _u
+}
+
+// AddTimedOpenWindowID adds value to the "timed_open_window_id" field.
+func (_u *UsageLogUpdateOne) AddTimedOpenWindowID(v int64) *UsageLogUpdateOne {
+	_u.mutation.AddTimedOpenWindowID(v)
+	return _u
+}
+
+// ClearTimedOpenWindowID clears the value of the "timed_open_window_id" field.
+func (_u *UsageLogUpdateOne) ClearTimedOpenWindowID() *UsageLogUpdateOne {
+	_u.mutation.ClearTimedOpenWindowID()
+	return _u
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_u *UsageLogUpdateOne) SetUser(v *User) *UsageLogUpdateOne {
 	return _u.SetUserID(v.ID)
@@ -3712,6 +3838,24 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if value, ok := _u.mutation.GroupSellingApplied(); ok {
 		_spec.SetField(usagelog.FieldGroupSellingApplied, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.TimedOpenCampaignID(); ok {
+		_spec.SetField(usagelog.FieldTimedOpenCampaignID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTimedOpenCampaignID(); ok {
+		_spec.AddField(usagelog.FieldTimedOpenCampaignID, field.TypeInt64, value)
+	}
+	if _u.mutation.TimedOpenCampaignIDCleared() {
+		_spec.ClearField(usagelog.FieldTimedOpenCampaignID, field.TypeInt64)
+	}
+	if value, ok := _u.mutation.TimedOpenWindowID(); ok {
+		_spec.SetField(usagelog.FieldTimedOpenWindowID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTimedOpenWindowID(); ok {
+		_spec.AddField(usagelog.FieldTimedOpenWindowID, field.TypeInt64, value)
+	}
+	if _u.mutation.TimedOpenWindowIDCleared() {
+		_spec.ClearField(usagelog.FieldTimedOpenWindowID, field.TypeInt64)
 	}
 	if _u.mutation.UserCleared() {
 		edge := &sqlgraph.EdgeSpec{

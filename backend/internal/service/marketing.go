@@ -18,10 +18,11 @@ import (
 type BenefitStore struct{ db *sql.DB }
 type MarketingService struct {
 	*BenefitStore
-	keys    *APIKeyService
-	billing *BillingCacheService
-	repo    UsageBillingRepository
-	gateway *OpenAIGatewayService
+	keys      *APIKeyService
+	billing   *BillingCacheService
+	repo      UsageBillingRepository
+	gateway   *OpenAIGatewayService
+	timedOpen *TimedOpenRuntimeCache
 }
 
 // Only a verified PayG Chat Completions contract may be published. InputLimit
@@ -127,7 +128,7 @@ func (c MarketingCampaign) tier(cents int64) (BenefitTier, int64) {
 	return hit, 0
 }
 func (m *MarketingService) eligible(ctx context.Context, uid int64) (map[int64]bool, error) {
-	groups, err := m.keys.GetAvailableGroups(ctx, uid)
+	groups, err := m.keys.GetPermanentAvailableGroups(ctx, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +153,7 @@ type benefitQuery interface {
 
 func campaignsAt(ctx context.Context, q benefitQuery, at time.Time) ([]MarketingCampaign, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id,published_version,published FROM marketing_campaigns WHERE status='published'
+ AND campaign_type='recharge_token_benefit'
  AND (published->>'starts')::timestamptz <= $1 AND (published->>'ends')::timestamptz > $1
  ORDER BY (published->>'first')::boolean DESC,(published->>'priority')::int DESC,id`, at)
 	if err != nil {
@@ -327,6 +329,6 @@ func benefitTx(ctx context.Context, db *sql.DB, work func(*sql.Tx) error) error 
 }
 func (m *MarketingService) HasActiveCampaign(ctx context.Context) bool {
 	var active bool
-	err := m.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM marketing_campaigns WHERE status='published' AND (published->>'starts')::timestamptz<=now() AND (published->>'ends')::timestamptz>now())`).Scan(&active)
+	err := m.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM marketing_campaigns WHERE status='published' AND campaign_type='recharge_token_benefit' AND (published->>'starts')::timestamptz<=now() AND (published->>'ends')::timestamptz>now())`).Scan(&active)
 	return err == nil && active
 }

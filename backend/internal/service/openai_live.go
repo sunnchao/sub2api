@@ -226,6 +226,8 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 			UserID:                identity.UserID,
 			GroupID:               liveGroupID(identity.GroupID),
 			SubscriptionID:        liveGroupID(identity.SubscriptionID),
+			TimedOpenCampaignID:   liveGroupID(identity.TimedOpenCampaignID),
+			TimedOpenWindowID:     liveGroupID(identity.TimedOpenWindowID),
 			LeaseID:               leaseID,
 			Model:                 model,
 			CreatedAt:             now,
@@ -853,8 +855,10 @@ func (s *OpenAIGatewayService) finalizeLiveCall(record *LiveCallRecord) {
 		DurationMs:       &duration,
 		UserAgent:        &userAgent,
 		IPAddress:        &ipAddress,
-		InboundEndpoint:  &inboundEndpoint,
-		UpstreamEndpoint: &upstreamEndpoint,
-		CreatedAt:        record.CreatedAt,
+		InboundEndpoint:     &inboundEndpoint,
+		UpstreamEndpoint:    &upstreamEndpoint,
+		TimedOpenCampaignID: liveOptionalID(record.TimedOpenCampaignID),
+		TimedOpenWindowID:   liveOptionalID(record.TimedOpenWindowID),
+		CreatedAt:           record.CreatedAt,
 	}, "service.openai_live")
 }

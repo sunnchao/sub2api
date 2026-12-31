@@ -59,6 +59,9 @@ func (s *PaymentOrderExpiryService) Start() {
 		return
 	}
 	if s.paymentSvc.Marketing != nil {
+		if s.paymentSvc.Marketing.timedOpen != nil {
+			s.paymentSvc.Marketing.timedOpen.Start()
+		}
 		s.wg.Add(1)
 		go func() { defer s.wg.Done(); s.paymentSvc.Marketing.Run(s.stopCh) }()
 	}
@@ -88,6 +91,9 @@ func (s *PaymentOrderExpiryService) Stop() {
 		close(s.stopCh)
 	})
 	s.wg.Wait()
+	if s.paymentSvc != nil && s.paymentSvc.Marketing != nil && s.paymentSvc.Marketing.timedOpen != nil {
+		s.paymentSvc.Marketing.timedOpen.Stop()
+	}
 }
 
 func (s *PaymentOrderExpiryService) runOnce() {

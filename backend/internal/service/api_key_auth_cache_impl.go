@@ -14,7 +14,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 32 // v32: immutable token benefit mode
+const apiKeyAuthSnapshotVersion = 33 // v33: include user created_at and signup_source for timed-open audience filters
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -371,6 +371,8 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			BalanceNotifyThreshold:     apiKey.User.BalanceNotifyThreshold,
 			BalanceNotifyExtraEmails:   apiKey.User.BalanceNotifyExtraEmails,
 			TotalRecharged:             apiKey.User.TotalRecharged,
+			SignupSource:               apiKey.User.SignupSource,
+			CreatedAt:                  apiKey.User.CreatedAt,
 			RPMLimit:                   apiKey.User.RPMLimit,
 		},
 	}
@@ -441,6 +443,8 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			BalanceNotifyThreshold:      snapshot.User.BalanceNotifyThreshold,
 			BalanceNotifyExtraEmails:    snapshot.User.BalanceNotifyExtraEmails,
 			TotalRecharged:              snapshot.User.TotalRecharged,
+			SignupSource:                snapshot.User.SignupSource,
+			CreatedAt:                   snapshot.User.CreatedAt,
 			RPMLimit:                    snapshot.User.RPMLimit,
 			UserGroupRPMOverride:        snapshot.User.UserGroupRPMOverride,
 			UserGroupRPMOverrideGroupID: snapshot.User.UserGroupRPMOverrideGroupID,

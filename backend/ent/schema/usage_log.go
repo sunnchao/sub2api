@@ -224,6 +224,15 @@ func (UsageLog) Fields() []ent.Field {
 		// customer-facing total for this row.
 		field.Bool("group_selling_applied").
 			Default(false),
+
+		// TimedOpenCampaignID / TimedOpenWindowID attribute requests admitted via
+		// a group_timed_open marketing campaign (NULL for permanent/subscription access).
+		field.Int64("timed_open_campaign_id").
+			Optional().
+			Nillable(),
+		field.Int64("timed_open_window_id").
+			Optional().
+			Nillable(),
 	}
 }
 

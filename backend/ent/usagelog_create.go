@@ -839,6 +839,34 @@ func (_c *UsageLogCreate) SetNillableGroupSellingApplied(v *bool) *UsageLogCreat
 	return _c
 }
 
+// SetTimedOpenCampaignID sets the "timed_open_campaign_id" field.
+func (_c *UsageLogCreate) SetTimedOpenCampaignID(v int64) *UsageLogCreate {
+	_c.mutation.SetTimedOpenCampaignID(v)
+	return _c
+}
+
+// SetNillableTimedOpenCampaignID sets the "timed_open_campaign_id" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableTimedOpenCampaignID(v *int64) *UsageLogCreate {
+	if v != nil {
+		_c.SetTimedOpenCampaignID(*v)
+	}
+	return _c
+}
+
+// SetTimedOpenWindowID sets the "timed_open_window_id" field.
+func (_c *UsageLogCreate) SetTimedOpenWindowID(v int64) *UsageLogCreate {
+	_c.mutation.SetTimedOpenWindowID(v)
+	return _c
+}
+
+// SetNillableTimedOpenWindowID sets the "timed_open_window_id" field if the given value is not nil.
+func (_c *UsageLogCreate) SetNillableTimedOpenWindowID(v *int64) *UsageLogCreate {
+	if v != nil {
+		_c.SetTimedOpenWindowID(*v)
+	}
+	return _c
+}
+
 // SetUser sets the "user" edge to the User entity.
 func (_c *UsageLogCreate) SetUser(v *User) *UsageLogCreate {
 	return _c.SetUserID(v.ID)
@@ -1480,6 +1508,14 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.GroupSellingApplied(); ok {
 		_spec.SetField(usagelog.FieldGroupSellingApplied, field.TypeBool, value)
 		_node.GroupSellingApplied = value
+	}
+	if value, ok := _c.mutation.TimedOpenCampaignID(); ok {
+		_spec.SetField(usagelog.FieldTimedOpenCampaignID, field.TypeInt64, value)
+		_node.TimedOpenCampaignID = &value
+	}
+	if value, ok := _c.mutation.TimedOpenWindowID(); ok {
+		_spec.SetField(usagelog.FieldTimedOpenWindowID, field.TypeInt64, value)
+		_node.TimedOpenWindowID = &value
 	}
 	if nodes := _c.mutation.UserIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -2695,6 +2731,54 @@ func (u *UsageLogUpsert) SetGroupSellingApplied(v bool) *UsageLogUpsert {
 // UpdateGroupSellingApplied sets the "group_selling_applied" field to the value that was provided on create.
 func (u *UsageLogUpsert) UpdateGroupSellingApplied() *UsageLogUpsert {
 	u.SetExcluded(usagelog.FieldGroupSellingApplied)
+	return u
+}
+
+// SetTimedOpenCampaignID sets the "timed_open_campaign_id" field.
+func (u *UsageLogUpsert) SetTimedOpenCampaignID(v int64) *UsageLogUpsert {
+	u.Set(usagelog.FieldTimedOpenCampaignID, v)
+	return u
+}
+
+// UpdateTimedOpenCampaignID sets the "timed_open_campaign_id" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateTimedOpenCampaignID() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldTimedOpenCampaignID)
+	return u
+}
+
+// AddTimedOpenCampaignID adds v to the "timed_open_campaign_id" field.
+func (u *UsageLogUpsert) AddTimedOpenCampaignID(v int64) *UsageLogUpsert {
+	u.Add(usagelog.FieldTimedOpenCampaignID, v)
+	return u
+}
+
+// ClearTimedOpenCampaignID clears the value of the "timed_open_campaign_id" field.
+func (u *UsageLogUpsert) ClearTimedOpenCampaignID() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldTimedOpenCampaignID)
+	return u
+}
+
+// SetTimedOpenWindowID sets the "timed_open_window_id" field.
+func (u *UsageLogUpsert) SetTimedOpenWindowID(v int64) *UsageLogUpsert {
+	u.Set(usagelog.FieldTimedOpenWindowID, v)
+	return u
+}
+
+// UpdateTimedOpenWindowID sets the "timed_open_window_id" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateTimedOpenWindowID() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldTimedOpenWindowID)
+	return u
+}
+
+// AddTimedOpenWindowID adds v to the "timed_open_window_id" field.
+func (u *UsageLogUpsert) AddTimedOpenWindowID(v int64) *UsageLogUpsert {
+	u.Add(usagelog.FieldTimedOpenWindowID, v)
+	return u
+}
+
+// ClearTimedOpenWindowID clears the value of the "timed_open_window_id" field.
+func (u *UsageLogUpsert) ClearTimedOpenWindowID() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldTimedOpenWindowID)
 	return u
 }
 
@@ -4000,6 +4084,62 @@ func (u *UsageLogUpsertOne) SetGroupSellingApplied(v bool) *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) UpdateGroupSellingApplied() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateGroupSellingApplied()
+	})
+}
+
+// SetTimedOpenCampaignID sets the "timed_open_campaign_id" field.
+func (u *UsageLogUpsertOne) SetTimedOpenCampaignID(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetTimedOpenCampaignID(v)
+	})
+}
+
+// AddTimedOpenCampaignID adds v to the "timed_open_campaign_id" field.
+func (u *UsageLogUpsertOne) AddTimedOpenCampaignID(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddTimedOpenCampaignID(v)
+	})
+}
+
+// UpdateTimedOpenCampaignID sets the "timed_open_campaign_id" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateTimedOpenCampaignID() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateTimedOpenCampaignID()
+	})
+}
+
+// ClearTimedOpenCampaignID clears the value of the "timed_open_campaign_id" field.
+func (u *UsageLogUpsertOne) ClearTimedOpenCampaignID() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearTimedOpenCampaignID()
+	})
+}
+
+// SetTimedOpenWindowID sets the "timed_open_window_id" field.
+func (u *UsageLogUpsertOne) SetTimedOpenWindowID(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetTimedOpenWindowID(v)
+	})
+}
+
+// AddTimedOpenWindowID adds v to the "timed_open_window_id" field.
+func (u *UsageLogUpsertOne) AddTimedOpenWindowID(v int64) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddTimedOpenWindowID(v)
+	})
+}
+
+// UpdateTimedOpenWindowID sets the "timed_open_window_id" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateTimedOpenWindowID() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateTimedOpenWindowID()
+	})
+}
+
+// ClearTimedOpenWindowID clears the value of the "timed_open_window_id" field.
+func (u *UsageLogUpsertOne) ClearTimedOpenWindowID() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearTimedOpenWindowID()
 	})
 }
 
@@ -5471,6 +5611,62 @@ func (u *UsageLogUpsertBulk) SetGroupSellingApplied(v bool) *UsageLogUpsertBulk 
 func (u *UsageLogUpsertBulk) UpdateGroupSellingApplied() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.UpdateGroupSellingApplied()
+	})
+}
+
+// SetTimedOpenCampaignID sets the "timed_open_campaign_id" field.
+func (u *UsageLogUpsertBulk) SetTimedOpenCampaignID(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetTimedOpenCampaignID(v)
+	})
+}
+
+// AddTimedOpenCampaignID adds v to the "timed_open_campaign_id" field.
+func (u *UsageLogUpsertBulk) AddTimedOpenCampaignID(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddTimedOpenCampaignID(v)
+	})
+}
+
+// UpdateTimedOpenCampaignID sets the "timed_open_campaign_id" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateTimedOpenCampaignID() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateTimedOpenCampaignID()
+	})
+}
+
+// ClearTimedOpenCampaignID clears the value of the "timed_open_campaign_id" field.
+func (u *UsageLogUpsertBulk) ClearTimedOpenCampaignID() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearTimedOpenCampaignID()
+	})
+}
+
+// SetTimedOpenWindowID sets the "timed_open_window_id" field.
+func (u *UsageLogUpsertBulk) SetTimedOpenWindowID(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetTimedOpenWindowID(v)
+	})
+}
+
+// AddTimedOpenWindowID adds v to the "timed_open_window_id" field.
+func (u *UsageLogUpsertBulk) AddTimedOpenWindowID(v int64) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.AddTimedOpenWindowID(v)
+	})
+}
+
+// UpdateTimedOpenWindowID sets the "timed_open_window_id" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateTimedOpenWindowID() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateTimedOpenWindowID()
+	})
+}
+
+// ClearTimedOpenWindowID clears the value of the "timed_open_window_id" field.
+func (u *UsageLogUpsertBulk) ClearTimedOpenWindowID() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearTimedOpenWindowID()
 	})
 }
 

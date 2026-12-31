@@ -302,12 +302,6 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		if abortIfAPIKeyGroupUnavailable(c, apiKey) {
 			return
 		}
-		if !validateAPIKeyGroupAllowed(apiKey) &&
-			(apiKey.Group == nil || !hasActiveSubscriptionForGroup(c.Request.Context(), subscriptionService, apiKey.User.ID, apiKey.Group.ID)) {
-			if abortIfAPIKeyGroupNotAllowed(c, apiKey) {
-				return
-			}
-		}
 		ctx := context.WithValue(c.Request.Context(), ctxkey.UserID, apiKey.User.ID)
 		// 请求头覆写变量（{{user_id}} 等）的取值来源：只在此处由已认证的 Key 建立。
 		ctx = service.WithHeaderOverrideRequestScope(ctx, apiKey.User.ID, apiKey.ID, apiKey.GroupID)
@@ -317,6 +311,20 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		// ── 4. SimpleMode → early return ─────────────────────────────
 
 		if cfg.RunMode == config.RunModeSimple {
+			if apiKey.Group != nil {
+				candidates, _, mgErr := expandGroupCandidates(
+					c.Request.Context(), apiKey, apiKey.Group, apiKeyService.TimedOpenEvaluator(), subscriptionService, cfg, skipBilling, billingInfoRequest,
+				)
+				if len(candidates) == 0 {
+					abortWithMultiGroupAuthError(c, mgErr, false)
+					return
+				}
+				if candidates[0].TimedOpenGrant != nil {
+					cloned := *apiKey
+					cloned.TimedOpenGrant = candidates[0].TimedOpenGrant
+					apiKey = &cloned
+				}
+			}
 			c.Set(string(ContextKeyAPIKey), apiKey)
 			c.Set(string(ContextKeyUser), AuthSubject{
 				UserID:      apiKey.User.ID,
@@ -358,7 +366,7 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		var subscription *service.UserSubscription
 		if apiKey.Group != nil {
 			candidates, activeSubs, mgErr := expandGroupCandidates(
-				c.Request.Context(), apiKey, apiKey.Group, subscriptionService, cfg, skipBilling, billingInfoRequest,
+				c.Request.Context(), apiKey, apiKey.Group, apiKeyService.TimedOpenEvaluator(), subscriptionService, cfg, skipBilling, billingInfoRequest,
 			)
 			if len(activeSubs) > 0 {
 				c.Set(string(ContextKeyActiveSubscriptions), activeSubs)
@@ -368,6 +376,11 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 				return
 			}
 			subscription = candidates[0].Subscription
+			if candidates[0].TimedOpenGrant != nil {
+				cloned := *apiKey
+				cloned.TimedOpenGrant = candidates[0].TimedOpenGrant
+				apiKey = &cloned
+			}
 			if len(candidates) > 1 {
 				c.Set(string(ContextKeyGroupCandidates), candidates)
 			}

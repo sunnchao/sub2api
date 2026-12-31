@@ -50,6 +50,9 @@ type APIKey struct {
 	GroupIDs            []int64
 	Groups              []*Group
 	CurrentConcurrency  int
+	// TimedOpenGrant is transient request metadata populated ONLY when a request
+	// is admitted via a group_timed_open campaign for a user lacking permanent access.
+	TimedOpenGrant *TimedOpenGrant `json:"-"`
 
 	// Quota fields
 	Quota     float64    // Quota limit in USD (0 = unlimited)
@@ -112,6 +115,7 @@ func (k *APIKey) HasMultipleGroups() bool {
 
 // CloneWithGroup returns a shallow copy whose active primary Group and GroupID
 // point to group while keeping multi-group metadata intact.
+// TimedOpenGrant is always cleared so fallback/retry switches never leak attribution.
 func (k *APIKey) CloneWithGroup(group *Group) *APIKey {
 	if k == nil || group == nil {
 		return k
@@ -120,6 +124,7 @@ func (k *APIKey) CloneWithGroup(group *Group) *APIKey {
 	groupID := group.ID
 	cloned.GroupID = &groupID
 	cloned.Group = group
+	cloned.TimedOpenGrant = nil
 	return &cloned
 }
 

@@ -147,6 +147,10 @@ type UsageLog struct {
 	BaseCostBreakdown map[string]float64 `json:"base_cost_breakdown,omitempty"`
 	// GroupSellingApplied holds the value of the "group_selling_applied" field.
 	GroupSellingApplied bool `json:"group_selling_applied,omitempty"`
+	// TimedOpenCampaignID holds the value of the "timed_open_campaign_id" field.
+	TimedOpenCampaignID *int64 `json:"timed_open_campaign_id,omitempty"`
+	// TimedOpenWindowID holds the value of the "timed_open_window_id" field.
+	TimedOpenWindowID *int64 `json:"timed_open_window_id,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the UsageLogQuery when eager-loading is set.
 	Edges        UsageLogEdges `json:"edges"`
@@ -236,7 +240,7 @@ func (*UsageLog) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case usagelog.FieldInputCost, usagelog.FieldOutputCost, usagelog.FieldCacheCreationCost, usagelog.FieldCacheReadCost, usagelog.FieldImageCacheReadCost, usagelog.FieldAudioInputCost, usagelog.FieldAudioOutputCost, usagelog.FieldTotalCost, usagelog.FieldActualCost, usagelog.FieldRateMultiplier, usagelog.FieldAccountRateMultiplier, usagelog.FieldBenefitOriginalUsd, usagelog.FieldBenefitSavedUsd, usagelog.FieldBaseTotalCost:
 			values[i] = new(sql.NullFloat64)
-		case usagelog.FieldID, usagelog.FieldUserID, usagelog.FieldAPIKeyID, usagelog.FieldAccountID, usagelog.FieldChannelID, usagelog.FieldGroupID, usagelog.FieldSubscriptionID, usagelog.FieldInputTokens, usagelog.FieldOutputTokens, usagelog.FieldCacheCreationTokens, usagelog.FieldCacheReadTokens, usagelog.FieldCacheCreation5mTokens, usagelog.FieldCacheCreation1hTokens, usagelog.FieldCacheCreation30mTokens, usagelog.FieldCacheCreation12hTokens, usagelog.FieldImageCacheReadTokens, usagelog.FieldAudioInputTokens, usagelog.FieldAudioOutputTokens, usagelog.FieldBillingType, usagelog.FieldBenefitTokens, usagelog.FieldDurationMs, usagelog.FieldFirstTokenMs, usagelog.FieldImageCount, usagelog.FieldVideoCount, usagelog.FieldVideoDurationSeconds:
+		case usagelog.FieldID, usagelog.FieldUserID, usagelog.FieldAPIKeyID, usagelog.FieldAccountID, usagelog.FieldChannelID, usagelog.FieldGroupID, usagelog.FieldSubscriptionID, usagelog.FieldInputTokens, usagelog.FieldOutputTokens, usagelog.FieldCacheCreationTokens, usagelog.FieldCacheReadTokens, usagelog.FieldCacheCreation5mTokens, usagelog.FieldCacheCreation1hTokens, usagelog.FieldCacheCreation30mTokens, usagelog.FieldCacheCreation12hTokens, usagelog.FieldImageCacheReadTokens, usagelog.FieldAudioInputTokens, usagelog.FieldAudioOutputTokens, usagelog.FieldBillingType, usagelog.FieldBenefitTokens, usagelog.FieldDurationMs, usagelog.FieldFirstTokenMs, usagelog.FieldImageCount, usagelog.FieldVideoCount, usagelog.FieldVideoDurationSeconds, usagelog.FieldTimedOpenCampaignID, usagelog.FieldTimedOpenWindowID:
 			values[i] = new(sql.NullInt64)
 		case usagelog.FieldRequestID, usagelog.FieldModel, usagelog.FieldRequestedModel, usagelog.FieldUpstreamModel, usagelog.FieldUpstreamResponseModel, usagelog.FieldModelMappingChain, usagelog.FieldBillingTier, usagelog.FieldBillingMode, usagelog.FieldBenefitFundingSource, usagelog.FieldUserAgent, usagelog.FieldIPAddress, usagelog.FieldImageSize, usagelog.FieldImageInputSize, usagelog.FieldImageOutputSize, usagelog.FieldImageSizeSource, usagelog.FieldVideoResolution:
 			values[i] = new(sql.NullString)
@@ -662,6 +666,20 @@ func (_m *UsageLog) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.GroupSellingApplied = value.Bool
 			}
+		case usagelog.FieldTimedOpenCampaignID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field timed_open_campaign_id", values[i])
+			} else if value.Valid {
+				_m.TimedOpenCampaignID = new(int64)
+				*_m.TimedOpenCampaignID = value.Int64
+			}
+		case usagelog.FieldTimedOpenWindowID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field timed_open_window_id", values[i])
+			} else if value.Valid {
+				_m.TimedOpenWindowID = new(int64)
+				*_m.TimedOpenWindowID = value.Int64
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -954,6 +972,16 @@ func (_m *UsageLog) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("group_selling_applied=")
 	builder.WriteString(fmt.Sprintf("%v", _m.GroupSellingApplied))
+	builder.WriteString(", ")
+	if v := _m.TimedOpenCampaignID; v != nil {
+		builder.WriteString("timed_open_campaign_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.TimedOpenWindowID; v != nil {
+		builder.WriteString("timed_open_window_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
 	builder.WriteByte(')')
 	return builder.String()
 }

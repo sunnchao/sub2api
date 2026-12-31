@@ -107,10 +107,11 @@ type Group struct {
 	Description        string   `json:"description"`
 	Platform           string   `json:"platform"`
 	SupportedPlatforms []string `json:"supported_platforms,omitempty"`
-	RateMultiplier     float64  `json:"rate_multiplier"`
-	IsExclusive        bool     `json:"is_exclusive"`
-	ShowInModelPlaza   bool     `json:"show_in_model_plaza"`
-	Status             string   `json:"status"`
+	RateMultiplier     float64                     `json:"rate_multiplier"`
+	IsExclusive        bool                        `json:"is_exclusive"`
+	ShowInModelPlaza   bool                        `json:"show_in_model_plaza"`
+	Status             string                      `json:"status"`
+	TimedOpen          *service.GroupTimedOpenInfo `json:"timed_open,omitempty"`
 
 	// I18n 名称与描述的各语言译文。只有管理端输出；用户侧接口经 Localized 把
 	// name/description 换成请求语言的版本后清空本字段。

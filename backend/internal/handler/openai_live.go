@@ -177,14 +177,23 @@ func liveCallIdentity(
 		value := subscription.ID
 		subscriptionID = &value
 	}
+	var timedOpenCampaignID, timedOpenWindowID *int64
+	if apiKey != nil && apiKey.TimedOpenGrant != nil {
+		cid := apiKey.TimedOpenGrant.CampaignID
+		wid := apiKey.TimedOpenGrant.WindowID
+		timedOpenCampaignID = &cid
+		timedOpenWindowID = &wid
+	}
 	return service.LiveCallIdentity{
-		APIKeyID:        apiKey.ID,
-		UserID:          userID,
-		GroupID:         apiKey.GroupID,
-		SubscriptionID:  subscriptionID,
-		UserAgent:       c.GetHeader("User-Agent"),
-		IPAddress:       ip.GetClientIP(c),
-		InboundEndpoint: GetInboundEndpoint(c),
+		APIKeyID:            apiKey.ID,
+		UserID:              userID,
+		GroupID:             apiKey.GroupID,
+		SubscriptionID:      subscriptionID,
+		TimedOpenCampaignID: timedOpenCampaignID,
+		TimedOpenWindowID:   timedOpenWindowID,
+		UserAgent:           c.GetHeader("User-Agent"),
+		IPAddress:           ip.GetClientIP(c),
+		InboundEndpoint:     GetInboundEndpoint(c),
 	}
 }
 

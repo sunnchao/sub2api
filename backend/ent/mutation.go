@@ -46242,6 +46242,10 @@ type UsageLogMutation struct {
 	addbase_total_cost           *float64
 	base_cost_breakdown          *map[string]float64
 	group_selling_applied        *bool
+	timed_open_campaign_id       *int64
+	addtimed_open_campaign_id    *int64
+	timed_open_window_id         *int64
+	addtimed_open_window_id      *int64
 	clearedFields                map[string]struct{}
 	user                         *int64
 	cleareduser                  bool
@@ -49579,6 +49583,146 @@ func (m *UsageLogMutation) ResetGroupSellingApplied() {
 	m.group_selling_applied = nil
 }
 
+// SetTimedOpenCampaignID sets the "timed_open_campaign_id" field.
+func (m *UsageLogMutation) SetTimedOpenCampaignID(i int64) {
+	m.timed_open_campaign_id = &i
+	m.addtimed_open_campaign_id = nil
+}
+
+// TimedOpenCampaignID returns the value of the "timed_open_campaign_id" field in the mutation.
+func (m *UsageLogMutation) TimedOpenCampaignID() (r int64, exists bool) {
+	v := m.timed_open_campaign_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTimedOpenCampaignID returns the old "timed_open_campaign_id" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldTimedOpenCampaignID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTimedOpenCampaignID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTimedOpenCampaignID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTimedOpenCampaignID: %w", err)
+	}
+	return oldValue.TimedOpenCampaignID, nil
+}
+
+// AddTimedOpenCampaignID adds i to the "timed_open_campaign_id" field.
+func (m *UsageLogMutation) AddTimedOpenCampaignID(i int64) {
+	if m.addtimed_open_campaign_id != nil {
+		*m.addtimed_open_campaign_id += i
+	} else {
+		m.addtimed_open_campaign_id = &i
+	}
+}
+
+// AddedTimedOpenCampaignID returns the value that was added to the "timed_open_campaign_id" field in this mutation.
+func (m *UsageLogMutation) AddedTimedOpenCampaignID() (r int64, exists bool) {
+	v := m.addtimed_open_campaign_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTimedOpenCampaignID clears the value of the "timed_open_campaign_id" field.
+func (m *UsageLogMutation) ClearTimedOpenCampaignID() {
+	m.timed_open_campaign_id = nil
+	m.addtimed_open_campaign_id = nil
+	m.clearedFields[usagelog.FieldTimedOpenCampaignID] = struct{}{}
+}
+
+// TimedOpenCampaignIDCleared returns if the "timed_open_campaign_id" field was cleared in this mutation.
+func (m *UsageLogMutation) TimedOpenCampaignIDCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldTimedOpenCampaignID]
+	return ok
+}
+
+// ResetTimedOpenCampaignID resets all changes to the "timed_open_campaign_id" field.
+func (m *UsageLogMutation) ResetTimedOpenCampaignID() {
+	m.timed_open_campaign_id = nil
+	m.addtimed_open_campaign_id = nil
+	delete(m.clearedFields, usagelog.FieldTimedOpenCampaignID)
+}
+
+// SetTimedOpenWindowID sets the "timed_open_window_id" field.
+func (m *UsageLogMutation) SetTimedOpenWindowID(i int64) {
+	m.timed_open_window_id = &i
+	m.addtimed_open_window_id = nil
+}
+
+// TimedOpenWindowID returns the value of the "timed_open_window_id" field in the mutation.
+func (m *UsageLogMutation) TimedOpenWindowID() (r int64, exists bool) {
+	v := m.timed_open_window_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTimedOpenWindowID returns the old "timed_open_window_id" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldTimedOpenWindowID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTimedOpenWindowID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTimedOpenWindowID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTimedOpenWindowID: %w", err)
+	}
+	return oldValue.TimedOpenWindowID, nil
+}
+
+// AddTimedOpenWindowID adds i to the "timed_open_window_id" field.
+func (m *UsageLogMutation) AddTimedOpenWindowID(i int64) {
+	if m.addtimed_open_window_id != nil {
+		*m.addtimed_open_window_id += i
+	} else {
+		m.addtimed_open_window_id = &i
+	}
+}
+
+// AddedTimedOpenWindowID returns the value that was added to the "timed_open_window_id" field in this mutation.
+func (m *UsageLogMutation) AddedTimedOpenWindowID() (r int64, exists bool) {
+	v := m.addtimed_open_window_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTimedOpenWindowID clears the value of the "timed_open_window_id" field.
+func (m *UsageLogMutation) ClearTimedOpenWindowID() {
+	m.timed_open_window_id = nil
+	m.addtimed_open_window_id = nil
+	m.clearedFields[usagelog.FieldTimedOpenWindowID] = struct{}{}
+}
+
+// TimedOpenWindowIDCleared returns if the "timed_open_window_id" field was cleared in this mutation.
+func (m *UsageLogMutation) TimedOpenWindowIDCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldTimedOpenWindowID]
+	return ok
+}
+
+// ResetTimedOpenWindowID resets all changes to the "timed_open_window_id" field.
+func (m *UsageLogMutation) ResetTimedOpenWindowID() {
+	m.timed_open_window_id = nil
+	m.addtimed_open_window_id = nil
+	delete(m.clearedFields, usagelog.FieldTimedOpenWindowID)
+}
+
 // ClearUser clears the "user" edge to the User entity.
 func (m *UsageLogMutation) ClearUser() {
 	m.cleareduser = true
@@ -49748,7 +49892,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 62)
+	fields := make([]string, 0, 64)
 	if m.user != nil {
 		fields = append(fields, usagelog.FieldUserID)
 	}
@@ -49935,6 +50079,12 @@ func (m *UsageLogMutation) Fields() []string {
 	if m.group_selling_applied != nil {
 		fields = append(fields, usagelog.FieldGroupSellingApplied)
 	}
+	if m.timed_open_campaign_id != nil {
+		fields = append(fields, usagelog.FieldTimedOpenCampaignID)
+	}
+	if m.timed_open_window_id != nil {
+		fields = append(fields, usagelog.FieldTimedOpenWindowID)
+	}
 	return fields
 }
 
@@ -50067,6 +50217,10 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.BaseCostBreakdown()
 	case usagelog.FieldGroupSellingApplied:
 		return m.GroupSellingApplied()
+	case usagelog.FieldTimedOpenCampaignID:
+		return m.TimedOpenCampaignID()
+	case usagelog.FieldTimedOpenWindowID:
+		return m.TimedOpenWindowID()
 	}
 	return nil, false
 }
@@ -50200,6 +50354,10 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldBaseCostBreakdown(ctx)
 	case usagelog.FieldGroupSellingApplied:
 		return m.OldGroupSellingApplied(ctx)
+	case usagelog.FieldTimedOpenCampaignID:
+		return m.OldTimedOpenCampaignID(ctx)
+	case usagelog.FieldTimedOpenWindowID:
+		return m.OldTimedOpenWindowID(ctx)
 	}
 	return nil, fmt.Errorf("unknown UsageLog field %s", name)
 }
@@ -50643,6 +50801,20 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetGroupSellingApplied(v)
 		return nil
+	case usagelog.FieldTimedOpenCampaignID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTimedOpenCampaignID(v)
+		return nil
+	case usagelog.FieldTimedOpenWindowID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTimedOpenWindowID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown UsageLog field %s", name)
 }
@@ -50750,6 +50922,12 @@ func (m *UsageLogMutation) AddedFields() []string {
 	if m.addbase_total_cost != nil {
 		fields = append(fields, usagelog.FieldBaseTotalCost)
 	}
+	if m.addtimed_open_campaign_id != nil {
+		fields = append(fields, usagelog.FieldTimedOpenCampaignID)
+	}
+	if m.addtimed_open_window_id != nil {
+		fields = append(fields, usagelog.FieldTimedOpenWindowID)
+	}
 	return fields
 }
 
@@ -50824,6 +51002,10 @@ func (m *UsageLogMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedVideoDurationSeconds()
 	case usagelog.FieldBaseTotalCost:
 		return m.AddedBaseTotalCost()
+	case usagelog.FieldTimedOpenCampaignID:
+		return m.AddedTimedOpenCampaignID()
+	case usagelog.FieldTimedOpenWindowID:
+		return m.AddedTimedOpenWindowID()
 	}
 	return nil, false
 }
@@ -51064,6 +51246,20 @@ func (m *UsageLogMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddBaseTotalCost(v)
 		return nil
+	case usagelog.FieldTimedOpenCampaignID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTimedOpenCampaignID(v)
+		return nil
+	case usagelog.FieldTimedOpenWindowID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTimedOpenWindowID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown UsageLog numeric field %s", name)
 }
@@ -51146,6 +51342,12 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(usagelog.FieldBaseCostBreakdown) {
 		fields = append(fields, usagelog.FieldBaseCostBreakdown)
+	}
+	if m.FieldCleared(usagelog.FieldTimedOpenCampaignID) {
+		fields = append(fields, usagelog.FieldTimedOpenCampaignID)
+	}
+	if m.FieldCleared(usagelog.FieldTimedOpenWindowID) {
+		fields = append(fields, usagelog.FieldTimedOpenWindowID)
 	}
 	return fields
 }
@@ -51235,6 +51437,12 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldBaseCostBreakdown:
 		m.ClearBaseCostBreakdown()
+		return nil
+	case usagelog.FieldTimedOpenCampaignID:
+		m.ClearTimedOpenCampaignID()
+		return nil
+	case usagelog.FieldTimedOpenWindowID:
+		m.ClearTimedOpenWindowID()
 		return nil
 	}
 	return fmt.Errorf("unknown UsageLog nullable field %s", name)
@@ -51429,6 +51637,12 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldGroupSellingApplied:
 		m.ResetGroupSellingApplied()
+		return nil
+	case usagelog.FieldTimedOpenCampaignID:
+		m.ResetTimedOpenCampaignID()
+		return nil
+	case usagelog.FieldTimedOpenWindowID:
+		m.ResetTimedOpenWindowID()
 		return nil
 	}
 	return fmt.Errorf("unknown UsageLog field %s", name)

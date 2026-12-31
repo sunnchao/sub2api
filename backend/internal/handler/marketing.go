@@ -39,6 +39,14 @@ func (h *PaymentHandler) MarketingList(kind string, admin bool) gin.HandlerFunc 
 			uid = 0
 		}
 		id, _ := strconv.ParseInt(c.Query("id"), 10, 64)
+		if kind == "campaigns" && id == 0 {
+			switch c.Query("type") {
+			case service.CampaignTypeRechargeTokenBenefit:
+				id = 1
+			case service.CampaignTypeGroupTimedOpen:
+				id = 2
+			}
+		}
 		offset, _ := strconv.Atoi(c.Query("offset"))
 		data, err := h.paymentService.Marketing.List(c.Request.Context(), kind, uid, id, offset)
 		if err != nil {

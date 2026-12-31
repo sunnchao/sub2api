@@ -52,16 +52,17 @@ func (h *AvailableChannelHandler) featureEnabled(c *gin.Context) bool {
 // 订阅视觉加深），并展示默认倍率与高峰倍率规则；用户专属倍率前端走
 // /groups/rates，和 API 密钥页面保持一致。
 type userAvailableGroup struct {
-	ID                 int64   `json:"id"`
-	Name               string  `json:"name"`
-	Platform           string  `json:"platform"`
-	SubscriptionType   string  `json:"subscription_type"`
-	RateMultiplier     float64 `json:"rate_multiplier"`
-	PeakRateEnabled    bool    `json:"peak_rate_enabled"`
-	PeakStart          string  `json:"peak_start"`
-	PeakEnd            string  `json:"peak_end"`
-	PeakRateMultiplier float64 `json:"peak_rate_multiplier"`
-	IsExclusive        bool    `json:"is_exclusive"`
+	ID                 int64                       `json:"id"`
+	Name               string                      `json:"name"`
+	Platform           string                      `json:"platform"`
+	SubscriptionType   string                      `json:"subscription_type"`
+	RateMultiplier     float64                     `json:"rate_multiplier"`
+	PeakRateEnabled    bool                        `json:"peak_rate_enabled"`
+	PeakStart          string                      `json:"peak_start"`
+	PeakEnd            string                      `json:"peak_end"`
+	PeakRateMultiplier float64                     `json:"peak_rate_multiplier"`
+	IsExclusive        bool                        `json:"is_exclusive"`
+	TimedOpen          *service.GroupTimedOpenInfo `json:"timed_open,omitempty"`
 
 	// 不对外输出；List 按请求语言把 Name 换成译文后丢弃。
 	i18n service.GroupI18n
@@ -157,8 +158,12 @@ func (h *AvailableChannelHandler) List(c *gin.Context) {
 		return
 	}
 	allowedGroupIDs := make(map[int64]struct{}, len(userGroups))
+	timedOpenByGroup := make(map[int64]*service.GroupTimedOpenInfo)
 	for i := range userGroups {
 		allowedGroupIDs[userGroups[i].ID] = struct{}{}
+		if userGroups[i].TimedOpen != nil {
+			timedOpenByGroup[userGroups[i].ID] = userGroups[i].TimedOpen
+		}
 	}
 
 	channels, err := h.channelService.ListAvailable(c.Request.Context())
@@ -174,6 +179,11 @@ func (h *AvailableChannelHandler) List(c *gin.Context) {
 			continue
 		}
 		visibleGroups := filterUserVisibleGroups(ch.Groups, allowedGroupIDs)
+		for i := range visibleGroups {
+			if info, ok := timedOpenByGroup[visibleGroups[i].ID]; ok {
+				visibleGroups[i].TimedOpen = info
+			}
+		}
 		if len(visibleGroups) == 0 {
 			continue
 		}

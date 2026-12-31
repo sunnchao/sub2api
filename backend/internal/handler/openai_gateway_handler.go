@@ -4032,6 +4032,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if turn == 1 {
 					return nil
 				}
+				if apiKey != nil && apiKey.TimedOpenGrant != nil {
+					if evaluator := h.apiKeyService.TimedOpenEvaluator(); evaluator != nil && !evaluator.IsGrantWindowActive(apiKey.TimedOpenGrant, time.Now().UTC()) {
+						return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "timed-open access window has closed; please reconnect", nil)
+					}
+				}
 				// 防御式清理：避免异常路径下旧槽位覆盖导致泄漏。
 				releaseTurnSlots()
 				// 非首轮 turn 需要重新抢占并发槽位，避免长连接空闲占槽。

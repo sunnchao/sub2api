@@ -138,6 +138,10 @@ const (
 	FieldBaseCostBreakdown = "base_cost_breakdown"
 	// FieldGroupSellingApplied holds the string denoting the group_selling_applied field in the database.
 	FieldGroupSellingApplied = "group_selling_applied"
+	// FieldTimedOpenCampaignID holds the string denoting the timed_open_campaign_id field in the database.
+	FieldTimedOpenCampaignID = "timed_open_campaign_id"
+	// FieldTimedOpenWindowID holds the string denoting the timed_open_window_id field in the database.
+	FieldTimedOpenWindowID = "timed_open_window_id"
 	// EdgeUser holds the string denoting the user edge name in mutations.
 	EdgeUser = "user"
 	// EdgeAPIKey holds the string denoting the api_key edge name in mutations.
@@ -252,6 +256,8 @@ var Columns = []string{
 	FieldBaseTotalCost,
 	FieldBaseCostBreakdown,
 	FieldGroupSellingApplied,
+	FieldTimedOpenCampaignID,
+	FieldTimedOpenWindowID,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -667,6 +673,16 @@ func ByBaseTotalCost(opts ...sql.OrderTermOption) OrderOption {
 // ByGroupSellingApplied orders the results by the group_selling_applied field.
 func ByGroupSellingApplied(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldGroupSellingApplied, opts...).ToFunc()
+}
+
+// ByTimedOpenCampaignID orders the results by the timed_open_campaign_id field.
+func ByTimedOpenCampaignID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTimedOpenCampaignID, opts...).ToFunc()
+}
+
+// ByTimedOpenWindowID orders the results by the timed_open_window_id field.
+func ByTimedOpenWindowID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTimedOpenWindowID, opts...).ToFunc()
 }
 
 // ByUserField orders the results by user field.

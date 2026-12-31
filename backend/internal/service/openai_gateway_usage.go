@@ -634,6 +634,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	if input.CyberBlocked {
 		usageLog.RequestType = RequestTypeCyberBlocked
 	}
+	if apiKey != nil && apiKey.TimedOpenGrant != nil {
+		cid := apiKey.TimedOpenGrant.CampaignID
+		wid := apiKey.TimedOpenGrant.WindowID
+		usageLog.TimedOpenCampaignID = &cid
+		usageLog.TimedOpenWindowID = &wid
+	}
 	usageLog.OpenAIWSMode = result.OpenAIWSMode
 	usageLog.DurationMs = &durationMs
 	usageLog.FirstTokenMs = result.FirstTokenMs

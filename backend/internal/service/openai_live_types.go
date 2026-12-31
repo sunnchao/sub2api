@@ -40,13 +40,15 @@ type LiveCallRequest struct {
 }
 
 type LiveCallIdentity struct {
-	APIKeyID        int64
-	UserID          int64
-	GroupID         *int64
-	SubscriptionID  *int64
-	UserAgent       string
-	IPAddress       string
-	InboundEndpoint string
+	APIKeyID            int64
+	UserID              int64
+	GroupID             *int64
+	SubscriptionID      *int64
+	TimedOpenCampaignID *int64
+	TimedOpenWindowID   *int64
+	UserAgent           string
+	IPAddress           string
+	InboundEndpoint     string
 }
 
 type LiveCallRecord struct {
@@ -55,8 +57,10 @@ type LiveCallRecord struct {
 	AccountID       int64
 	APIKeyID        int64
 	UserID          int64
-	GroupID         int64
-	SubscriptionID  int64
+	GroupID             int64
+	SubscriptionID      int64
+	TimedOpenCampaignID int64
+	TimedOpenWindowID   int64
 	LeaseID         string
 	Model           string
 	CreatedAt       time.Time

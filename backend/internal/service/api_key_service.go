@@ -303,6 +303,7 @@ type RateLimitCacheInvalidator interface {
 
 type APIKeyService struct {
 	benefits                  *BenefitStore
+	timedOpen                 *TimedOpenRuntimeCache
 	apiKeyRepo                APIKeyRepository
 	userRepo                  UserRepository
 	groupRepo                 GroupRepository
@@ -387,6 +388,22 @@ func (s *APIKeyService) SetRateLimitCacheInvalidator(inv RateLimitCacheInvalidat
 
 func (s *APIKeyService) SetConcurrencyService(concurrencyService *ConcurrencyService) {
 	s.concurrencyService = concurrencyService
+}
+
+// SetTimedOpenEvaluator injects the runtime cache for group_timed_open campaigns.
+func (s *APIKeyService) SetTimedOpenEvaluator(cache *TimedOpenRuntimeCache) {
+	if s == nil {
+		return
+	}
+	s.timedOpen = cache
+}
+
+// TimedOpenEvaluator returns the configured timed-open runtime cache (may be nil).
+func (s *APIKeyService) TimedOpenEvaluator() *TimedOpenRuntimeCache {
+	if s == nil {
+		return nil
+	}
+	return s.timedOpen
 }
 
 func (s *APIKeyService) compileAPIKeyIPRules(apiKey *APIKey) {
@@ -495,10 +512,9 @@ func (s *APIKeyService) incrementAPIKeyErrorCount(ctx context.Context, userID in
 	_ = s.cache.IncrementCreateAttemptCount(ctx, userID)
 }
 
-// canUserBindGroup 检查用户是否可以绑定指定分组
-// 对于订阅类型分组：检查用户是否有有效订阅
-// 对于标准类型分组：使用原有的 AllowedGroups 和 IsExclusive 逻辑
-func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group *Group) bool {
+// canUserBindGroupPermanent checks permanent (non-promotional) binding rights.
+// Used strictly by Phase 1 recharge benefit eligibility and admin key creation.
+func (s *APIKeyService) canUserBindGroupPermanent(ctx context.Context, user *User, group *Group) bool {
 	// 订阅类型分组：需要有效订阅
 	if group.IsSubscriptionType() {
 		_, err := s.userSubRepo.GetActiveByUserIDAndGroupID(ctx, user.ID, group.ID)
@@ -511,6 +527,19 @@ func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group 
 	if s.userSubRepo != nil {
 		_, err := s.userSubRepo.GetActiveByUserIDAndGroupID(ctx, user.ID, group.ID)
 		return err == nil
+	}
+	return false
+}
+
+// canUserBindGroup 检查用户是否可以绑定指定分组（永久权限 + 当前可预绑的限时开放活动）。
+func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group *Group) bool {
+	if s.canUserBindGroupPermanent(ctx, user, group) {
+		return true
+	}
+	if !group.IsSubscriptionType() && s.timedOpen != nil {
+		if _, ok := s.timedOpen.EvaluateBindableGroup(ctx, user, group.ID, time.Now().UTC(), nil); ok {
+			return true
+		}
 	}
 	return false
 }
@@ -540,7 +569,7 @@ func normalizeAPIKeyGroupIDs(groupID *int64, groupIDs []int64) ([]int64, error) 
 	return nil, nil
 }
 
-func (s *APIKeyService) validateOrderedAPIKeyGroups(ctx context.Context, user *User, orderedIDs []int64) ([]*Group, error) {
+func (s *APIKeyService) validateOrderedAPIKeyGroups(ctx context.Context, user *User, orderedIDs []int64, existingIDs map[int64]bool) ([]*Group, error) {
 	if len(orderedIDs) == 0 {
 		return nil, nil
 	}
@@ -553,7 +582,9 @@ func (s *APIKeyService) validateOrderedAPIKeyGroups(ctx context.Context, user *U
 		if !group.IsActive() {
 			return nil, infraerrors.BadRequest("GROUP_NOT_ACTIVE", "target group is not active")
 		}
-		if !s.canUserBindGroup(ctx, user, group) {
+		// Existing bindings (e.g. from an ended timed-open campaign) may be retained
+		// or reordered during edits; only newly added groups require current bind rights.
+		if !existingIDs[gid] && !s.canUserBindGroup(ctx, user, group) {
 			return nil, ErrGroupNotAllowed
 		}
 		groups = append(groups, group)
@@ -597,7 +628,7 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	if err != nil {
 		return nil, err
 	}
-	orderedGroups, err := s.validateOrderedAPIKeyGroups(ctx, user, orderedGroupIDs)
+	orderedGroups, err := s.validateOrderedAPIKeyGroups(ctx, user, orderedGroupIDs, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -950,7 +981,11 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 			if err != nil {
 				return nil, fmt.Errorf("get user: %w", err)
 			}
-			orderedGroups, err := s.validateOrderedAPIKeyGroups(ctx, user, orderedGroupIDs)
+			existingIDs := make(map[int64]bool)
+			for _, id := range apiKey.BoundGroupIDs() {
+				existingIDs[id] = true
+			}
+			orderedGroups, err := s.validateOrderedAPIKeyGroups(ctx, user, orderedGroupIDs, existingIDs)
 			if err != nil {
 				return nil, err
 			}
@@ -1169,11 +1204,11 @@ func (s *APIKeyService) GetBillingGroupInfo(ctx context.Context, groupID int64, 
 	return &BillingGroupInfo{Name: name, Description: description}, nil
 }
 
-// GetAvailableGroups 获取用户有权限绑定的分组列表
-// 返回用户可以选择的分组：
-// - 标准类型分组：公开的（非专属）或用户被明确允许的
-// - 订阅类型分组：用户有有效订阅的
-func (s *APIKeyService) GetAvailableGroups(ctx context.Context, userID int64) ([]Group, error) {
+// GetPermanentAvailableGroups returns groups the user permanently has access to
+// (excluding temporary group_timed_open grants). Phase 1 recharge token benefit
+// eligibility MUST use this method so temporary users are not promised 30-day packs
+// for groups they cannot use after a window closes.
+func (s *APIKeyService) GetPermanentAvailableGroups(ctx context.Context, userID int64) ([]Group, error) {
 	// 获取用户信息
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
@@ -1205,6 +1240,49 @@ func (s *APIKeyService) GetAvailableGroups(ctx context.Context, userID int64) ([
 	for _, group := range allGroups {
 		if s.canUserBindGroupInternal(user, &group, subscribedGroupIDs) {
 			availableGroups = append(availableGroups, group)
+		}
+	}
+
+	return availableGroups, nil
+}
+
+// GetAvailableGroups 获取用户有权限绑定的分组列表（永久授权 + 当前限时开放可绑定分组）
+func (s *APIKeyService) GetAvailableGroups(ctx context.Context, userID int64) ([]Group, error) {
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get user: %w", err)
+	}
+	allGroups, err := s.groupRepo.ListActive(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list active groups: %w", err)
+	}
+	activeSubscriptions, err := s.userSubRepo.ListActiveByUserID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list active subscriptions: %w", err)
+	}
+	subscribedGroupIDs := make(map[int64]bool)
+	for _, sub := range activeSubscriptions {
+		for _, gid := range sub.BoundGroupIDs() {
+			subscribedGroupIDs[gid] = true
+		}
+	}
+
+	var timedOpenMap map[int64]*GroupTimedOpenInfo
+	if s.timedOpen != nil {
+		timedOpenMap = s.timedOpen.ListBindableGroups(ctx, user, time.Now().UTC(), nil)
+	}
+
+	availableGroups := make([]Group, 0)
+	for _, group := range allGroups {
+		if s.canUserBindGroupInternal(user, &group, subscribedGroupIDs) {
+			availableGroups = append(availableGroups, group)
+			continue
+		}
+		if !group.IsSubscriptionType() && timedOpenMap != nil {
+			if info, ok := timedOpenMap[group.ID]; ok {
+				group.TimedOpen = info
+				availableGroups = append(availableGroups, group)
+			}
 		}
 	}
 
@@ -1249,6 +1327,11 @@ func (s *APIKeyService) GetUserGroupVisibility(ctx context.Context, userID int64
 	}
 	for _, sub := range subscriptions {
 		for _, gid := range sub.BoundGroupIDs() {
+			allowed[gid] = struct{}{}
+		}
+	}
+	if s.timedOpen != nil {
+		for gid := range s.timedOpen.ListBindableGroups(ctx, user, time.Now().UTC(), nil) {
 			allowed[gid] = struct{}{}
 		}
 	}

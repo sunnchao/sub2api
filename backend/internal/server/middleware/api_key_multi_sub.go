@@ -3,10 +3,13 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -45,6 +48,7 @@ func expandGroupCandidates(
 	ctx context.Context,
 	apiKey *service.APIKey,
 	group *service.Group,
+	timedOpen *service.TimedOpenRuntimeCache,
 	subscriptionService *service.SubscriptionService,
 	cfg *config.Config,
 	skipBilling bool,
@@ -89,17 +93,53 @@ func expandGroupCandidates(
 	}
 
 	// Exclusive group authorization: active subscription automatically grants access even on
-	// is_exclusive standard groups.
+	// is_exclusive standard groups. Otherwise evaluate published group_timed_open campaigns.
+	var timedOpenGrant *service.TimedOpenGrant
 	if len(activeSubs) == 0 && !group.IsSubscriptionType() && apiKey != nil && apiKey.User != nil &&
 		!apiKey.User.CanBindGroup(group.ID, group.IsExclusive) {
-		return nil, nil, &multiGroupAuthError{
-			Status:       http.StatusForbidden,
-			Code:         "GROUP_NOT_ALLOWED",
-			Message:      "API Key 所属专属分组不再允许当前用户使用",
-			Ingress:      IngressRejectGroupNotAllowed,
-			HasIngress:   true,
-			OpsReason:    service.OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable,
-			HasOpsReason: true,
+		if timedOpen != nil {
+			res := timedOpen.EvaluateAccess(ctx, apiKey.User, group.ID, time.Now().UTC(), func(lctx context.Context, uid int64) (float64, error) {
+				bal, ok, err := resolveAPIKeyAuthUserBalance(lctx, uid, nil)
+				if err != nil {
+					return 0, err
+				}
+				if !ok {
+					return apiKey.User.Balance, nil
+				}
+				return bal, nil
+			})
+			switch res.Decision {
+			case service.TimedOpenDecisionAllowed:
+				timedOpenGrant = res.Grant
+			case service.TimedOpenDecisionClosedWindow:
+				if !skipBilling {
+					return nil, nil, timedOpenClosedAuthError(res.Info)
+				}
+			default:
+				if skipBilling && timedOpen.HasAnyCampaignForGroup(group.ID, time.Now().UTC()) {
+					// Keep read-only /v1/usage & billing info accessible during active campaign.
+				} else {
+					return nil, nil, &multiGroupAuthError{
+						Status:       http.StatusForbidden,
+						Code:         "GROUP_NOT_ALLOWED",
+						Message:      "API Key 所属专属分组不再允许当前用户使用",
+						Ingress:      IngressRejectGroupNotAllowed,
+						HasIngress:   true,
+						OpsReason:    service.OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable,
+						HasOpsReason: true,
+					}
+				}
+			}
+		} else {
+			return nil, nil, &multiGroupAuthError{
+				Status:       http.StatusForbidden,
+				Code:         "GROUP_NOT_ALLOWED",
+				Message:      "API Key 所属专属分组不再允许当前用户使用",
+				Ingress:      IngressRejectGroupNotAllowed,
+				HasIngress:   true,
+				OpsReason:    service.OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable,
+				HasOpsReason: true,
+			}
 		}
 	}
 
@@ -111,7 +151,7 @@ func expandGroupCandidates(
 		return nil, activeSubs, &multiGroupAuthError{Status: 429, Code: "BENEFIT_BUDGET", Message: "No usable token pack in this group"}
 	}
 	if simpleMode || skipBilling {
-		cand := GroupCandidate{Group: group}
+		cand := GroupCandidate{Group: group, TimedOpenGrant: timedOpenGrant}
 		if !simpleMode && !billingInfoRequest && len(activeSubs) > 0 {
 			first := activeSubs[0]
 			cand.Subscription = &first
@@ -166,7 +206,7 @@ func expandGroupCandidates(
 	}
 
 	if hasBenefit && (!group.IsSubscriptionType() || len(activeSubs) > 0) && (apiKey.BenefitOnly() || len(candidates) == 0) {
-		return []GroupCandidate{{Group: group}}, activeSubs, nil
+		return []GroupCandidate{{Group: group, TimedOpenGrant: timedOpenGrant}}, activeSubs, nil
 	}
 	if group.IsSubscriptionType() {
 		if subscriptionService == nil {
@@ -221,13 +261,37 @@ func expandGroupCandidates(
 				Message: "Insufficient account balance",
 			})
 		} else {
-			candidates = append(candidates, GroupCandidate{Group: group})
+			candidates = append(candidates, GroupCandidate{Group: group, TimedOpenGrant: timedOpenGrant})
 		}
 	} else {
-		candidates = append(candidates, GroupCandidate{Group: group})
+		candidates = append(candidates, GroupCandidate{Group: group, TimedOpenGrant: timedOpenGrant})
 	}
 
 	return candidates, activeSubs, firstErr
+}
+
+func timedOpenClosedAuthError(info *service.GroupTimedOpenInfo) *multiGroupAuthError {
+	msg := "该分组当前不在限时开放时段内"
+	if info != nil && info.BlindBox {
+		msg = "该分组今日将随机限时开放，当前尚未开放，敬请期待"
+	} else if info != nil && info.NextWindowStartsAt != nil && info.NextWindowEndsAt != nil {
+		loc := timezone.Location()
+		if loc == nil {
+			loc = time.UTC
+		}
+		st := info.NextWindowStartsAt.In(loc).Format("15:04")
+		en := info.NextWindowEndsAt.In(loc).Format("15:04")
+		msg = fmt.Sprintf("该分组当前不在限时开放时段内，下次开放：%s–%s", st, en)
+	}
+	return &multiGroupAuthError{
+		Status:       http.StatusForbidden,
+		Code:         "GROUP_TIMED_OPEN_CLOSED",
+		Message:      msg,
+		Ingress:      IngressRejectGroupTimedOpenClosed,
+		HasIngress:   true,
+		OpsReason:    service.OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable,
+		HasOpsReason: true,
+	}
 }
 
 func isSubscriptionQuotaLimitError(err error) bool {

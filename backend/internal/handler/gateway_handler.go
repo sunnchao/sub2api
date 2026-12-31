@@ -1940,6 +1940,7 @@ func cloneAPIKeyWithGroup(apiKey *service.APIKey, group *service.Group) *service
 	groupID := group.ID
 	cloned.GroupID = &groupID
 	cloned.Group = group
+	cloned.TimedOpenGrant = nil
 	return &cloned
 }
 

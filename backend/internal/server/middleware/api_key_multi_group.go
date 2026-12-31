@@ -15,10 +15,12 @@ import (
 const ContextKeyGroupCandidates ContextKey = "api_key_group_candidates"
 
 // GroupCandidate pairs an ordered bound group with its validated active
-// subscription (nil for standard/balance groups or skip-billing paths).
+// subscription (nil for standard/balance groups or skip-billing paths) and an
+// optional transient TimedOpenGrant when admitted via a timed-open campaign.
 type GroupCandidate struct {
-	Group        *service.Group
-	Subscription *service.UserSubscription
+	Group          *service.Group
+	Subscription   *service.UserSubscription
+	TimedOpenGrant *service.TimedOpenGrant
 }
 
 type multiGroupAuthError struct {
@@ -95,6 +97,7 @@ func SetActiveGroupCandidate(c *gin.Context, baseAPIKey *service.APIKey, cand Gr
 		return
 	}
 	activeKey := baseAPIKey.CloneWithGroup(cand.Group)
+	activeKey.TimedOpenGrant = cand.TimedOpenGrant
 	c.Set(string(ContextKeyAPIKey), activeKey)
 	SetOpsFallbackAPIKey(c, activeKey)
 	if cand.Subscription != nil {
@@ -140,7 +143,7 @@ func handleMultiGroupAuth(
 		}
 	}
 
-	candidates, activeSubs, mgErr := resolveMultiGroupCandidatesWithSubs(c.Request.Context(), apiKey, subscriptionService, cfg, skipBilling, billingInfoRequest)
+	candidates, activeSubs, mgErr := resolveMultiGroupCandidatesWithSubs(c.Request.Context(), apiKey, apiKeyService.TimedOpenEvaluator(), subscriptionService, cfg, skipBilling, billingInfoRequest)
 	if mgErr != nil {
 		if mgErr.HasOpsReason {
 			service.MarkOpsClientBusinessLimited(c, mgErr.OpsReason)
@@ -198,7 +201,7 @@ func handleMultiGroupGoogleAuth(
 		}
 	}
 
-	candidates, mgErr := resolveMultiGroupCandidates(c.Request.Context(), apiKey, subscriptionService, cfg, false, false)
+	candidates, mgErr := resolveMultiGroupCandidates(c.Request.Context(), apiKey, apiKeyService.TimedOpenEvaluator(), subscriptionService, cfg, false, false)
 	if mgErr != nil {
 		if mgErr.HasOpsReason {
 			service.MarkOpsClientBusinessLimited(c, mgErr.OpsReason)
@@ -229,18 +232,20 @@ func handleMultiGroupGoogleAuth(
 func resolveMultiGroupCandidates(
 	ctx context.Context,
 	apiKey *service.APIKey,
+	timedOpen *service.TimedOpenRuntimeCache,
 	subscriptionService *service.SubscriptionService,
 	cfg *config.Config,
 	skipBilling bool,
 	billingInfoRequest bool,
 ) ([]GroupCandidate, *multiGroupAuthError) {
-	candidates, _, err := resolveMultiGroupCandidatesWithSubs(ctx, apiKey, subscriptionService, cfg, skipBilling, billingInfoRequest)
+	candidates, _, err := resolveMultiGroupCandidatesWithSubs(ctx, apiKey, timedOpen, subscriptionService, cfg, skipBilling, billingInfoRequest)
 	return candidates, err
 }
 
 func resolveMultiGroupCandidatesWithSubs(
 	ctx context.Context,
 	apiKey *service.APIKey,
+	timedOpen *service.TimedOpenRuntimeCache,
 	subscriptionService *service.SubscriptionService,
 	cfg *config.Config,
 	skipBilling bool,
@@ -276,7 +281,7 @@ func resolveMultiGroupCandidatesWithSubs(
 
 	for _, gid := range orderedIDs {
 		group := groupByID[gid]
-		groupCands, groupSubs, groupErr := expandGroupCandidates(ctx, apiKey, group, subscriptionService, cfg, skipBilling, billingInfoRequest)
+		groupCands, groupSubs, groupErr := expandGroupCandidates(ctx, apiKey, group, timedOpen, subscriptionService, cfg, skipBilling, billingInfoRequest)
 		if groupErr != nil && groupErr.Code == "BENEFIT_UNAVAILABLE" {
 			return nil, nil, groupErr
 		}

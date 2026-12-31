@@ -932,6 +932,15 @@ func ProvideBillingCacheService(
 	return svc
 }
 
+// ProvideTimedOpenRuntimeCache creates the in-memory runtime evaluator for group_timed_open campaigns.
+func ProvideTimedOpenRuntimeCache(db *sql.DB, pubsub TimedOpenCachePubSub, billingCacheService *BillingCacheService) *TimedOpenRuntimeCache {
+	cache := NewTimedOpenRuntimeCache(db, pubsub)
+	if billingCacheService != nil {
+		cache.SetBalanceReader(billingCacheService.GetUserBalance)
+	}
+	return cache
+}
+
 // ProvideAPIKeyService wires APIKeyService and connects rate-limit cache invalidation.
 func ProvideAPIKeyService(
 	apiKeyRepo APIKeyRepository,
@@ -943,11 +952,13 @@ func ProvideAPIKeyService(
 	cfg *config.Config,
 	billingCacheService *BillingCacheService,
 	concurrencyService *ConcurrencyService,
+	timedOpen *TimedOpenRuntimeCache,
 ) *APIKeyService {
 	svc := NewAPIKeyService(apiKeyRepo, userRepo, groupRepo, userSubRepo, userGroupRateRepo, cache, cfg)
 	svc.benefits = billingCacheService.benefits
 	svc.SetRateLimitCacheInvalidator(billingCacheService)
 	svc.SetConcurrencyService(concurrencyService)
+	svc.SetTimedOpenEvaluator(timedOpen)
 	return svc
 }
 
@@ -1078,6 +1089,7 @@ var ProviderSet = wire.NewSet(
 	NewAffiliateService,
 	ProvideNewAPIMigrationService,
 	ProvidePaymentConfigService,
+	ProvideTimedOpenRuntimeCache,
 	ProvidePaymentService,
 	ProvidePaymentOrderExpiryService,
 	ProvideBalanceNotifyService,
@@ -1137,12 +1149,12 @@ func ProvideBalanceNotifyService(emailService *EmailService, settingRepo Setting
 }
 
 // ProvidePaymentService creates PaymentService and attaches notification email delivery.
-func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService, expiringRepo ExpiringBalanceRepository, termsRepo PaymentTermsRepository, keys *APIKeyService, billing *BillingCacheService, repo UsageBillingRepository, gateway *OpenAIGatewayService) *PaymentService {
+func ProvidePaymentService(entClient *dbent.Client, registry *payment.Registry, loadBalancer payment.LoadBalancer, redeemService *RedeemService, subscriptionSvc *SubscriptionService, configService *PaymentConfigService, userRepo UserRepository, groupRepo GroupRepository, affiliateService *AffiliateService, notificationEmailService *NotificationEmailService, expiringRepo ExpiringBalanceRepository, termsRepo PaymentTermsRepository, keys *APIKeyService, billing *BillingCacheService, repo UsageBillingRepository, gateway *OpenAIGatewayService, timedOpen *TimedOpenRuntimeCache) *PaymentService {
 	svc := NewPaymentService(entClient, registry, loadBalancer, redeemService, subscriptionSvc, configService, userRepo, groupRepo, affiliateService)
 	svc.SetNotificationEmailService(notificationEmailService)
 	svc.SetExpiringBalanceRepo(expiringRepo)
 	svc.SetPaymentTermsRepo(termsRepo)
-	svc.Marketing = &MarketingService{BenefitStore: billing.benefits, keys: keys, billing: billing, repo: repo, gateway: gateway}
+	svc.Marketing = &MarketingService{BenefitStore: billing.benefits, keys: keys, billing: billing, repo: repo, gateway: gateway, timedOpen: timedOpen}
 	return svc
 }
 
