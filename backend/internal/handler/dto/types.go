@@ -102,11 +102,11 @@ type APIKey struct {
 }
 
 type Group struct {
-	ID                 int64    `json:"id"`
-	Name               string   `json:"name"`
-	Description        string   `json:"description"`
-	Platform           string   `json:"platform"`
-	SupportedPlatforms []string `json:"supported_platforms,omitempty"`
+	ID                 int64                       `json:"id"`
+	Name               string                      `json:"name"`
+	Description        string                      `json:"description"`
+	Platform           string                      `json:"platform"`
+	SupportedPlatforms []string                    `json:"supported_platforms,omitempty"`
 	RateMultiplier     float64                     `json:"rate_multiplier"`
 	IsExclusive        bool                        `json:"is_exclusive"`
 	ShowInModelPlaza   bool                        `json:"show_in_model_plaza"`
