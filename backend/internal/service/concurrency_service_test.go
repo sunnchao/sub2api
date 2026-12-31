@@ -5,8 +5,10 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -211,6 +213,77 @@ func TestProvideConcurrencyServiceStartupSlotCleanupSwitch(t *testing.T) {
 	cache = &trackingConcurrencyCache{}
 	ProvideConcurrencyService(cache, nil, cfg)
 	require.Empty(t, cache.cleanupPrefix, "skipped automatically during hot reload via supervisor env")
+}
+
+type slowCleanupConcurrencyCache struct {
+	stubConcurrencyCacheForTest
+	delay time.Duration
+}
+
+func (c *slowCleanupConcurrencyCache) CleanupStaleProcessSlots(_ context.Context, _ string) error {
+	if c.delay > 0 {
+		time.Sleep(c.delay)
+	}
+	return c.cleanupErr
+}
+
+type serviceTestSlogCapture struct {
+	mu      *sync.Mutex
+	records *[]slog.Record
+}
+
+func (h *serviceTestSlogCapture) Enabled(context.Context, slog.Level) bool { return true }
+func (h *serviceTestSlogCapture) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	*h.records = append(*h.records, r.Clone())
+	h.mu.Unlock()
+	return nil
+}
+func (h *serviceTestSlogCapture) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *serviceTestSlogCapture) WithGroup(string) slog.Handler      { return h }
+
+func TestProvideConcurrencyService_LogsSlowStartupSlotCleanup(t *testing.T) {
+	t.Setenv(SkipStartupSlotCleanupEnv, "")
+	prevThreshold := startupSlotCleanupLogThreshold
+	startupSlotCleanupLogThreshold = 15 * time.Millisecond
+	t.Cleanup(func() {
+		startupSlotCleanupLogThreshold = prevThreshold
+	})
+
+	mu := &sync.Mutex{}
+	var records []slog.Record
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(&serviceTestSlogCapture{mu: mu, records: &records}))
+	t.Cleanup(func() {
+		slog.SetDefault(prevLogger)
+	})
+
+	cfg := &config.Config{}
+	ProvideConcurrencyService(&slowCleanupConcurrencyCache{delay: 30 * time.Millisecond}, nil, cfg)
+
+	mu.Lock()
+	defer mu.Unlock()
+	var found bool
+	var hasDuration bool
+	for _, r := range records {
+		if r.Message == "concurrency service startup slot cleanup completed" {
+			found = r.Level == slog.LevelInfo
+			r.Attrs(func(a slog.Attr) bool {
+				if a.Key == "duration_ms" {
+					hasDuration = true
+				}
+				return true
+			})
+		}
+	}
+	require.True(t, found, "expected INFO milestone log for slow startup cleanup")
+	require.True(t, hasDuration, "expected duration_ms attr on milestone log")
+
+	records = nil
+	ProvideConcurrencyService(&slowCleanupConcurrencyCache{delay: 0}, nil, cfg)
+	for _, r := range records {
+		require.NotEqual(t, "concurrency service startup slot cleanup completed", r.Message, "fast cleanup should not emit slow milestone log")
+	}
 }
 
 func TestAcquireAccountSlot_Success(t *testing.T) {

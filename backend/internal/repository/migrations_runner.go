@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/migrations"
@@ -49,7 +51,13 @@ CREATE TABLE IF NOT EXISTS atlas_schema_revisions (
 // 在多实例部署场景下，该锁确保同一时间只有一个实例执行迁移。
 // 任何稳定的 int64 值都可以，只要不与同一数据库中的其他锁冲突即可。
 const migrationsAdvisoryLockID int64 = 694208311321144027
-const migrationsLockRetryInterval = 500 * time.Millisecond
+const (
+	migrationsLockRetryInterval      = 500 * time.Millisecond
+	migrationsLockLogInitialDelay    = 2 * time.Second
+	migrationsLockLogRepeatInterval  = 5 * time.Second
+	migrationHeartbeatInitialDelay   = 5 * time.Second
+	migrationHeartbeatRepeatInterval = 10 * time.Second
+)
 const nonTransactionalMigrationSuffix = "_notx.sql"
 const paymentOrdersOutTradeNoUniqueMigration = "120_enforce_payment_orders_out_trade_no_unique_notx.sql"
 const paymentOrdersOutTradeNoUniqueIndex = "paymentorder_out_trade_no_unique"
@@ -120,19 +128,45 @@ func ApplyMigrations(ctx context.Context, db *sql.DB) error {
 	return applyMigrationsFS(ctx, db, migrations.FS)
 }
 
+type pendingMigration struct {
+	name     string
+	content  string
+	checksum string
+	nonTx    bool
+}
+
+func loadAppliedMigrations(ctx context.Context, db migrationConnection) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, "SELECT filename, checksum FROM schema_migrations")
+	if err != nil {
+		return nil, fmt.Errorf("load applied migrations: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	applied := make(map[string]string)
+	for rows.Next() {
+		var filename string
+		var checksum sql.NullString
+		if err := rows.Scan(&filename, &checksum); err != nil {
+			return nil, fmt.Errorf("scan applied migration: %w", err)
+		}
+		applied[filename] = checksum.String
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate applied migrations: %w", err)
+	}
+	return applied, nil
+}
+
 // applyMigrationsFS 是迁移执行的核心实现。
 // 它从指定的文件系统读取 SQL 迁移文件并按顺序应用。
 //
 // 迁移执行流程：
 //  1. 获取 PostgreSQL Advisory Lock，防止多实例并发迁移
 //  2. 确保 schema_migrations 表存在
-//  3. 按文件名排序读取所有 .sql 文件
-//  4. 对于每个迁移文件：
-//     - 计算文件内容的 SHA256 校验和
-//     - 检查该迁移是否已应用（通过 filename 查询）
-//     - 如果已应用，验证校验和是否匹配
-//     - 如果未应用，在事务中执行迁移并记录
-//  5. 释放 Advisory Lock
+//  3. 一次性加载已应用迁移到内存 map
+//  4. 按文件名排序读取并校验所有 .sql 文件，筛选出待执行迁移
+//  5. 按顺序执行待执行迁移（默认事务，*_notx.sql 非事务）并记录
+//  6. 释放 Advisory Lock
 //
 // 参数：
 //   - ctx: 上下文
@@ -145,10 +179,14 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 
 	// 获取分布式锁，确保多实例部署时只有一个实例执行迁移。
 	// 这是 PostgreSQL 特有的 Advisory Lock 机制。
+	connStart := time.Now()
 	lockConn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migrations lock connection: %w", err)
 	}
+	slog.Info("database connection established",
+		"duration_ms", time.Since(connStart).Milliseconds(),
+	)
 	defer func() { _ = lockConn.Close() }()
 	if err := pgAdvisoryLock(ctx, lockConn); err != nil {
 		return err
@@ -173,6 +211,12 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 		return err
 	}
 
+	scanStart := time.Now()
+	appliedMigrations, err := loadAppliedMigrations(ctx, lockConn)
+	if err != nil {
+		return err
+	}
+
 	// 获取所有 .sql 迁移文件并按文件名排序。
 	// 命名规范：使用零填充数字前缀（如 001_init.sql, 002_add_users.sql）。
 	files, err := fs.Glob(fsys, "*.sql")
@@ -181,6 +225,8 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	}
 	sort.Strings(files) // 确保按文件名顺序执行迁移
 
+	pending := make([]pendingMigration, 0)
+	alreadyApplied := 0
 	for _, name := range files {
 		// 读取迁移文件内容
 		contentBytes, err := fs.ReadFile(fsys, name)
@@ -198,14 +244,13 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 		sum := sha256.Sum256([]byte(content))
 		checksum := hex.EncodeToString(sum[:])
 
-		// 检查该迁移是否已经应用
-		var existing string
-		rowErr := lockConn.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations WHERE filename = $1", name).Scan(&existing)
-		if rowErr == nil {
+		// 从内存 map 查表比对，避免 N+1 串行往返查询。
+		if existing, exists := appliedMigrations[name]; exists {
 			// 迁移已应用，验证校验和是否匹配
 			if existing != checksum {
 				// 兼容特定历史误改场景（仅白名单规则），其余仍保持严格不可变约束。
 				if isMigrationChecksumCompatible(name, existing, checksum) {
+					alreadyApplied++
 					continue
 				}
 				// 校验和不匹配意味着迁移文件在应用后被修改，这是危险的。
@@ -220,69 +265,196 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 					name, existing, checksum, name, name,
 				)
 			}
+			alreadyApplied++
 			continue // 迁移已应用且校验和匹配，跳过
-		}
-		if !errors.Is(rowErr, sql.ErrNoRows) {
-			return fmt.Errorf("check migration %s: %w", name, rowErr)
 		}
 
 		nonTx, err := validateMigrationExecutionMode(name, content)
 		if err != nil {
 			return fmt.Errorf("validate migration %s: %w", name, err)
 		}
+		pending = append(pending, pendingMigration{
+			name:     name,
+			content:  content,
+			checksum: checksum,
+			nonTx:    nonTx,
+		})
+	}
 
-		if nonTx {
-			if err := prepareNonTransactionalMigration(ctx, lockConn, name); err != nil {
-				return fmt.Errorf("prepare migration %s: %w", name, err)
-			}
+	slog.Info("database migrations scan completed",
+		"total_files", len(files),
+		"already_applied", alreadyApplied,
+		"pending", len(pending),
+		"scan_duration_ms", time.Since(scanStart).Milliseconds(),
+	)
 
-			// *_notx.sql：用于 CREATE/DROP INDEX CONCURRENTLY 场景，必须非事务执行。
-			// 逐条语句执行，避免将多条 CONCURRENTLY 语句放入同一个隐式事务块。
-			statements := splitSQLStatements(content)
-			for i, stmt := range statements {
-				trimmed := strings.TrimSpace(stmt)
-				if trimmed == "" {
-					continue
-				}
-				if stripSQLLineComment(trimmed) == "" {
-					continue
-				}
-				if _, err := lockConn.ExecContext(ctx, trimmed); err != nil {
-					return fmt.Errorf("apply migration %s (non-tx statement %d): %w", name, i+1, err)
-				}
-			}
-			if _, err := lockConn.ExecContext(ctx, "INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)", name, checksum); err != nil {
-				return fmt.Errorf("record migration %s (non-tx): %w", name, err)
-			}
-			continue
+	for idx, m := range pending {
+		step := fmt.Sprintf("%d/%d", idx+1, len(pending))
+		if err := applyPendingMigration(
+			ctx,
+			lockConn,
+			m,
+			step,
+			migrationHeartbeatInitialDelay,
+			migrationHeartbeatRepeatInterval,
+		); err != nil {
+			return err
 		}
-
-		// 默认迁移在事务中执行，确保原子性：要么完全成功，要么完全回滚。
-		tx, err := lockConn.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("begin migration %s: %w", name, err)
-		}
-
-		// 执行迁移 SQL
-		if _, err := tx.ExecContext(ctx, content); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("apply migration %s: %w", name, err)
-		}
-
-		// 记录迁移已完成，保存文件名和校验和
-		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)", name, checksum); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("record migration %s: %w", name, err)
-		}
-
-		// 提交事务
-		if err := tx.Commit(); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("commit migration %s: %w", name, err)
-		}
+		appliedMigrations[m.name] = m.checksum
 	}
 
 	return nil
+}
+
+func applyPendingMigration(
+	ctx context.Context,
+	lockConn migrationConnection,
+	m pendingMigration,
+	step string,
+	heartbeatInitialDelay time.Duration,
+	heartbeatRepeatInterval time.Duration,
+) error {
+	mode := "tx"
+	if m.nonTx {
+		mode = "notx"
+	}
+
+	slog.Info("applying database migration",
+		"filename", m.name,
+		"mode", mode,
+		"step", step,
+	)
+
+	migrationStart := time.Now()
+	stopHeartbeat := startMigrationHeartbeat(ctx, m.name, mode, step, heartbeatInitialDelay, heartbeatRepeatInterval)
+	defer stopHeartbeat()
+
+	if m.nonTx {
+		if err := prepareNonTransactionalMigration(ctx, lockConn, m.name); err != nil {
+			return fmt.Errorf("prepare migration %s: %w", m.name, err)
+		}
+
+		// *_notx.sql：用于 CREATE/DROP INDEX CONCURRENTLY 场景，必须非事务执行。
+		// 逐条语句执行，避免将多条 CONCURRENTLY 语句放入同一个隐式事务块。
+		statements := splitSQLStatements(m.content)
+		for i, stmt := range statements {
+			trimmed := strings.TrimSpace(stmt)
+			if trimmed == "" {
+				continue
+			}
+			if stripSQLLineComment(trimmed) == "" {
+				continue
+			}
+			if _, err := lockConn.ExecContext(ctx, trimmed); err != nil {
+				return fmt.Errorf("apply migration %s (non-tx statement %d): %w", m.name, i+1, err)
+			}
+		}
+		if _, err := lockConn.ExecContext(ctx, "INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)", m.name, m.checksum); err != nil {
+			return fmt.Errorf("record migration %s (non-tx): %w", m.name, err)
+		}
+		slog.Info("database migration applied",
+			"filename", m.name,
+			"mode", mode,
+			"step", step,
+			"duration_ms", time.Since(migrationStart).Milliseconds(),
+		)
+		return nil
+	}
+
+	// 默认迁移在事务中执行，确保原子性：要么完全成功，要么完全回滚。
+	tx, err := lockConn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration %s: %w", m.name, err)
+	}
+
+	// 执行迁移 SQL
+	if _, err := tx.ExecContext(ctx, m.content); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("apply migration %s: %w", m.name, err)
+	}
+
+	// 记录迁移已完成，保存文件名和校验和
+	if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)", m.name, m.checksum); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("record migration %s: %w", m.name, err)
+	}
+
+	// 提交事务
+	if err := tx.Commit(); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("commit migration %s: %w", m.name, err)
+	}
+
+	slog.Info("database migration applied",
+		"filename", m.name,
+		"mode", mode,
+		"step", step,
+		"duration_ms", time.Since(migrationStart).Milliseconds(),
+	)
+	return nil
+}
+
+func startMigrationHeartbeat(
+	ctx context.Context,
+	filename string,
+	mode string,
+	step string,
+	initialDelay time.Duration,
+	repeatInterval time.Duration,
+) func() {
+	if initialDelay <= 0 {
+		initialDelay = migrationHeartbeatInitialDelay
+	}
+	if repeatInterval <= 0 {
+		repeatInterval = migrationHeartbeatRepeatInterval
+	}
+
+	start := time.Now()
+	hbCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		initialTimer := time.NewTimer(initialDelay)
+		defer initialTimer.Stop()
+
+		select {
+		case <-hbCtx.Done():
+			return
+		case <-initialTimer.C:
+			slog.Info("database migration still running",
+				"filename", filename,
+				"mode", mode,
+				"step", step,
+				"elapsed_ms", time.Since(start).Milliseconds(),
+			)
+		}
+
+		ticker := time.NewTicker(repeatInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case <-ticker.C:
+				slog.Info("database migration still running",
+					"filename", filename,
+					"mode", mode,
+					"step", step,
+					"elapsed_ms", time.Since(start).Milliseconds(),
+				)
+			}
+		}
+	}()
+
+	var stopOnce sync.Once
+	return func() {
+		stopOnce.Do(func() {
+			cancel()
+			<-done
+		})
+	}
 }
 
 type migrationConnection interface {
@@ -575,8 +747,38 @@ type advisoryLockConnection interface {
 }
 
 func pgAdvisoryLock(ctx context.Context, db advisoryLockConnection) error {
-	ticker := time.NewTicker(migrationsLockRetryInterval)
+	return pgAdvisoryLockWithOptions(
+		ctx,
+		db,
+		migrationsLockRetryInterval,
+		migrationsLockLogInitialDelay,
+		migrationsLockLogRepeatInterval,
+	)
+}
+
+func pgAdvisoryLockWithOptions(
+	ctx context.Context,
+	db advisoryLockConnection,
+	retryInterval time.Duration,
+	logInitialDelay time.Duration,
+	logRepeatInterval time.Duration,
+) error {
+	if retryInterval <= 0 {
+		retryInterval = migrationsLockRetryInterval
+	}
+	if logInitialDelay <= 0 {
+		logInitialDelay = migrationsLockLogInitialDelay
+	}
+	if logRepeatInterval <= 0 {
+		logRepeatInterval = migrationsLockLogRepeatInterval
+	}
+
+	ticker := time.NewTicker(retryInterval)
 	defer ticker.Stop()
+
+	start := time.Now()
+	nextLogAt := start.Add(logInitialDelay)
+	loggedWait := false
 
 	for {
 		var locked bool
@@ -584,7 +786,21 @@ func pgAdvisoryLock(ctx context.Context, db advisoryLockConnection) error {
 			return fmt.Errorf("acquire migrations lock: %w", err)
 		}
 		if locked {
+			if loggedWait {
+				slog.Info("database migrations advisory lock acquired",
+					"lock_id", migrationsAdvisoryLockID,
+					"waited_ms", time.Since(start).Milliseconds(),
+				)
+			}
 			return nil
+		}
+		if now := time.Now(); !now.Before(nextLogAt) {
+			slog.Info("waiting for database migrations advisory lock",
+				"lock_id", migrationsAdvisoryLockID,
+				"waited_ms", now.Sub(start).Milliseconds(),
+			)
+			loggedWait = true
+			nextLogAt = now.Add(logRepeatInterval)
 		}
 		select {
 		case <-ctx.Done():

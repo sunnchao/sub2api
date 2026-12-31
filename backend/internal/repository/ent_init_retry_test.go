@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
@@ -119,4 +120,41 @@ func TestInitializeDatabaseWithRetryAllowsIdempotentMigrationRetry(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, 2, attempts)
 	require.True(t, applied["001_init.sql"])
+}
+
+func TestSanitizeDatabaseLogHost(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain host", in: "db.internal", want: "db.internal"},
+		{name: "whitespace trimmed", in: "  db.internal  ", want: "db.internal"},
+		{name: "strips userinfo", in: "user:secret@db.internal", want: "db.internal"},
+		{name: "strips url userinfo", in: "postgres://user:secret@db.internal:5432", want: "db.internal:5432"},
+		{name: "empty host", in: "", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, sanitizeDatabaseLogHost(tt.in))
+		})
+	}
+}
+
+func TestLibPQNewConnectorAcceptsDSNWithConnectTimeout(t *testing.T) {
+	cfg := &config.Config{
+		Database: config.DatabaseConfig{
+			Host:    "127.0.0.1",
+			Port:    5432,
+			User:    "postgres",
+			DBName:  "sub2api",
+			SSLMode: "disable",
+		},
+	}
+	dsn := cfg.Database.DSNWithTimezone("Asia/Shanghai")
+	require.Contains(t, dsn, "connect_timeout=10")
+	require.NotContains(t, dsn, "binary_parameters")
+	connector, err := pq.NewConnector(dsn)
+	require.NoError(t, err)
+	require.NotNil(t, connector)
 }

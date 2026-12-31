@@ -1868,6 +1868,96 @@ func TestDatabaseDSNWithTimezone_WithPassword(t *testing.T) {
 	}
 }
 
+func TestDatabaseDSNWithTimezone_ConnectTimeout(t *testing.T) {
+	t.Run("default connect_timeout without password", func(t *testing.T) {
+		d := &DatabaseConfig{
+			Host:    "localhost",
+			Port:    5432,
+			User:    "u",
+			DBName:  "db",
+			SSLMode: "disable",
+		}
+		got := d.DSNWithTimezone("UTC")
+		if !strings.Contains(got, "connect_timeout=10") {
+			t.Fatalf("DSNWithTimezone should append default connect_timeout=10: %q", got)
+		}
+		if strings.Contains(got, "password=") {
+			t.Fatalf("DSNWithTimezone should omit password when empty: %q", got)
+		}
+		if strings.Contains(got, "binary_parameters") {
+			t.Fatalf("DSNWithTimezone must not enable binary_parameters: %q", got)
+		}
+	})
+
+	t.Run("default connect_timeout with password", func(t *testing.T) {
+		d := &DatabaseConfig{
+			Host:     "localhost",
+			Port:     5432,
+			User:     "u",
+			Password: "p",
+			DBName:   "db",
+			SSLMode:  "prefer",
+		}
+		got := d.DSNWithTimezone("Asia/Shanghai")
+		if !strings.Contains(got, "password=p") {
+			t.Fatalf("DSNWithTimezone should include password: %q", got)
+		}
+		if !strings.Contains(got, "connect_timeout=10") {
+			t.Fatalf("DSNWithTimezone should append default connect_timeout=10: %q", got)
+		}
+		if strings.Contains(got, "binary_parameters") {
+			t.Fatalf("DSNWithTimezone must not enable binary_parameters: %q", got)
+		}
+	})
+
+	t.Run("explicit positive connect_timeout", func(t *testing.T) {
+		d := &DatabaseConfig{
+			Host:                  "localhost",
+			Port:                  5432,
+			User:                  "u",
+			DBName:                "db",
+			SSLMode:               "disable",
+			ConnectTimeoutSeconds: 25,
+		}
+		got := d.DSNWithTimezone("UTC")
+		if !strings.Contains(got, "connect_timeout=25") {
+			t.Fatalf("DSNWithTimezone should use configured connect_timeout=25: %q", got)
+		}
+	})
+
+	t.Run("negative connect_timeout falls back to default", func(t *testing.T) {
+		d := &DatabaseConfig{
+			Host:                  "localhost",
+			Port:                  5432,
+			User:                  "u",
+			DBName:                "db",
+			SSLMode:               "disable",
+			ConnectTimeoutSeconds: -5,
+		}
+		got := d.DSNWithTimezone("UTC")
+		if !strings.Contains(got, "connect_timeout=10") {
+			t.Fatalf("DSNWithTimezone should fall back to connect_timeout=10: %q", got)
+		}
+	})
+
+	t.Run("existing connect_timeout is not duplicated", func(t *testing.T) {
+		d := &DatabaseConfig{
+			Host:    "localhost",
+			Port:    5432,
+			User:    "u",
+			DBName:  "db",
+			SSLMode: "disable connect_timeout=5",
+		}
+		got := d.DSNWithTimezone("UTC")
+		if strings.Count(got, "connect_timeout=") != 1 {
+			t.Fatalf("DSNWithTimezone should not duplicate connect_timeout: %q", got)
+		}
+		if !strings.Contains(got, "connect_timeout=5") {
+			t.Fatalf("DSNWithTimezone should preserve existing connect_timeout=5: %q", got)
+		}
+	})
+}
+
 func TestValidateAbsoluteHTTPURLMissingHost(t *testing.T) {
 	if err := ValidateAbsoluteHTTPURL("https://"); err == nil {
 		t.Fatalf("ValidateAbsoluteHTTPURL should reject missing host")
@@ -2080,6 +2170,11 @@ func TestValidateConfigErrors(t *testing.T) {
 			name:    "database max lifetime",
 			mutate:  func(c *Config) { c.Database.ConnMaxLifetimeMinutes = -1 },
 			wantErr: "database.conn_max_lifetime_minutes",
+		},
+		{
+			name:    "database connect timeout negative",
+			mutate:  func(c *Config) { c.Database.ConnectTimeoutSeconds = -1 },
+			wantErr: "database.connect_timeout_seconds",
 		},
 		{
 			name:    "database idle exceeds open",

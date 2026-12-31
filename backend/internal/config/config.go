@@ -1685,6 +1685,8 @@ func (s *ServerConfig) Address() string {
 	return fmt.Sprintf("%s:%d", s.Host, s.Port)
 }
 
+const defaultDatabaseConnectTimeoutSeconds = 10
+
 // DatabaseConfig 数据库连接配置
 // 性能优化：新增连接池参数，避免频繁创建/销毁连接
 type DatabaseConfig struct {
@@ -1694,6 +1696,8 @@ type DatabaseConfig struct {
 	Password string `mapstructure:"password"`
 	DBName   string `mapstructure:"dbname"`
 	SSLMode  string `mapstructure:"sslmode"`
+	// ConnectTimeoutSeconds: 建立数据库连接超时（秒），默认 10 秒，防止网络黑洞导致启动静默死等
+	ConnectTimeoutSeconds int `mapstructure:"connect_timeout_seconds"`
 	// 连接池配置（性能优化：可配置化连接池参数）
 	// MaxOpenConns: 最大打开连接数，控制数据库连接上限，防止资源耗尽
 	MaxOpenConns int `mapstructure:"max_open_conns"`
@@ -1726,22 +1730,35 @@ func (d *DatabaseConfig) DSN() string {
 	)
 }
 
+func (d *DatabaseConfig) effectiveConnectTimeoutSeconds() int {
+	if d != nil && d.ConnectTimeoutSeconds > 0 {
+		return d.ConnectTimeoutSeconds
+	}
+	return defaultDatabaseConnectTimeoutSeconds
+}
+
 // DSNWithTimezone returns DSN with timezone setting
 func (d *DatabaseConfig) DSNWithTimezone(tz string) string {
 	if tz == "" {
 		tz = "Asia/Shanghai"
 	}
+	var dsn string
 	// 当密码为空时不包含 password 参数，避免 libpq 解析错误
 	if d.Password == "" {
-		return fmt.Sprintf(
+		dsn = fmt.Sprintf(
 			"host=%s port=%d user=%s dbname=%s sslmode=%s TimeZone=%s",
 			d.Host, d.Port, d.User, d.DBName, d.SSLMode, tz,
 		)
+	} else {
+		dsn = fmt.Sprintf(
+			"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
+			d.Host, d.Port, d.User, d.Password, d.DBName, d.SSLMode, tz,
+		)
 	}
-	return fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
-		d.Host, d.Port, d.User, d.Password, d.DBName, d.SSLMode, tz,
-	)
+	if !strings.Contains(dsn, "connect_timeout=") {
+		dsn += fmt.Sprintf(" connect_timeout=%d", d.effectiveConnectTimeoutSeconds())
+	}
+	return dsn
 }
 
 // RedisConfig Redis 连接配置
@@ -2416,6 +2433,7 @@ func setDefaults() {
 	viper.SetDefault("database.password", "postgres")
 	viper.SetDefault("database.dbname", "sub2api")
 	viper.SetDefault("database.sslmode", "prefer")
+	viper.SetDefault("database.connect_timeout_seconds", defaultDatabaseConnectTimeoutSeconds)
 	viper.SetDefault("database.max_open_conns", 256)
 	viper.SetDefault("database.max_idle_conns", 128)
 	viper.SetDefault("database.conn_max_lifetime_minutes", 30)
@@ -3384,6 +3402,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Database.ConnMaxIdleTimeMinutes < 0 {
 		return fmt.Errorf("database.conn_max_idle_time_minutes must be non-negative")
+	}
+	if c.Database.ConnectTimeoutSeconds < 0 {
+		return fmt.Errorf("database.connect_timeout_seconds must be non-negative")
 	}
 	if c.Redis.DialTimeoutSeconds <= 0 {
 		return fmt.Errorf("redis.dial_timeout_seconds must be positive")

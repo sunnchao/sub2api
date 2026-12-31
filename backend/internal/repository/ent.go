@@ -102,6 +102,7 @@ func isTransientDatabaseInitializationError(err error) bool {
 //   - *sql.DB: 底层的 SQL 数据库连接，可用于直接执行原生 SQL
 //   - error: 初始化过程中的错误
 func InitEnt(cfg *config.Config) (*ent.Client, *sql.DB, error) {
+	initStart := time.Now()
 	// 优先初始化时区设置，确保所有时间操作使用统一的时区。
 	// 这对于跨时区部署和日志时间戳的一致性至关重要。
 	if err := timezone.Init(cfg.Timezone); err != nil {
@@ -130,9 +131,17 @@ func InitEnt(cfg *config.Config) (*ent.Client, *sql.DB, error) {
 	}
 	applyDBPoolSettings(drv.DB(), cfg)
 
+	slog.Info("starting database connection and migrations",
+		"host", sanitizeDatabaseLogHost(cfg.Database.Host),
+		"port", cfg.Database.Port,
+		"dbname", cfg.Database.DBName,
+		"sslmode", cfg.Database.SSLMode,
+	)
+
 	// 确保数据库 schema 已准备就绪。
 	// SQL 迁移文件是 schema 的权威来源（source of truth）。
 	// 这种方式比 Ent 的自动迁移更可控，支持复杂的迁移场景。
+	migrationStart := time.Now()
 	migrationCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	if err := initializeDatabaseWithRetry(migrationCtx, func(ctx context.Context) error {
@@ -141,6 +150,9 @@ func InitEnt(cfg *config.Config) (*ent.Client, *sql.DB, error) {
 		_ = drv.Close() // 迁移失败时关闭驱动，避免资源泄露
 		return nil, nil, err
 	}
+	slog.Info("database migrations completed",
+		"duration_ms", time.Since(migrationStart).Milliseconds(),
+	)
 
 	// 创建 Ent 客户端，绑定到已配置的数据库驱动。
 	client := ent.NewClient(ent.Driver(drv))
@@ -164,7 +176,18 @@ func InitEnt(cfg *config.Config) (*ent.Client, *sql.DB, error) {
 		return nil, nil, err
 	}
 
+	slog.Info("database initialization completed",
+		"duration_ms", time.Since(initStart).Milliseconds(),
+	)
 	return client, drv.DB(), nil
+}
+
+func sanitizeDatabaseLogHost(host string) string {
+	trimmed := strings.TrimSpace(host)
+	if idx := strings.LastIndex(trimmed, "@"); idx >= 0 {
+		trimmed = trimmed[idx+1:]
+	}
+	return trimmed
 }
 
 // ensureSimpleModeStartup keeps admin concurrency setup independent of group seeding.

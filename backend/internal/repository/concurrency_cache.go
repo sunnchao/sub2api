@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -1147,7 +1149,9 @@ func (c *concurrencyCache) CleanupStaleProcessSlots(ctx context.Context, activeR
 	if activeRequestPrefix == "" {
 		return nil
 	}
-	if err := c.sweepLegacyWaitKeysOnce(ctx); err != nil {
+	start := time.Now()
+	legacyDeleted, err := c.sweepLegacyWaitKeysOnce(ctx)
+	if err != nil {
 		return err
 	}
 	now, err := c.redisUnixSeconds(ctx)
@@ -1159,7 +1163,8 @@ func (c *concurrencyCache) CleanupStaleProcessSlots(ctx context.Context, activeR
 	if err != nil {
 		return err
 	}
-	if err := c.cleanupStaleProcessSlotsForIndex(ctx, accountSlotIndex, accountMembers, activeRequestPrefix, now); err != nil {
+	accountRemoved, accountStale, err := c.cleanupStaleProcessSlotsForIndex(ctx, accountSlotIndex, accountMembers, activeRequestPrefix, now)
+	if err != nil {
 		return err
 	}
 
@@ -1167,32 +1172,49 @@ func (c *concurrencyCache) CleanupStaleProcessSlots(ctx context.Context, activeR
 	if err != nil {
 		return err
 	}
-	return c.cleanupStaleProcessSlotsForIndex(ctx, userSlotIndex, userMembers, activeRequestPrefix, now)
+	userRemoved, userStale, err := c.cleanupStaleProcessSlotsForIndex(ctx, userSlotIndex, userMembers, activeRequestPrefix, now)
+	if err != nil {
+		return err
+	}
+
+	if legacyDeleted > 0 || accountRemoved+userRemoved > 0 || accountStale+userStale > 0 {
+		slog.Info("concurrency stale process slots cleaned",
+			"account_candidates", len(accountMembers),
+			"user_candidates", len(userMembers),
+			"removed_slots", accountRemoved+userRemoved,
+			"removed_index_members", accountStale+userStale,
+			"legacy_wait_keys_deleted", legacyDeleted,
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+	}
+	return nil
 }
 
 // sweepLegacyWaitKeysOnce 一次性清扫活跃索引机制上线前遗留的等待计数键。
 // 等待计数在有流量时会不断刷新 TTL、无法自然过期，而索引不认识旧键，
 // 因此这里例外地做一次 SCAN，用 marker 键保证整个 Redis 数据生命周期内只执行一次。
 // 先清扫后写 marker：清扫失败时下次启动会重试；并发实例重复清扫是幂等的。
-func (c *concurrencyCache) sweepLegacyWaitKeysOnce(ctx context.Context) error {
+func (c *concurrencyCache) sweepLegacyWaitKeysOnce(ctx context.Context) (int, error) {
 	exists, err := c.rdb.Exists(ctx, legacyWaitSweepMarkerKey).Result()
 	if err != nil {
-		return fmt.Errorf("check legacy wait sweep marker: %w", err)
+		return 0, fmt.Errorf("check legacy wait sweep marker: %w", err)
 	}
 	if exists > 0 {
-		return nil
+		return 0, nil
 	}
+	deletedCount := 0
 	for _, pattern := range []string{accountWaitKeyPrefix + "*", waitQueueKeyPrefix + "*"} {
 		var cursor uint64
 		for {
 			keys, next, err := c.rdb.Scan(ctx, cursor, pattern, 200).Result()
 			if err != nil {
-				return fmt.Errorf("scan legacy wait keys %s: %w", pattern, err)
+				return deletedCount, fmt.Errorf("scan legacy wait keys %s: %w", pattern, err)
 			}
 			if len(keys) > 0 {
 				if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
-					return fmt.Errorf("delete legacy wait keys: %w", err)
+					return deletedCount, fmt.Errorf("delete legacy wait keys: %w", err)
 				}
+				deletedCount += len(keys)
 			}
 			cursor = next
 			if cursor == 0 {
@@ -1201,9 +1223,9 @@ func (c *concurrencyCache) sweepLegacyWaitKeysOnce(ctx context.Context) error {
 		}
 	}
 	if err := c.rdb.Set(ctx, legacyWaitSweepMarkerKey, "1", 0).Err(); err != nil {
-		return fmt.Errorf("set legacy wait sweep marker: %w", err)
+		return deletedCount, fmt.Errorf("set legacy wait sweep marker: %w", err)
 	}
-	return nil
+	return deletedCount, nil
 }
 
 // allIndexMembers 返回索引中全部 member（含 score 已过期的）。
@@ -1225,9 +1247,10 @@ func (c *concurrencyCache) cleanupStaleProcessSlotsForIndex(
 	members []string,
 	activeRequestPrefix string,
 	now int64,
-) error {
+) (int64, int, error) {
 	staleMembers := make([]string, 0)
 	refreshed := make([]redis.Z, 0)
+	var totalRemoved int64
 	for _, member := range members {
 		id, err := strconv.ParseInt(member, 10, 64)
 		if err != nil || id <= 0 {
@@ -1235,13 +1258,14 @@ func (c *concurrencyCache) cleanupStaleProcessSlotsForIndex(
 			continue
 		}
 
-		_, remaining, err := runScriptInt64Pair(ctx, c.rdb, startupCleanupSlotScript, []string{spec.slotKey(id)}, activeRequestPrefix, c.slotTTLSeconds)
+		removed, remaining, err := runScriptInt64Pair(ctx, c.rdb, startupCleanupSlotScript, []string{spec.slotKey(id)}, activeRequestPrefix, c.slotTTLSeconds)
 		if err != nil {
-			return fmt.Errorf("cleanup stale process slots %s: %w", spec.slotKey(id), err)
+			return totalRemoved, len(staleMembers), fmt.Errorf("cleanup stale process slots %s: %w", spec.slotKey(id), err)
 		}
+		totalRemoved += removed
 		// 等待计数属于已死进程，直接删除；剩余槽位（当前进程前缀）决定索引 member 去留。
 		if err := c.rdb.Del(ctx, spec.waitKey(id)).Err(); err != nil {
-			return fmt.Errorf("delete stale wait key %s: %w", spec.waitKey(id), err)
+			return totalRemoved, len(staleMembers), fmt.Errorf("delete stale wait key %s: %w", spec.waitKey(id), err)
 		}
 		if remaining > 0 {
 			refreshed = append(refreshed, redis.Z{
@@ -1258,5 +1282,5 @@ func (c *concurrencyCache) cleanupStaleProcessSlotsForIndex(
 		}
 	}
 	c.removeActiveIndexMembers(ctx, spec.indexKey, staleMembers)
-	return nil
+	return totalRemoved, len(staleMembers), nil
 }

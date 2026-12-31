@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"os"
 	"time"
 
@@ -537,14 +538,21 @@ func ProvideDeferredService(accountRepo AccountRepository, timingWheel *TimingWh
 // spawning a replacement worker while the retiring worker still serves live requests.
 const SkipStartupSlotCleanupEnv = "SUB2API_SKIP_STARTUP_SLOT_CLEANUP"
 
+var startupSlotCleanupLogThreshold = 500 * time.Millisecond
+
 // ProvideConcurrencyService creates ConcurrencyService and starts slot cleanup worker.
 func ProvideConcurrencyService(cache ConcurrencyCache, accountRepo AccountRepository, cfg *config.Config) *ConcurrencyService {
 	svc := NewConcurrencyService(cache)
 	skipCleanup := (cfg != nil && cfg.Gateway.Scheduling.SkipStartupSlotCleanup) ||
 		os.Getenv(SkipStartupSlotCleanupEnv) == "1"
 	if !skipCleanup {
+		cleanupStart := time.Now()
 		if err := svc.CleanupStaleProcessSlots(context.Background()); err != nil {
 			logger.LegacyPrintf("service.concurrency", "Warning: startup cleanup stale process slots failed: %v", err)
+		} else if cleanupDuration := time.Since(cleanupStart); cleanupDuration >= startupSlotCleanupLogThreshold {
+			slog.Info("concurrency service startup slot cleanup completed",
+				"duration_ms", cleanupDuration.Milliseconds(),
+			)
 		}
 	}
 	if cfg != nil {
@@ -879,6 +887,7 @@ func ProvideOpsIngressRejectAggregator(opsRepo OpsRepository, opsService *OpsSer
 
 // ProvideSettingService wires SettingService with group reader and proxy repo.
 func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config) *SettingService {
+	start := time.Now()
 	svc := NewSettingService(settingRepo, cfg)
 	svc.scopedAdminKeyRepo = scopedKeys
 	svc.SetDefaultSubscriptionGroupReader(groupRepo)
@@ -895,6 +904,9 @@ func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo Sett
 	if err := svc.MigrateGrokDefaultTextModel(context.Background()); err != nil {
 		logger.LegacyPrintf("service.setting", "Warning: migrate Grok default text model failed: %v", err)
 	}
+	slog.Info("setting service startup checks completed",
+		"duration_ms", time.Since(start).Milliseconds(),
+	)
 	antigravity.SetUserAgentVersionResolver(svc.GetAntigravityUserAgentVersion)
 	// enforceCodexIdentityHeaders 是所有 Codex 出站路径共用的纯函数收口点，拿不到 ctx，
 	// 故注入无参解析器；解析器内部自带 60s TTL 缓存，热路径不触库。
