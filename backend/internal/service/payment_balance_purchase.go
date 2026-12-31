@@ -206,6 +206,7 @@ func (s *PaymentService) createSubscriptionOrderWithBalance(
 		slog.Warn("invalidate subscription cache after balance purchase failed", "order_id", order.ID, "error", err)
 	}
 	s.invalidateRefundBalanceCache(ctx, order.UserID)
+	s.invalidateTimedOpenAfterPayment(order)
 	s.dispatchPaymentFulfillmentNotification(order, "SUBSCRIPTION_SUCCESS")
 
 	return &CreateOrderResponse{

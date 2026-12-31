@@ -252,6 +252,7 @@ type UserTimedOpenItem struct {
 	AlreadyPermanent    bool                          `json:"already_permanent"`
 	Eligible            bool                          `json:"eligible"`
 	IneligibleReason    string                        `json:"ineligible_reason,omitempty"`
+	EligibilityChecks   []TimedOpenEligibilityCheck   `json:"eligibility_checks,omitempty"`
 	CurrentWindowEndsAt *time.Time                    `json:"current_window_ends_at"`
 	NextWindowStartsAt  *time.Time                    `json:"next_window_starts_at"`
 	NextWindowEndsAt    *time.Time                    `json:"next_window_ends_at"`
@@ -300,6 +301,27 @@ func (m *MarketingService) ListUserTimedOpenCampaigns(ctx context.Context, userI
 	}
 
 	nowUTC := time.Now().UTC()
+	groupNameCache := make(map[int64]string)
+	resolveGroupNames := func(groupIDs []int64) []string {
+		if len(groupIDs) == 0 {
+			return nil
+		}
+		names := make([]string, 0, len(groupIDs))
+		for _, gid := range groupIDs {
+			if name, ok := groupNameCache[gid]; ok {
+				names = append(names, name)
+				continue
+			}
+			label := fmt.Sprintf("#%d", gid)
+			if g, err := m.keys.groupRepo.GetByIDLite(ctx, gid); err == nil && g != nil && strings.TrimSpace(g.Name) != "" {
+				label = strings.TrimSpace(g.Name)
+			}
+			groupNameCache[gid] = label
+			names = append(names, label)
+		}
+		return names
+	}
+
 	out := make([]UserTimedOpenItem, 0, len(snap.campaigns))
 	for _, comp := range snap.campaigns {
 		// Show campaigns inside [StartsAt - preview_ahead_hours, EndsAt).
@@ -307,15 +329,25 @@ func (m *MarketingService) ListUserTimedOpenCampaigns(ctx context.Context, userI
 		if nowUTC.Before(previewStart) || !nowUTC.Before(comp.Spec.EndsAt.UTC()) {
 			continue
 		}
+		// Blacklisted users do not see the campaign card in user-facing lists.
+		if _, blocked := comp.Blacklist[user.ID]; blocked {
+			continue
+		}
 		group, gErr := m.keys.groupRepo.GetByIDLite(ctx, comp.Spec.GroupID)
 		if gErr != nil || group == nil || !group.IsActive() {
 			continue
 		}
-		eligible, reason := m.timedOpen.matchAudience(ctx, user, comp, nowUTC, readBalance)
-		info := buildGroupTimedOpenInfo(comp, nowUTC, !permSet[group.ID])
+		groupNameCache[group.ID] = group.Name
+
+		eval := m.timedOpen.evaluateAudienceDetailed(ctx, user, comp, nowUTC, readBalance, resolveGroupNames)
+		if eval.Blacklisted {
+			continue
+		}
+		alreadyPermanent := permSet[group.ID]
+		info := buildGroupTimedOpenInfo(comp, nowUTC, !alreadyPermanent)
 		inCampaign := !nowUTC.Before(comp.Spec.StartsAt.UTC()) && nowUTC.Before(comp.Spec.EndsAt.UTC())
-		canBind := false
-		if eligible && inCampaign {
+		canBind := alreadyPermanent
+		if !canBind && eval.Eligible && inCampaign {
 			if comp.Spec.PrebindAllowed() || info.Status == TimedOpenStatusOpen {
 				canBind = true
 			}
@@ -376,9 +408,10 @@ func (m *MarketingService) ListUserTimedOpenCampaigns(ctx context.Context, userI
 			EndsAt:              comp.Spec.EndsAt,
 			AllowPrebind:        comp.Spec.PrebindAllowed(),
 			CanBindNow:          canBind,
-			AlreadyPermanent:    permSet[group.ID],
-			Eligible:            eligible,
-			IneligibleReason:    reason,
+			AlreadyPermanent:    alreadyPermanent,
+			Eligible:            eval.Eligible,
+			IneligibleReason:    eval.IneligibleReason,
+			EligibilityChecks:   eval.Checks,
 			CurrentWindowEndsAt: info.CurrentWindowEndsAt,
 			NextWindowStartsAt:  info.NextWindowStartsAt,
 			NextWindowEndsAt:    info.NextWindowEndsAt,

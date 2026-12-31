@@ -171,4 +171,90 @@ describe('TimedOpenBanner', () => {
       vi.useRealTimers()
     }
   })
+
+  it('shows all dynamic failed checks in banner and prioritizes already_permanent over !eligible', async () => {
+    i18n.global.locale.value = 'zh'
+    listMock.mockResolvedValue([
+      {
+        campaign_id: 21,
+        name: 'Filtered Multi Fail',
+        group_id: 11,
+        group_name: 'VIP Gold',
+        group_platform: 'openai',
+        rate_multiplier: 1,
+        timezone: 'Asia/Shanghai',
+        visibility_mode: 'advance_preview',
+        blind_box: false,
+        status: 'open',
+        starts_at: '2026-12-31T00:00:00Z',
+        ends_at: '2027-01-07T00:00:00Z',
+        allow_prebind: true,
+        can_bind_now: false,
+        already_permanent: false,
+        eligible: false,
+        ineligible_reason: 'require_real_payment',
+        eligibility_checks: [
+          { code: 'min_account_age_days', passed: true, required_days: 7, current_days: 15 },
+          { code: 'require_real_payment', passed: false },
+          { code: 'min_balance', passed: false, required_amount: 900000, current_amount: 99141.57 }
+        ],
+        current_window_ends_at: new Date(Date.now() + 3600_000).toISOString(),
+        next_window_starts_at: null,
+        next_window_ends_at: null,
+        today_windows: [],
+        bound_key_ids: [],
+        bound_key_names: []
+      },
+      {
+        campaign_id: 22,
+        name: 'Permanent User Card',
+        group_id: 12,
+        group_name: 'VIP Permanent',
+        group_platform: 'anthropic',
+        rate_multiplier: 1,
+        timezone: 'Asia/Shanghai',
+        visibility_mode: 'advance_preview',
+        blind_box: false,
+        status: 'open',
+        starts_at: '2026-12-31T00:00:00Z',
+        ends_at: '2027-01-07T00:00:00Z',
+        allow_prebind: true,
+        can_bind_now: true,
+        already_permanent: true,
+        eligible: false,
+        ineligible_reason: 'min_balance',
+        eligibility_checks: [
+          { code: 'min_balance', passed: false, required_amount: 900000, current_amount: 10 }
+        ],
+        current_window_ends_at: new Date(Date.now() + 3600_000).toISOString(),
+        next_window_starts_at: null,
+        next_window_ends_at: null,
+        today_windows: [],
+        bound_key_ids: [1],
+        bound_key_names: ['Main Key']
+      }
+    ])
+
+    const wrapper = mount(TimedOpenBanner, {
+      global: {
+        plugins: [i18n],
+        stubs: { RouterLink: RouterLinkStub }
+      }
+    })
+    await flushPromises()
+
+    const articles = wrapper.findAll('article')
+    expect(articles).toHaveLength(2)
+
+    // First card renders both failed dynamic reasons without short-circuiting.
+    const failItems = articles[0].findAll('[data-test="timed-open-banner-ineligible-item"]')
+    expect(failItems).toHaveLength(2)
+    expect(failItems[0].text()).toContain('需至少完成过一次真实外部支付')
+    expect(failItems[1].text()).toContain('最低余额需保持在 $900,000 以上（当前 $99,141.57）')
+
+    // Second card prioritizes already_permanent + manage bind CTA, with no ineligible warning.
+    expect(articles[1].get('[data-test="timed-open-banner-permanent"]').text()).toBe('已有永久权限')
+    expect(articles[1].get('[data-test="timed-open-banner-bind-cta"]').text()).toBe('管理绑定')
+    expect(articles[1].find('[data-test="timed-open-banner-ineligible"]').exists()).toBe(false)
+  })
 })

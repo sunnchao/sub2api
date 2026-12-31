@@ -108,6 +108,13 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 			expires_at timestamptz NOT NULL,
 			deleted_at timestamptz
 		);
+		CREATE TABLE user_subscription_groups (
+			id bigserial PRIMARY KEY,
+			subscription_id bigint NOT NULL,
+			group_id bigint NOT NULL,
+			sort_order integer DEFAULT 0,
+			created_at timestamptz DEFAULT now()
+		);
 		CREATE TABLE usage_logs (
 			id bigserial PRIMARY KEY,
 			request_id text,
@@ -150,14 +157,23 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 		INSERT INTO users(id, total_recharged, signup_source) VALUES
 			(1, 0, 'email'),
 			(2, 50, 'linuxdo'),
-			(3, 100, 'email');
-		INSERT INTO payment_orders(id, user_id, status, completed_at) VALUES (1, 2, 'COMPLETED', now());
+			(3, 100, 'email'),
+			(4, 0, 'email'),
+			(5, 0, 'email');
+		INSERT INTO payment_orders(id, user_id, order_type, payment_type, status, completed_at) VALUES
+			(1, 2, 'balance', 'alipay', 'COMPLETED', now()),
+			(2, 4, 'subscription', 'alipay', 'COMPLETED', now()),
+			(3, 5, 'subscription', 'balance', 'COMPLETED', now());
 		INSERT INTO groups(id, name, platform, subscription_type, is_exclusive, status) VALUES
 			(10, 'VIP Standard', 'openai', 'standard', true, 'active'),
 			(11, 'Pro Subscription', 'anthropic', 'subscription', true, 'active'),
-			(12, 'Public Group', 'openai', 'standard', false, 'active');
-		INSERT INTO user_subscriptions(user_id, group_id, status, expires_at) VALUES
-			(3, 11, 'active', now() + interval '30 days');
+			(12, 'Public Group', 'openai', 'standard', false, 'active'),
+			(13, 'Secondary Shared Sub', 'openai', 'subscription', true, 'active');
+		INSERT INTO user_subscriptions(id, user_id, group_id, status, expires_at) VALUES
+			(101, 3, 11, 'active', now() + interval '30 days');
+		INSERT INTO user_subscription_groups(subscription_id, group_id, sort_order) VALUES
+			(101, 11, 0),
+			(101, 13, 1);
 	`)
 
 	// Replay migrations 274..279 TWICE (verifying idempotency and _notx single statement).
@@ -346,10 +362,37 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 	})
 	// User 1 has no real payment.
 	require.Equal(t, TimedOpenDecisionDenied, dbCache.EvaluateAccess(ctx, &User{ID: 1}, 10, now, nil).Decision)
-	// User 2 has real payment (order 1) and NO active subscription -> allowed!
+	// User 2 has real balance payment (order 1) and NO active subscription -> allowed!
 	require.Equal(t, TimedOpenDecisionAllowed, dbCache.EvaluateAccess(ctx, &User{ID: 2}, 10, now, nil).Decision)
 	// User 3 has active subscription -> denied by no_active filter.
 	require.Equal(t, TimedOpenDecisionDenied, dbCache.EvaluateAccess(ctx, &User{ID: 3}, 10, now, nil).Decision)
+	// User 4 has real external subscription payment (order 2, NOT in marketing_first_payments) -> allowed!
+	var user4InFirstPay bool
+	require.NoError(t, db.QueryRow(`SELECT EXISTS(SELECT 1 FROM marketing_first_payments WHERE user_id = 4)`).Scan(&user4InFirstPay))
+	require.False(t, user4InFirstPay, "marketing_first_payments must remain balance-only for token benefit packs")
+	require.Equal(t, TimedOpenDecisionAllowed, dbCache.EvaluateAccess(ctx, &User{ID: 4}, 10, now, nil).Decision)
+	// User 5 paid subscription with account balance -> NOT external payment -> denied!
+	require.Equal(t, TimedOpenDecisionDenied, dbCache.EvaluateAccess(ctx, &User{ID: 5}, 10, now, nil).Decision)
+
+	// Multi-group shared subscription: user 3's subscription primary group is 11, secondary shared group is 13.
+	dbCache.ReplaceSnapshotForTest(map[int64]TimedOpenCampaignSpec{
+		901: {
+			Name:     "SharedSubRequired",
+			GroupID:  10,
+			StartsAt: now.Add(-time.Hour),
+			EndsAt:   now.Add(time.Hour),
+			Timezone: "Asia/Shanghai",
+			Audience: TimedOpenAudienceRule{
+				Mode:                 TimedOpenAudienceModeFiltered,
+				SubscriptionFilter:   TimedOpenSubscriptionFilterHasActive,
+				SubscriptionGroupIDs: []int64{13},
+			},
+		},
+	}, []TimedOpenWindowDTO{
+		{ID: 9002, CampaignID: 901, GroupID: 10, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Minute), Status: TimedOpenWindowStatusScheduled},
+	})
+	require.Equal(t, TimedOpenDecisionAllowed, dbCache.EvaluateAccess(ctx, &User{ID: 3}, 10, now, nil).Decision)
+	require.Equal(t, TimedOpenDecisionDenied, dbCache.EvaluateAccess(ctx, &User{ID: 2}, 10, now, nil).Decision)
 
 	// Reload on no-pubsub cache succeeds directly from PostgreSQL (Case 9 fallback).
 	require.NoError(t, dbCache.Reload(ctx))

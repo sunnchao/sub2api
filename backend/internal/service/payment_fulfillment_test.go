@@ -770,6 +770,58 @@ func TestAlreadyProcessedRecoversStaleRechargingLease(t *testing.T) {
 	require.Equal(t, OrderStatusCompleted, reloaded.Status)
 }
 
+func TestPaymentFulfillmentInvalidatesTimedOpenRealPaymentCache(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	client := newPaymentConfigServiceTestClient(t)
+	ensurePaymentAuditOrderActionUniqueIndex(t, ctx, client)
+
+	order := createPaymentFulfillmentSubscriptionOrder(
+		t,
+		ctx,
+		client,
+		OrderStatusRecharging,
+		time.Now().Add(-paymentFulfillmentLeaseDuration-time.Minute),
+	)
+	_, err := client.PaymentAuditLog.Create().
+		SetOrderID(strconv.FormatInt(order.ID, 10)).
+		SetAction("SUBSCRIPTION_ASSIGNED").
+		SetDetail(`{"groupID":7,"validityDays":30}`).
+		SetOperator("system").
+		Save(ctx)
+	require.NoError(t, err)
+
+	timedOpenCache := NewTimedOpenRuntimeCache(nil, nil)
+	timedOpenCache.realPayCache.Store(order.UserID, timedOpenBoolCacheEntry{
+		value:     false,
+		expiresAt: now.Add(5 * time.Minute),
+	})
+	timedOpenCache.subCache.Store(timedOpenSubCacheKey{userID: order.UserID, campaignID: 1}, timedOpenBoolCacheEntry{
+		value:     false,
+		expiresAt: now.Add(15 * time.Second),
+	})
+
+	groupRepo := &subscriptionGroupRepoStub{
+		group: &Group{ID: 7, Status: payment.EntityStatusActive, SubscriptionType: SubscriptionTypeSubscription},
+	}
+	svc := &PaymentService{
+		entClient:       client,
+		groupRepo:       groupRepo,
+		subscriptionSvc: NewSubscriptionService(groupRepo, userSubRepoNoop{}, nil, nil, nil),
+		Marketing:       &MarketingService{timedOpen: timedOpenCache},
+	}
+
+	require.NoError(t, svc.alreadyProcessed(ctx, order))
+	reloaded, err := client.PaymentOrder.Get(ctx, order.ID)
+	require.NoError(t, err)
+	require.Equal(t, OrderStatusCompleted, reloaded.Status)
+
+	_, stillRealPayCached := timedOpenCache.realPayCache.Load(order.UserID)
+	require.False(t, stillRealPayCached, "realPayCache must be evicted after external payment completion")
+	_, stillSubCached := timedOpenCache.subCache.Load(timedOpenSubCacheKey{userID: order.UserID, campaignID: 1})
+	require.False(t, stillSubCached, "subCache must be evicted after subscription fulfillment")
+}
+
 func TestFulfillmentLeaseVersionRejectsStaleWorker(t *testing.T) {
 	ctx := context.Background()
 	client := newPaymentConfigServiceTestClient(t)

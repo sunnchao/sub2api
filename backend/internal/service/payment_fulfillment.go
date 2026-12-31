@@ -477,10 +477,12 @@ func (s *PaymentService) markCompleted(ctx context.Context, o *dbent.PaymentOrde
 	if updated == 0 {
 		current, getErr := s.entClient.PaymentOrder.Get(ctx, o.ID)
 		if getErr == nil && current.Status == OrderStatusCompleted {
+			s.invalidateTimedOpenAfterPayment(o)
 			return nil
 		}
 		return infraerrors.Conflict("CONFLICT", "fulfillment lease was lost before completion")
 	}
+	s.invalidateTimedOpenAfterPayment(o)
 	if !s.hasAuditLog(ctx, o.ID, auditAction) {
 		s.writeAuditLog(ctx, o.ID, auditAction, "system", map[string]any{
 			"rechargeCode":   o.RechargeCode,
@@ -490,6 +492,18 @@ func (s *PaymentService) markCompleted(ctx context.Context, o *dbent.PaymentOrde
 		s.dispatchPaymentFulfillmentNotification(o, auditAction)
 	}
 	return nil
+}
+
+func (s *PaymentService) invalidateTimedOpenAfterPayment(o *dbent.PaymentOrder) {
+	if s == nil || s.Marketing == nil || s.Marketing.timedOpen == nil || o == nil || o.UserID <= 0 {
+		return
+	}
+	if o.PaymentType != payment.TypeBalance {
+		s.Marketing.timedOpen.InvalidateRealPaymentCache(o.UserID)
+	}
+	if o.OrderType == payment.OrderTypeSubscription {
+		s.Marketing.timedOpen.InvalidateUserSubscriptionCache(o.UserID)
+	}
 }
 
 func (s *PaymentService) dispatchPaymentFulfillmentNotification(o *dbent.PaymentOrder, auditAction string) {

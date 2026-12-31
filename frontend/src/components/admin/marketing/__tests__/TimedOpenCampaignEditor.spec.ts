@@ -224,4 +224,110 @@ describe('TimedOpenCampaignEditor', () => {
     const payload = editMock.mock.calls[0][1] as { timed_open: { random_rule: { step_minutes: number } } }
     expect(payload.timed_open.random_rule.step_minutes).toBe(15)
   })
+
+  it('links audience controls with mode & subscription_filter and provides multi-select for all 8 signup sources plus legacy custom values', async () => {
+    editMock.mockResolvedValue({})
+    const wrapper = mount(TimedOpenCampaignEditor, {
+      props: {
+        groups,
+        initialRow: {
+          id: 55,
+          version: 1,
+          spec: {
+            name: 'Filtered Audience Campaign',
+            group_id: 11,
+            starts_at: '2026-12-31T00:00:00Z',
+            ends_at: '2027-01-07T00:00:00Z',
+            timezone: 'Asia/Shanghai',
+            visibility_mode: 'advance_preview',
+            allow_prebind: true,
+            preview_ahead_hours: 24,
+            schedule_mode: 'manual',
+            manual_rule: { default_windows: [{ start: '10:00', end: '12:00' }] },
+            random_rule: {
+              allowed_start: '09:00',
+              allowed_end: '22:00',
+              segments_min: 1,
+              segments_max: 2,
+              duration_min_minutes: 60,
+              duration_max_minutes: 120,
+              total_daily_minutes_cap: 240,
+              min_gap_minutes: 30,
+              step_minutes: 60,
+              active_weekdays: [1, 2, 3, 4, 5],
+              generate_ahead_days: 7
+            },
+            audience: {
+              mode: 'all',
+              include_restricted_public_users: false,
+              min_account_age_days: 0,
+              min_total_recharged: 0,
+              require_real_payment: false,
+              min_balance: 0,
+              allowed_signup_sources: ['email', 'legacy_custom'],
+              subscription_filter: 'any'
+            }
+          }
+        }
+      },
+      global: { plugins: [i18n] }
+    })
+
+    // In mode='all': include_restricted is visible, require_real_payment & filtered controls are hidden.
+    expect(wrapper.find('[data-test="timed-open-include-restricted"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="timed-open-require-real-payment"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="timed-open-filtered-section"]').exists()).toBe(false)
+
+    // Switch to mode='whitelist': include_restricted is hidden and whitelist bypass hint is displayed.
+    await wrapper.get('[data-test="timed-open-audience-mode"]').setValue('whitelist')
+    expect(wrapper.find('[data-test="timed-open-include-restricted"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="timed-open-whitelist-bypass-hint"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="timed-open-require-real-payment"]').exists()).toBe(false)
+
+    // Switch to mode='filtered': require_real_payment, all 8 signup sources + legacy custom chip appear.
+    await wrapper.get('[data-test="timed-open-audience-mode"]').setValue('filtered')
+    expect(wrapper.find('[data-test="timed-open-include-restricted"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="timed-open-require-real-payment"]').exists()).toBe(true)
+
+    for (const src of ['email', 'linuxdo', 'wechat', 'oidc', 'github', 'google', 'dingtalk', 'newapi']) {
+      expect(wrapper.find(`[data-test="timed-open-signup-source-${src}"]`).exists()).toBe(true)
+    }
+    const legacyChip = wrapper.get('[data-test="timed-open-signup-source-legacy-legacy_custom"]')
+    expect(legacyChip.attributes('aria-pressed')).toBe('true')
+    // Uncheck legacy custom value and toggle linuxdo on.
+    await legacyChip.trigger('click')
+    expect(legacyChip.attributes('aria-pressed')).toBe('false')
+    await wrapper.get('[data-test="timed-open-signup-source-linuxdo"]').trigger('click')
+
+    // subscription_group_ids is disabled when subscription_filter === 'any', enabled for 'has_active'.
+    const subGroupInput = wrapper.get('[data-test="timed-open-sub-group-ids"]')
+    expect(subGroupInput.attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="timed-open-sub-filter"]').setValue('has_active')
+    expect(subGroupInput.attributes('disabled')).toBeUndefined()
+    await subGroupInput.setValue('12, 14')
+
+    await wrapper.get('[data-test="timed-open-require-real-payment"]').setValue(true)
+    const allInputs = wrapper.findAll('input[required]')
+    await allInputs[allInputs.length - 1].setValue('Update audience filters')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(editMock).toHaveBeenCalledTimes(1)
+    const payload = editMock.mock.calls[0][1] as {
+      timed_open: {
+        audience: {
+          mode: string
+          require_real_payment: boolean
+          allowed_signup_sources?: string[]
+          subscription_filter: string
+          subscription_group_ids?: number[]
+        }
+      }
+    }
+    expect(payload.timed_open.audience.mode).toBe('filtered')
+    expect(payload.timed_open.audience.require_real_payment).toBe(true)
+    expect(payload.timed_open.audience.allowed_signup_sources).toEqual(['email', 'linuxdo'])
+    expect(payload.timed_open.audience.subscription_filter).toBe('has_active')
+    expect(payload.timed_open.audience.subscription_group_ids).toEqual([12, 14])
+  })
 })

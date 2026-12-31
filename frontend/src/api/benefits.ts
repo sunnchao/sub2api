@@ -170,6 +170,28 @@ export interface TimedOpenStatsResponse {
   windows: TimedOpenWindowStatsDTO[]
 }
 
+export type TimedOpenSignupSource =
+  | 'email'
+  | 'linuxdo'
+  | 'wechat'
+  | 'oidc'
+  | 'github'
+  | 'google'
+  | 'dingtalk'
+  | 'newapi'
+
+export interface TimedOpenEligibilityCheck {
+  code: string
+  passed: boolean
+  required_amount?: number
+  current_amount?: number
+  required_days?: number
+  current_days?: number
+  allowed_sources?: string[]
+  current_source?: string
+  subscription_group_names?: string[]
+}
+
 export interface UserTimedOpenItem {
   campaign_id: number
   name: string
@@ -189,6 +211,7 @@ export interface UserTimedOpenItem {
   already_permanent: boolean
   eligible: boolean
   ineligible_reason?: string
+  eligibility_checks?: TimedOpenEligibilityCheck[]
   current_window_ends_at: string | null
   next_window_starts_at: string | null
   next_window_ends_at: string | null

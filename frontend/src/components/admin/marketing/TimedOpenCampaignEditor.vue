@@ -417,69 +417,148 @@
           <span class="block text-xs text-gray-600 dark:text-gray-300">{{
             t('benefit.timedOpen.editor.audienceMode')
           }}</span>
-          <select v-model="form.audience.mode" class="input">
+          <select v-model="form.audience.mode" class="input" data-test="timed-open-audience-mode">
             <option value="all">{{ t('benefit.timedOpen.editor.audienceAll') }}</option>
             <option value="filtered">{{ t('benefit.timedOpen.editor.audienceFiltered') }}</option>
             <option value="whitelist">{{ t('benefit.timedOpen.editor.audienceWhitelist') }}</option>
           </select>
         </label>
-        <label class="flex items-center gap-2 pt-5">
-          <input v-model="form.audience.include_restricted_public_users" type="checkbox" class="rounded" />
+        <label
+          v-if="form.audience.mode !== 'whitelist'"
+          class="flex items-center gap-2 sm:pt-5"
+          data-test="timed-open-include-restricted-wrap"
+        >
+          <input
+            v-model="form.audience.include_restricted_public_users"
+            type="checkbox"
+            class="rounded"
+            data-test="timed-open-include-restricted"
+          />
           <span class="text-xs">{{ t('benefit.timedOpen.editor.includeRestricted') }}</span>
         </label>
-        <label class="flex items-center gap-2 pt-5">
-          <input v-model="form.audience.require_real_payment" type="checkbox" class="rounded" />
-          <span class="text-xs">{{ t('benefit.timedOpen.editor.requireRealPayment') }}</span>
-        </label>
+        <p
+          v-else
+          data-test="timed-open-whitelist-bypass-hint"
+          class="flex items-center rounded-lg border border-sky-200/80 bg-sky-50/70 px-3 py-2 text-xs text-sky-800 sm:col-span-1 lg:col-span-2 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-200"
+        >
+          {{ t('benefit.timedOpen.editor.whitelistBypassHint') }}
+        </p>
       </div>
 
-      <div v-if="form.audience.mode === 'filtered'" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <label class="space-y-1">
-          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-            t('benefit.timedOpen.editor.minAccountAgeDays')
-          }}</span>
-          <input v-model.number="form.audience.min_account_age_days" type="number" min="0" class="input" />
-        </label>
-        <label class="space-y-1">
-          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-            t('benefit.timedOpen.editor.minTotalRecharged')
-          }}</span>
-          <input
-            v-model.number="form.audience.min_total_recharged"
-            type="number"
-            min="0"
-            step="0.01"
-            class="input"
-          />
-        </label>
-        <label class="space-y-1">
-          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-            t('benefit.timedOpen.editor.minBalance')
-          }}</span>
-          <input v-model.number="form.audience.min_balance" type="number" min="0" step="0.01" class="input" />
-        </label>
-        <label class="space-y-1">
-          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-            t('benefit.timedOpen.editor.allowedSignupSources')
-          }}</span>
-          <input v-model="signupSourcesText" class="input" placeholder="email, linuxdo" />
-        </label>
-        <label class="space-y-1">
-          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-            t('benefit.timedOpen.editor.subscriptionFilter')
-          }}</span>
-          <select v-model="form.audience.subscription_filter" class="input">
-            <option value="any">{{ t('benefit.timedOpen.editor.subAny') }}</option>
-            <option value="has_active">{{ t('benefit.timedOpen.editor.subHasActive') }}</option>
-            <option value="no_active">{{ t('benefit.timedOpen.editor.subNoActive') }}</option>
-          </select>
-        </label>
-        <label class="space-y-1">
-          <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-            t('benefit.timedOpen.editor.subGroupIDs')
-          }}</span>
-          <input v-model="subGroupIdsText" class="input" placeholder="1, 2" />
-        </label>
+      <div
+        v-if="form.audience.mode === 'filtered'"
+        data-test="timed-open-filtered-section"
+        class="space-y-4 rounded-lg border border-gray-100 bg-gray-50/60 p-3.5 dark:border-dark-700 dark:bg-dark-800/40"
+      >
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.minAccountAgeDays')
+            }}</span>
+            <input v-model.number="form.audience.min_account_age_days" type="number" min="0" class="input" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.minTotalRecharged')
+            }}</span>
+            <input
+              v-model.number="form.audience.min_total_recharged"
+              type="number"
+              min="0"
+              step="0.01"
+              class="input"
+            />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.minBalance')
+            }}</span>
+            <input v-model.number="form.audience.min_balance" type="number" min="0" step="0.01" class="input" />
+          </label>
+          <label class="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <input
+              v-model="form.audience.require_real_payment"
+              type="checkbox"
+              class="rounded"
+              data-test="timed-open-require-real-payment"
+            />
+            <span class="text-xs font-medium">{{ t('benefit.timedOpen.editor.requireRealPayment') }}</span>
+          </label>
+          <div class="space-y-1.5 sm:col-span-2 lg:col-span-3">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.allowedSignupSources')
+            }}</span>
+            <div class="flex flex-wrap gap-2" data-test="timed-open-signup-sources">
+              <button
+                v-for="source in TIMED_OPEN_SIGNUP_SOURCES"
+                :key="source"
+                type="button"
+                :data-test="`timed-open-signup-source-${source}`"
+                :aria-pressed="selectedSignupSources.includes(source)"
+                class="rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors"
+                :class="
+                  selectedSignupSources.includes(source)
+                    ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/30 dark:text-primary-300'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700'
+                "
+                @click="toggleSignupSource(source)"
+              >
+                {{ signupSourceLabel(source) }}
+              </button>
+              <button
+                v-for="legacySrc in legacyCustomSignupSources"
+                :key="'legacy-' + legacySrc"
+                type="button"
+                :data-test="`timed-open-signup-source-legacy-${legacySrc}`"
+                :aria-pressed="selectedSignupSources.includes(legacySrc)"
+                class="rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors"
+                :class="
+                  selectedSignupSources.includes(legacySrc)
+                    ? 'border-amber-500 bg-amber-50 text-amber-800 dark:border-amber-400 dark:bg-amber-900/30 dark:text-amber-200'
+                    : 'border-dashed border-gray-300 bg-white text-gray-500 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-400'
+                "
+                @click="toggleSignupSource(legacySrc)"
+              >
+                {{ t('benefit.timedOpen.editor.signupSourceLegacy', { source: legacySrc }) }}
+              </button>
+            </div>
+            <p class="text-[11px] text-gray-500 dark:text-gray-400">
+              {{ t('benefit.timedOpen.editor.allowedSignupSourcesHint') }}
+            </p>
+          </div>
+          <label class="space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.subscriptionFilter')
+            }}</span>
+            <select
+              v-model="form.audience.subscription_filter"
+              class="input"
+              data-test="timed-open-sub-filter"
+            >
+              <option value="any">{{ t('benefit.timedOpen.editor.subAny') }}</option>
+              <option value="has_active">{{ t('benefit.timedOpen.editor.subHasActive') }}</option>
+              <option value="no_active">{{ t('benefit.timedOpen.editor.subNoActive') }}</option>
+            </select>
+          </label>
+          <label class="space-y-1 sm:col-span-1 lg:col-span-2">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.editor.subGroupIDs')
+            }}</span>
+            <input
+              v-model="subGroupIdsText"
+              class="input disabled:cursor-not-allowed disabled:opacity-50"
+              placeholder="1, 2"
+              :disabled="form.audience.subscription_filter === 'any'"
+              data-test="timed-open-sub-group-ids"
+            />
+            <span
+              data-test="timed-open-sub-group-ids-hint"
+              class="block text-[11px] text-gray-500 dark:text-gray-400"
+            >
+              {{ t('benefit.timedOpen.editor.subGroupIDsHint') }}
+            </span>
+          </label>
+        </div>
       </div>
 
       <div class="grid gap-4 sm:grid-cols-2">
@@ -488,6 +567,9 @@
             t('benefit.timedOpen.editor.whitelistIDs')
           }}</span>
           <input v-model="whitelistText" class="input" placeholder="101, 102" />
+          <span class="block text-[11px] text-gray-500 dark:text-gray-400">
+            {{ t('benefit.timedOpen.editor.whitelistIDsHint') }}
+          </span>
         </label>
         <label class="space-y-1">
           <span class="block text-xs text-gray-600 dark:text-gray-300">{{
@@ -524,6 +606,10 @@ import {
   type TimedOpenDayPreview,
   type TimedOpenMaterializedWindow
 } from '@/api/benefits'
+import {
+  formatSignupSourceLabel,
+  TIMED_OPEN_SIGNUP_SOURCES
+} from '@/utils/timedOpenEligibility'
 
 const props = defineProps<{
   groups: Group[]
@@ -535,7 +621,7 @@ const emit = defineEmits<{
   (e: 'cancel'): void
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const app = useAppStore()
 
 const weekdayOptions = ['1', '2', '3', '4', '5', '6', '0']
@@ -678,7 +764,8 @@ const randomFeasibilityWarning = computed(() => {
 const allowPrebind = ref(true)
 const startsLocal = ref('')
 const endsLocal = ref('')
-const signupSourcesText = ref('')
+const selectedSignupSources = ref<string[]>([])
+const legacyCustomSignupSources = ref<string[]>([])
 const subGroupIdsText = ref('')
 const whitelistText = ref('')
 const blacklistText = ref('')
@@ -688,6 +775,19 @@ const saving = ref(false)
 const previewBusy = ref(false)
 const previewError = ref('')
 const previewDays = ref<TimedOpenDayPreview[]>([])
+
+function signupSourceLabel(source: string): string {
+  return formatSignupSourceLabel(source, { t, te })
+}
+
+function toggleSignupSource(source: string) {
+  const idx = selectedSignupSources.value.indexOf(source)
+  if (idx >= 0) {
+    selectedSignupSources.value.splice(idx, 1)
+  } else {
+    selectedSignupSources.value.push(source)
+  }
+}
 
 function hydrateFromProps() {
   const src = props.initialRow?.spec
@@ -706,7 +806,17 @@ function hydrateFromProps() {
   allowPrebind.value = next.allow_prebind !== false
   startsLocal.value = toShanghaiInput(next.starts_at)
   endsLocal.value = toShanghaiInput(next.ends_at)
-  signupSourcesText.value = (next.audience.allowed_signup_sources || []).join(', ')
+  const normalizedSources = Array.from(
+    new Set(
+      (next.audience.allowed_signup_sources || [])
+        .map((s) => (s || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  )
+  selectedSignupSources.value = normalizedSources
+  legacyCustomSignupSources.value = normalizedSources.filter(
+    (s) => !(TIMED_OPEN_SIGNUP_SOURCES as readonly string[]).includes(s)
+  )
   subGroupIdsText.value = (next.audience.subscription_group_ids || []).join(', ')
   whitelistText.value = (next.audience.whitelist_user_ids || []).join(', ')
   blacklistText.value = (next.audience.blacklist_user_ids || []).join(', ')
@@ -767,11 +877,24 @@ function buildPayloadSpec(): TimedOpenCampaignSpec {
   spec.starts_at = fromShanghaiInput(startsLocal.value)
   spec.ends_at = fromShanghaiInput(endsLocal.value)
   spec.allow_prebind = allowPrebind.value
-  spec.audience.allowed_signup_sources = signupSourcesText.value
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean)
-  spec.audience.subscription_group_ids = parseIds(subGroupIdsText.value)
+  if (spec.audience.mode === 'whitelist') {
+    spec.audience.include_restricted_public_users = false
+  }
+  if (spec.audience.mode === 'filtered') {
+    spec.audience.allowed_signup_sources = selectedSignupSources.value.length
+      ? [...selectedSignupSources.value]
+      : undefined
+    spec.audience.subscription_group_ids =
+      spec.audience.subscription_filter === 'any' ? undefined : parseIds(subGroupIdsText.value)
+  } else {
+    spec.audience.min_account_age_days = 0
+    spec.audience.min_total_recharged = 0
+    spec.audience.min_balance = 0
+    spec.audience.require_real_payment = false
+    spec.audience.allowed_signup_sources = undefined
+    spec.audience.subscription_filter = 'any'
+    spec.audience.subscription_group_ids = undefined
+  }
   spec.audience.whitelist_user_ids = parseIds(whitelistText.value)
   spec.audience.blacklist_user_ids = parseIds(blacklistText.value)
   return spec

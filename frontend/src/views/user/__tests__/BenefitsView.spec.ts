@@ -768,4 +768,87 @@ describe('BenefitsView', () => {
     expect(wrapper.get('[data-test="benefits-tab-timed-open-count"]').text()).toBe('1 个活动')
     expect(wrapper.find('[data-test="benefits-tab-timed-open-live"]').exists()).toBe(false)
   })
+
+  it('displays all dynamic eligibility checks without short-circuiting and distinguishes failed vs passed states', async () => {
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([
+      {
+        ...sampleTimedOpenItem,
+        campaign_id: 41,
+        can_bind_now: false,
+        already_permanent: false,
+        eligible: false,
+        ineligible_reason: 'require_real_payment',
+        eligibility_checks: [
+          { code: 'min_account_age_days', passed: true, required_days: 7, current_days: 20 },
+          { code: 'require_real_payment', passed: false },
+          { code: 'min_balance', passed: false, required_amount: 900000, current_amount: 99141.57 }
+        ]
+      }
+    ])
+
+    const wrapper = mountBenefits('timed-open')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="timed-open-ineligible-badge"]').text()).toBe('暂不符合')
+    const panel = wrapper.get('[data-test="timed-open-eligibility-panel"]')
+    const items = panel.findAll('[data-test="timed-open-eligibility-check"]')
+    expect(items).toHaveLength(3)
+    expect(items.map((el) => [el.attributes('data-check-code'), el.attributes('data-check-passed')])).toEqual([
+      ['require_real_payment', 'false'],
+      ['min_balance', 'false'],
+      ['min_account_age_days', 'true']
+    ])
+    expect(items[0].text()).toContain('需至少完成过一次真实外部支付')
+    expect(items[1].text()).toContain('最低余额需保持在 $900,000 以上（当前 $99,141.57）')
+    expect(items[2].text()).toContain('账号需注册满 7 天（当前已注册 20 天）')
+
+    // Switch to English -> dynamic messages and bound label colon switch cleanly.
+    i18n.global.locale.value = 'en'
+    await flushPromises()
+    expect(panel.text()).toContain('Minimum balance of $900,000 required (current: $99,141.57)')
+    expect(wrapper.get('[data-test="timed-open-binding-row"]').text()).toContain('Bound: Prod Key')
+    expect(wrapper.get('[data-test="timed-open-binding-row"]').text()).not.toContain('Bound：')
+  })
+
+  it('prioritizes already_permanent over !eligible and falls back to static reason when checks are absent', async () => {
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([
+      {
+        ...sampleTimedOpenItem,
+        campaign_id: 51,
+        name: 'Permanent Overrides Ineligible',
+        already_permanent: true,
+        can_bind_now: true,
+        eligible: false,
+        ineligible_reason: 'min_balance',
+        eligibility_checks: [
+          { code: 'min_balance', passed: false, required_amount: 900000, current_amount: 10 }
+        ]
+      },
+      {
+        ...sampleTimedOpenItem,
+        campaign_id: 52,
+        name: 'Legacy Ineligible Fallback',
+        already_permanent: false,
+        can_bind_now: false,
+        eligible: false,
+        ineligible_reason: 'min_balance'
+      }
+    ])
+
+    const wrapper = mountBenefits('timed-open')
+    await flushPromises()
+
+    const cards = wrapper.findAll('[data-test="timed-open-card"]')
+    expect(cards).toHaveLength(2)
+
+    // Card 1: already_permanent wins -> blue pill shown, no red ineligible badge or checklist.
+    expect(cards[0].get('[data-test="timed-open-already-permanent"]').text()).toBe('已有永久权限')
+    expect(cards[0].find('[data-test="timed-open-ineligible-badge"]').exists()).toBe(false)
+    expect(cards[0].find('[data-test="timed-open-eligibility-panel"]').exists()).toBe(false)
+    expect(cards[0].get('[data-test="timed-open-bind-cta"]').exists()).toBe(true)
+
+    // Card 2: static fallback works cleanly when eligibility_checks is absent.
+    expect(cards[1].get('[data-test="timed-open-ineligible-badge"]').text()).toBe('暂不符合')
+    expect(cards[1].get('[data-test="timed-open-eligibility-panel"]').text()).toContain('未满足最低余额要求')
+  })
 })

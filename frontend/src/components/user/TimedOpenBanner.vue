@@ -19,7 +19,7 @@
 
     <div class="grid gap-3 md:grid-cols-2">
       <article
-        v-for="{ item, view } in highlighted"
+        v-for="{ item, view, eligibility } in highlighted"
         :key="item.campaign_id"
         class="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-gray-100 bg-gray-50/70 p-3 dark:border-dark-700 dark:bg-dark-800/60"
       >
@@ -76,10 +76,48 @@
             {{ t('benefit.timedOpen.noWindowToday') }}
           </p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <template v-if="item.already_permanent">
+            <span
+              data-test="timed-open-banner-permanent"
+              class="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
+            >
+              {{ t('benefit.timedOpen.alreadyPermanent') }}
+            </span>
+            <router-link
+              v-if="item.can_bind_now"
+              :to="{ path: '/keys', query: { timed_open_group: String(item.group_id) } }"
+              data-test="timed-open-banner-bind-cta"
+              class="btn px-3 py-1 text-xs"
+              :class="item.bound_key_names?.length ? 'btn-secondary' : 'btn-primary'"
+            >
+              {{
+                item.bound_key_names?.length
+                  ? t('benefit.timedOpen.manageBind')
+                  : t('benefit.timedOpen.bindNow')
+              }}
+            </router-link>
+          </template>
+          <div
+            v-else-if="!item.eligible"
+            data-test="timed-open-banner-ineligible"
+            class="min-w-0 flex-1 space-y-0.5 text-xs text-amber-700 dark:text-amber-300"
+          >
+            <p
+              v-for="chk in eligibility.failedChecks"
+              :key="chk.code"
+              data-test="timed-open-banner-ineligible-item"
+              :data-check-code="chk.code"
+              class="flex min-w-0 items-start gap-1.5 leading-snug"
+            >
+              <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"></span>
+              <span class="min-w-0 flex-1 break-words tabular-nums">{{ chk.text }}</span>
+            </p>
+          </div>
           <router-link
-            v-if="item.can_bind_now"
+            v-else-if="item.can_bind_now"
             :to="{ path: '/keys', query: { timed_open_group: String(item.group_id) } }"
+            data-test="timed-open-banner-bind-cta"
             class="btn px-3 py-1 text-xs"
             :class="item.bound_key_names?.length ? 'btn-secondary' : 'btn-primary'"
           >
@@ -89,11 +127,17 @@
                 : t('benefit.timedOpen.bindNow')
             }}
           </router-link>
-          <span v-else-if="item.already_permanent" class="text-xs text-gray-500">
-            {{ t('benefit.timedOpen.alreadyPermanent') }}
+          <span
+            v-else-if="view.effectiveStatus === 'prewarm'"
+            class="text-xs text-gray-500 dark:text-gray-400"
+          >
+            {{ t('benefit.timedOpen.prewarmBindHint') }}
           </span>
-          <span v-else-if="!item.eligible" class="text-xs text-amber-700 dark:text-amber-300">
-            {{ reasonLabel(item.ineligible_reason) }}
+          <span
+            v-else-if="!item.allow_prebind"
+            class="text-xs text-gray-500 dark:text-gray-400"
+          >
+            {{ t('benefit.timedOpen.prebindClosedNote') }}
           </span>
         </div>
       </article>
@@ -113,6 +157,7 @@ import {
   type TimedOpenNextOpenInfo,
   type TimedOpenViewState
 } from '@/utils/timedOpen'
+import { resolveTimedOpenEligibilitySummary } from '@/utils/timedOpenEligibility'
 
 const { t, te } = useI18n()
 const items = ref<UserTimedOpenItem[]>([])
@@ -124,10 +169,12 @@ const highlighted = computed(() => {
     prevDay: t('benefit.timedOpen.windowPrevDay'),
     nextDay: t('benefit.timedOpen.windowNextDay')
   }
+  const i18nFns = { t, te }
   return items.value
     .map((item) => ({
       item,
-      view: resolveTimedOpenViewState(item, nowMs.value, labels)
+      view: resolveTimedOpenViewState(item, nowMs.value, labels),
+      eligibility: resolveTimedOpenEligibilitySummary(item, i18nFns)
     }))
     .filter(({ view }) => view.effectiveStatus !== 'ended')
     .slice(0, 4)
@@ -156,13 +203,6 @@ function statusClass(status: TimedOpenEffectiveStatus): string {
   if (status === 'upcoming') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
   if (status === 'prewarm') return 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
   return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
-}
-
-function reasonLabel(reason?: string): string {
-  if (reason && te('benefit.timedOpen.reasons.' + reason)) {
-    return t('benefit.timedOpen.reasons.' + reason)
-  }
-  return t('benefit.timedOpen.reasons.default')
 }
 
 function countdownText(view: TimedOpenViewState): string {

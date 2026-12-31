@@ -2,12 +2,16 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/stretchr/testify/require"
 )
 
@@ -546,4 +550,503 @@ func TestTimedOpenBuildStatusTodayEndedVsUpcoming(t *testing.T) {
 	require.Nil(t, infoBlind.CurrentWindowEndsAt)
 	require.Nil(t, infoBlind.NextWindowStartsAt)
 	require.Nil(t, infoBlind.NextWindowEndsAt)
+}
+
+type timedOpenListGroupRepoStub struct {
+	GroupRepository
+	groups map[int64]*Group
+}
+
+func (s *timedOpenListGroupRepoStub) GetByIDLite(_ context.Context, id int64) (*Group, error) {
+	if g, ok := s.groups[id]; ok {
+		return g, nil
+	}
+	return nil, ErrGroupNotFound
+}
+
+func (s *timedOpenListGroupRepoStub) ListActive(_ context.Context) ([]Group, error) {
+	out := make([]Group, 0, len(s.groups))
+	for _, g := range s.groups {
+		if g != nil && g.IsActive() {
+			out = append(out, *g)
+		}
+	}
+	return out, nil
+}
+
+type timedOpenListAPIKeyRepoStub struct {
+	APIKeyRepository
+	keys []APIKey
+}
+
+func (s *timedOpenListAPIKeyRepoStub) SearchAPIKeys(_ context.Context, _ int64, _ string, _ int) ([]APIKey, error) {
+	return s.keys, nil
+}
+
+type timedOpenListSubRepoStub struct {
+	UserSubscriptionRepository
+	subs []UserSubscription
+}
+
+func (s *timedOpenListSubRepoStub) ListActiveByUserID(_ context.Context, _ int64) ([]UserSubscription, error) {
+	return s.subs, nil
+}
+
+func TestTimedOpenSignupSourceValidation(t *testing.T) {
+	spec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	spec.Audience.Mode = TimedOpenAudienceModeFiltered
+	spec.Audience.AllowedSignupSources = []string{
+		" Email ", "LINUXDO", "email", "WeChat", "oidc", "GitHub", "google", "dingtalk", "NewAPI",
+	}
+	require.NoError(t, spec.Validate())
+	require.Equal(t, []string{
+		"email", "linuxdo", "wechat", "oidc", "github", "google", "dingtalk", "newapi",
+	}, spec.Audience.AllowedSignupSources)
+
+	// Invalid / misspelled source rejected.
+	bad := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	bad.Audience.Mode = TimedOpenAudienceModeFiltered
+	bad.Audience.AllowedSignupSources = []string{"email", "emial"}
+	err := bad.Validate()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "emial")
+}
+
+func TestTimedOpenGatewayHotPathStillShortCircuits(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	mock.ExpectQuery(`SELECT \(\s*EXISTS\(SELECT 1 FROM marketing_first_payments`).
+		WithArgs(int64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+
+	balanceCalls := 0
+	cache := NewTimedOpenRuntimeCache(db, nil)
+	cache.SetBalanceReader(func(_ context.Context, _ int64) (float64, error) {
+		balanceCalls++
+		return 10, nil
+	})
+
+	spec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	spec.Audience = TimedOpenAudienceRule{
+		Mode:               TimedOpenAudienceModeFiltered,
+		RequireRealPayment: true,
+		MinBalance:         900000,
+		SubscriptionFilter: TimedOpenSubscriptionFilterHasActive,
+	}
+	cache.ReplaceSnapshotForTest(map[int64]TimedOpenCampaignSpec{1: spec}, []TimedOpenWindowDTO{
+		{ID: 10, CampaignID: 1, GroupID: 10, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Status: TimedOpenWindowStatusScheduled},
+	})
+
+	// Gateway hot path stops at require_real_payment without invoking balanceReader or subscription SQL.
+	res := cache.EvaluateAccess(context.Background(), &User{ID: 42, Balance: 99141.57}, 10, now, nil)
+	require.Equal(t, TimedOpenDecisionDenied, res.Decision)
+	require.Equal(t, "require_real_payment", res.Reason)
+	require.Zero(t, balanceCalls)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestTimedOpenListUserCampaignsBlacklistHiddenAndFullChecks(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	// Campaign 2 (filtered) triggers both real payment and subscription DB checks without short-circuiting.
+	mock.ExpectQuery(`SELECT \(\s*EXISTS\(SELECT 1 FROM marketing_first_payments`).
+		WithArgs(int64(501)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`SELECT EXISTS\(\s*SELECT 1 FROM user_subscriptions us.*user_subscription_groups usg`).
+		WithArgs(int64(501), "{21,22}").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+
+	cache := NewTimedOpenRuntimeCache(db, nil)
+	cache.SetBalanceReader(func(_ context.Context, _ int64) (float64, error) {
+		return 99141.57, nil
+	})
+
+	// Campaign 1: user 501 is blacklisted -> MUST be completely hidden from user list.
+	blacklistedSpec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	blacklistedSpec.Name = "Hidden Blacklisted Campaign"
+	blacklistedSpec.GroupID = 10
+	blacklistedSpec.Audience = TimedOpenAudienceRule{
+		Mode:             TimedOpenAudienceModeAll,
+		WhitelistUserIDs: []int64{501},
+		BlacklistUserIDs: []int64{501},
+	}
+
+	// Campaign 2: filtered with all rules enabled -> full non-short-circuiting checks.
+	filteredSpec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	filteredSpec.Name = "Full Filtered Campaign"
+	filteredSpec.GroupID = 11
+	filteredSpec.Audience = TimedOpenAudienceRule{
+		Mode:                         TimedOpenAudienceModeFiltered,
+		IncludeRestrictedPublicUsers: false,
+		WhitelistUserIDs:             []int64{999},
+		BlacklistUserIDs:             []int64{888},
+		MinAccountAgeDays:            7,
+		AllowedSignupSources:         []string{"email", "linuxdo"},
+		MinTotalRecharged:            100,
+		RequireRealPayment:           true,
+		MinBalance:                   900000,
+		SubscriptionFilter:           TimedOpenSubscriptionFilterHasActive,
+		SubscriptionGroupIDs:         []int64{21, 22},
+	}
+
+	// Campaign 3: whitelist mode where user 501 is not listed.
+	wlSpec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	wlSpec.Name = "Whitelist Only"
+	wlSpec.GroupID = 12
+	wlSpec.Audience = TimedOpenAudienceRule{
+		Mode:             TimedOpenAudienceModeWhitelist,
+		WhitelistUserIDs: []int64{777, 778},
+	}
+
+	// Campaign 4: filtered mode where user 501 is whitelisted -> bypasses all filters (zero extra DB checks).
+	wlBypassSpec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	wlBypassSpec.Name = "Whitelist Bypass"
+	wlBypassSpec.GroupID = 13
+	wlBypassSpec.Audience = TimedOpenAudienceRule{
+		Mode:               TimedOpenAudienceModeFiltered,
+		WhitelistUserIDs:   []int64{501},
+		RequireRealPayment: true,
+		MinBalance:         999999,
+		SubscriptionFilter: TimedOpenSubscriptionFilterHasActive,
+	}
+
+	// Campaign 5: user 501 has permanent access to group 14 despite failing min_balance -> already_permanent=true, can_bind_now=true.
+	permSpec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	permSpec.Name = "Permanent Group Campaign"
+	permSpec.GroupID = 14
+	permSpec.StartsAt = now.Add(2 * time.Hour) // even in prewarm, permanent users can bind
+	permSpec.EndsAt = now.Add(48 * time.Hour)
+	permSpec.PreviewAheadHours = 24
+	permSpec.Audience = TimedOpenAudienceRule{
+		Mode:       TimedOpenAudienceModeFiltered,
+		MinBalance: 900000,
+	}
+
+	cache.ReplaceSnapshotForTest(map[int64]TimedOpenCampaignSpec{
+		1: blacklistedSpec,
+		2: filteredSpec,
+		3: wlSpec,
+		4: wlBypassSpec,
+		5: permSpec,
+	}, []TimedOpenWindowDTO{
+		{ID: 101, CampaignID: 1, GroupID: 10, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Status: TimedOpenWindowStatusScheduled},
+		{ID: 102, CampaignID: 2, GroupID: 11, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Status: TimedOpenWindowStatusScheduled},
+		{ID: 103, CampaignID: 3, GroupID: 12, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Status: TimedOpenWindowStatusScheduled},
+		{ID: 104, CampaignID: 4, GroupID: 13, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Status: TimedOpenWindowStatusScheduled},
+	})
+
+	user := &User{
+		ID:                   501,
+		Status:               StatusActive,
+		RestrictPublicGroups: true,
+		CreatedAt:            now.Add(-50 * time.Hour), // 2 full days
+		SignupSource:         "github",
+		TotalRecharged:       25,
+		Balance:              10,
+		AllowedGroups:        []int64{14}, // permanent access to group 14
+	}
+	groupRepo := &timedOpenListGroupRepoStub{groups: map[int64]*Group{
+		10: {ID: 10, Name: "G10", Platform: PlatformOpenAI, Status: StatusActive, IsExclusive: true, SubscriptionType: SubscriptionTypeStandard, RateMultiplier: 1},
+		11: {ID: 11, Name: "G11", Platform: PlatformOpenAI, Status: StatusActive, IsExclusive: true, SubscriptionType: SubscriptionTypeStandard, RateMultiplier: 1},
+		12: {ID: 12, Name: "G12", Platform: PlatformOpenAI, Status: StatusActive, IsExclusive: true, SubscriptionType: SubscriptionTypeStandard, RateMultiplier: 1},
+		13: {ID: 13, Name: "G13", Platform: PlatformOpenAI, Status: StatusActive, IsExclusive: true, SubscriptionType: SubscriptionTypeStandard, RateMultiplier: 1},
+		14: {ID: 14, Name: "G14", Platform: PlatformOpenAI, Status: StatusActive, IsExclusive: true, SubscriptionType: SubscriptionTypeStandard, RateMultiplier: 1},
+		21: {ID: 21, Name: "分组A", Platform: PlatformAnthropic, Status: StatusActive, IsExclusive: true, SubscriptionType: SubscriptionTypeSubscription},
+		22: {ID: 22, Name: "分组B", Platform: PlatformOpenAI, Status: StatusActive, IsExclusive: true, SubscriptionType: SubscriptionTypeSubscription},
+	}}
+	userRepo := &multiGroupUserRepoStub{users: map[int64]*User{501: user}}
+	apiKeyRepo := &timedOpenListAPIKeyRepoStub{}
+	subRepo := &timedOpenListSubRepoStub{}
+
+	m := &MarketingService{
+		timedOpen: cache,
+		keys: &APIKeyService{
+			userRepo:    userRepo,
+			groupRepo:   groupRepo,
+			apiKeyRepo:  apiKeyRepo,
+			userSubRepo: subRepo,
+			timedOpen:   cache,
+		},
+	}
+
+	items, err := m.ListUserTimedOpenCampaigns(ctx, 501, nil)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	// Blacklisted campaign 1 MUST be absent; remaining 4 campaigns returned in ID order.
+	require.Len(t, items, 4)
+	byID := make(map[int64]UserTimedOpenItem, len(items))
+	for _, it := range items {
+		byID[it.CampaignID] = it
+	}
+	_, hasBlacklisted := byID[1]
+	require.False(t, hasBlacklisted, "blacklisted campaign must be hidden from user list")
+
+	// Blacklisted user is still blocked in ListBindableGroups and EvaluateAccess.
+	bindable := cache.ListBindableGroups(ctx, user, now, nil)
+	_, bindable10 := bindable[10]
+	require.False(t, bindable10)
+	require.Equal(t, "blacklisted", cache.EvaluateAccess(ctx, user, 10, now, nil).Reason)
+
+	// Campaign 2: all 7 checks returned without short-circuiting, with thresholds & current values.
+	c2 := byID[2]
+	require.False(t, c2.Eligible)
+	require.Equal(t, "restricted_public_user", c2.IneligibleReason)
+	require.False(t, c2.CanBindNow)
+	require.Len(t, c2.EligibilityChecks, 7)
+
+	require.Equal(t, "restricted_public_user", c2.EligibilityChecks[0].Code)
+	require.False(t, c2.EligibilityChecks[0].Passed)
+
+	require.Equal(t, "min_account_age_days", c2.EligibilityChecks[1].Code)
+	require.False(t, c2.EligibilityChecks[1].Passed)
+	require.NotNil(t, c2.EligibilityChecks[1].RequiredDays)
+	require.Equal(t, 7, *c2.EligibilityChecks[1].RequiredDays)
+	require.NotNil(t, c2.EligibilityChecks[1].CurrentDays)
+	require.Equal(t, 2, *c2.EligibilityChecks[1].CurrentDays)
+
+	require.Equal(t, "signup_source", c2.EligibilityChecks[2].Code)
+	require.False(t, c2.EligibilityChecks[2].Passed)
+	require.Equal(t, []string{"email", "linuxdo"}, c2.EligibilityChecks[2].AllowedSources)
+	require.Equal(t, "github", c2.EligibilityChecks[2].CurrentSource)
+
+	require.Equal(t, "min_total_recharged", c2.EligibilityChecks[3].Code)
+	require.False(t, c2.EligibilityChecks[3].Passed)
+	require.InDelta(t, 100.0, *c2.EligibilityChecks[3].RequiredAmount, 1e-9)
+	require.InDelta(t, 25.0, *c2.EligibilityChecks[3].CurrentAmount, 1e-9)
+
+	require.Equal(t, "require_real_payment", c2.EligibilityChecks[4].Code)
+	require.False(t, c2.EligibilityChecks[4].Passed)
+
+	require.Equal(t, "min_balance", c2.EligibilityChecks[5].Code)
+	require.False(t, c2.EligibilityChecks[5].Passed)
+	require.InDelta(t, 900000.0, *c2.EligibilityChecks[5].RequiredAmount, 1e-9)
+	require.InDelta(t, 99141.57, *c2.EligibilityChecks[5].CurrentAmount, 1e-9)
+
+	require.Equal(t, "subscription_required", c2.EligibilityChecks[6].Code)
+	require.False(t, c2.EligibilityChecks[6].Passed)
+	require.Equal(t, []string{"分组A", "分组B"}, c2.EligibilityChecks[6].SubscriptionGroupNames)
+
+	// Privacy check: serialized JSON must never leak whitelist/blacklist user IDs (999, 888, 777, 778).
+	rawJSON, marshalErr := json.Marshal(items)
+	require.NoError(t, marshalErr)
+	jsonStr := string(rawJSON)
+	require.NotContains(t, jsonStr, "whitelist_user_ids")
+	require.NotContains(t, jsonStr, "blacklist_user_ids")
+	require.NotContains(t, jsonStr, "777")
+	require.NotContains(t, jsonStr, "888")
+	require.NotContains(t, jsonStr, "999")
+
+	// Campaign 3: whitelist mode not matched.
+	c3 := byID[3]
+	require.False(t, c3.Eligible)
+	require.Equal(t, "not_in_whitelist", c3.IneligibleReason)
+	require.Len(t, c3.EligibilityChecks, 1)
+	require.Equal(t, "not_in_whitelist", c3.EligibilityChecks[0].Code)
+
+	// Campaign 4: whitelist bypasses filtered rules.
+	c4 := byID[4]
+	require.True(t, c4.Eligible)
+	require.Empty(t, c4.IneligibleReason)
+	require.Empty(t, c4.EligibilityChecks)
+	require.True(t, c4.CanBindNow)
+
+	// Campaign 5: permanent access sets already_permanent=true and can_bind_now=true even when ineligible/prewarm.
+	c5 := byID[5]
+	require.True(t, c5.AlreadyPermanent)
+	require.True(t, c5.CanBindNow)
+	require.False(t, c5.Eligible)
+}
+
+func TestTimedOpenMultiGroupSubscriptionAndSubCacheInvalidation(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	cache := NewTimedOpenRuntimeCache(db, nil)
+
+	// First call: multi-group SQL includes user_subscription_groups EXISTS; returns true (cached for 15s).
+	mock.ExpectQuery(`SELECT EXISTS\(\s*SELECT 1 FROM user_subscriptions us.*us\.group_id = ANY\(\$2\).*OR EXISTS \(\s*SELECT 1 FROM user_subscription_groups usg\s*WHERE usg\.subscription_id = us\.id\s*AND usg\.group_id = ANY\(\$2\)`).
+		WithArgs(int64(77), "{21,22}").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+
+	hasSub, err := cache.hasActiveSubscription(ctx, 77, 1, []int64{21, 22}, now)
+	require.NoError(t, err)
+	require.True(t, hasSub)
+
+	// Second call within TTL hits subCache (no new SQL expected).
+	hasSubCached, err := cache.hasActiveSubscription(ctx, 77, 1, []int64{21, 22}, now.Add(5*time.Second))
+	require.NoError(t, err)
+	require.True(t, hasSubCached)
+
+	// Changing groupIDs uses a distinct cache key and queries DB immediately.
+	mock.ExpectQuery(`SELECT EXISTS\(\s*SELECT 1 FROM user_subscriptions us.*user_subscription_groups usg`).
+		WithArgs(int64(77), "{23}").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+
+	hasSubOtherGroup, err := cache.hasActiveSubscription(ctx, 77, 1, []int64{23}, now.Add(5*time.Second))
+	require.NoError(t, err)
+	require.False(t, hasSubOtherGroup)
+
+	// Reload() clears subCache immediately (no stale 15s cache after rule republish).
+	mock.ExpectQuery(`SELECT id, published\s*FROM marketing_campaigns`).
+		WithArgs(CampaignTypeGroupTimedOpen).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "published"}))
+	require.NoError(t, cache.Reload(ctx))
+
+	// Re-querying original groupIDs after Reload() hits DB again instead of returning stale true.
+	mock.ExpectQuery(`SELECT EXISTS\(\s*SELECT 1 FROM user_subscriptions us.*user_subscription_groups usg`).
+		WithArgs(int64(77), "{21,22}").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+
+	hasSubAfterReload, err := cache.hasActiveSubscription(ctx, 77, 1, []int64{21, 22}, now.Add(6*time.Second))
+	require.NoError(t, err)
+	require.False(t, hasSubAfterReload)
+
+	// NotifyChanged() also clears subCache immediately.
+	mock.ExpectQuery(`SELECT id, published\s*FROM marketing_campaigns`).
+		WithArgs(CampaignTypeGroupTimedOpen).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "published"}))
+	cache.NotifyChanged(ctx)
+
+	mock.ExpectQuery(`SELECT EXISTS\(\s*SELECT 1 FROM user_subscriptions us.*user_subscription_groups usg`).
+		WithArgs(int64(77), "{21,22}").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	hasSubAfterNotify, err := cache.hasActiveSubscription(ctx, 77, 1, []int64{21, 22}, now.Add(7*time.Second))
+	require.NoError(t, err)
+	require.True(t, hasSubAfterNotify)
+
+	// Verify has_active vs no_active evaluation using the multi-group check.
+	specNoActive := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	specNoActive.Audience = TimedOpenAudienceRule{
+		Mode:                 TimedOpenAudienceModeFiltered,
+		SubscriptionFilter:   TimedOpenSubscriptionFilterNoActive,
+		SubscriptionGroupIDs: []int64{21, 22},
+	}
+	cache.ReplaceSnapshotForTest(map[int64]TimedOpenCampaignSpec{1: specNoActive}, []TimedOpenWindowDTO{
+		{ID: 1, CampaignID: 1, GroupID: 10, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Status: TimedOpenWindowStatusScheduled},
+	})
+	mock.ExpectQuery(`SELECT EXISTS\(\s*SELECT 1 FROM user_subscriptions us.*user_subscription_groups usg`).
+		WithArgs(int64(77), "{21,22}").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	resNoActive := cache.EvaluateAccess(ctx, &User{ID: 77}, 10, now, nil)
+	require.Equal(t, TimedOpenDecisionDenied, resNoActive.Decision)
+	require.Equal(t, "subscription_excluded", resNoActive.Reason)
+
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestTimedOpenRealPaymentIncludesSubscriptionAndInvalidateCache(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	cache := NewTimedOpenRuntimeCache(db, nil)
+
+	// Nil receiver safety.
+	var nilCache *TimedOpenRuntimeCache
+	nilCache.InvalidateRealPaymentCache(42)
+	nilCache.InvalidateUserSubscriptionCache(42)
+
+	// Query checks both marketing_first_payments AND payment_orders (balance + subscription external paid).
+	realPayPattern := `SELECT \(\s*EXISTS\(SELECT 1 FROM marketing_first_payments WHERE user_id = \$1\)\s*OR EXISTS\(\s*SELECT 1 FROM payment_orders.*order_type IN \('balance', 'subscription'\).*status = 'COMPLETED'.*completed_at IS NOT NULL.*pay_amount > 0.*paid_at IS NOT NULL.*payment_type <> 'balance'.*trim\(payment_trade_no\) <> ''.*trim\(out_trade_no\) <> ''`
+
+	mock.ExpectQuery(realPayPattern).
+		WithArgs(int64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(realPayPattern).
+		WithArgs(int64(99)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+
+	paid42, err := cache.hasRealPayment(ctx, 42, now)
+	require.NoError(t, err)
+	require.False(t, paid42)
+
+	paid99, err := cache.hasRealPayment(ctx, 99, now)
+	require.NoError(t, err)
+	require.False(t, paid99)
+
+	// Within 5m TTL, negative result is served from cache.
+	paid42Cached, err := cache.hasRealPayment(ctx, 42, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.False(t, paid42Cached)
+
+	// InvalidateRealPaymentCache(42) immediately evicts user 42 while leaving user 99 cached.
+	cache.InvalidateRealPaymentCache(42)
+
+	mock.ExpectQuery(realPayPattern).
+		WithArgs(int64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+
+	paid42After, err := cache.hasRealPayment(ctx, 42, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, paid42After)
+
+	// User 99 still served from cache without DB query.
+	paid99StillCached, err := cache.hasRealPayment(ctx, 99, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.False(t, paid99StillCached)
+
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestTimedOpenInvalidateAfterPaymentHelper(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	timedOpenCache := NewTimedOpenRuntimeCache(nil, nil)
+
+	// Nil safety.
+	var nilSvc *PaymentService
+	nilSvc.invalidateTimedOpenAfterPayment(&dbent.PaymentOrder{UserID: 42})
+	(&PaymentService{}).invalidateTimedOpenAfterPayment(&dbent.PaymentOrder{UserID: 42})
+	(&PaymentService{Marketing: &MarketingService{}}).invalidateTimedOpenAfterPayment(&dbent.PaymentOrder{UserID: 42})
+	(&PaymentService{Marketing: &MarketingService{timedOpen: timedOpenCache}}).invalidateTimedOpenAfterPayment(nil)
+
+	svc := &PaymentService{Marketing: &MarketingService{timedOpen: timedOpenCache}}
+
+	// External balance payment invalidates realPayCache immediately.
+	timedOpenCache.realPayCache.Store(int64(42), timedOpenBoolCacheEntry{value: false, expiresAt: now.Add(5 * time.Minute)})
+	svc.invalidateTimedOpenAfterPayment(&dbent.PaymentOrder{
+		UserID:      42,
+		OrderType:   payment.OrderTypeBalance,
+		PaymentType: payment.TypeAlipay,
+	})
+	_, stillCached := timedOpenCache.realPayCache.Load(int64(42))
+	require.False(t, stillCached)
+
+	// External subscription payment invalidates BOTH realPayCache and subCache.
+	timedOpenCache.realPayCache.Store(int64(43), timedOpenBoolCacheEntry{value: false, expiresAt: now.Add(5 * time.Minute)})
+	timedOpenCache.subCache.Store(timedOpenSubCacheKey{userID: 43, campaignID: 1}, timedOpenBoolCacheEntry{value: false, expiresAt: now.Add(15 * time.Second)})
+	svc.invalidateTimedOpenAfterPayment(&dbent.PaymentOrder{
+		UserID:      43,
+		OrderType:   payment.OrderTypeSubscription,
+		PaymentType: payment.TypeStripe,
+	})
+	_, realPay43 := timedOpenCache.realPayCache.Load(int64(43))
+	_, sub43 := timedOpenCache.subCache.Load(timedOpenSubCacheKey{userID: 43, campaignID: 1})
+	require.False(t, realPay43)
+	require.False(t, sub43)
+
+	// Balance-paid subscription must NOT evict realPayCache, but DOES evict subCache.
+	timedOpenCache.realPayCache.Store(int64(44), timedOpenBoolCacheEntry{value: false, expiresAt: now.Add(5 * time.Minute)})
+	timedOpenCache.subCache.Store(timedOpenSubCacheKey{userID: 44, campaignID: 1}, timedOpenBoolCacheEntry{value: false, expiresAt: now.Add(15 * time.Second)})
+	svc.invalidateTimedOpenAfterPayment(&dbent.PaymentOrder{
+		UserID:      44,
+		OrderType:   payment.OrderTypeSubscription,
+		PaymentType: payment.TypeBalance,
+	})
+	_, realPay44 := timedOpenCache.realPayCache.Load(int64(44))
+	_, sub44 := timedOpenCache.subCache.Load(timedOpenSubCacheKey{userID: 44, campaignID: 1})
+	require.True(t, realPay44)
+	require.False(t, sub44)
 }

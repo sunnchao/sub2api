@@ -346,7 +346,7 @@
             :class="timedOpenLoading ? 'opacity-80' : ''"
           >
           <article
-            v-for="{ item, view } in timedOpenCardEntries"
+            v-for="{ item, view, eligibility } in timedOpenCardEntries"
             :key="item.campaign_id"
             data-test="timed-open-card"
             class="card flex min-w-0 flex-col justify-between gap-4 border-t-4 p-5"
@@ -497,7 +497,7 @@
               >
                 <span class="min-w-0 break-words text-gray-600 dark:text-gray-300">
                   <template v-if="item.bound_key_names?.length">
-                    <span class="text-gray-400 dark:text-gray-500">{{ t('benefit.timedOpen.boundShort') }}：</span>
+                    <span class="text-gray-400 dark:text-gray-500">{{ t('benefit.timedOpen.boundShort') }}{{ t('benefit.timedOpen.labelColon') }}</span>
                     <span class="font-medium">{{ item.bound_key_names.join(' / ') }}</span>
                   </template>
                   <span v-else class="text-gray-400 dark:text-gray-500">
@@ -505,16 +505,18 @@
                   </span>
                 </span>
                 <span
-                  v-if="!item.eligible"
-                  class="shrink-0 text-red-600 dark:text-red-400"
-                >
-                  {{ t('benefit.timedOpen.ineligible') }} · {{ timedReasonLabel(item.ineligible_reason) }}
-                </span>
-                <span
-                  v-else-if="item.already_permanent"
+                  v-if="item.already_permanent"
+                  data-test="timed-open-already-permanent"
                   class="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
                 >
                   {{ t('benefit.timedOpen.alreadyPermanent') }}
+                </span>
+                <span
+                  v-else-if="!item.eligible"
+                  data-test="timed-open-ineligible-badge"
+                  class="shrink-0 rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-600 dark:bg-red-950/50 dark:text-red-300"
+                >
+                  {{ t('benefit.timedOpen.ineligible') }}
                 </span>
                 <span
                   v-else-if="!item.can_bind_now && view.effectiveStatus === 'prewarm'"
@@ -528,6 +530,55 @@
                 >
                   {{ t('benefit.timedOpen.prebindClosedNote') }}
                 </span>
+              </div>
+
+              <!-- Structured Eligibility Checklist (only when user is not permanent and does not meet rules) -->
+              <div
+                v-if="!item.already_permanent && !item.eligible"
+                data-test="timed-open-eligibility-panel"
+                class="space-y-1.5 rounded-xl border border-red-200/80 bg-red-50/60 px-3.5 py-2.5 text-xs dark:border-red-900/50 dark:bg-red-950/25"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-medium text-red-800 dark:text-red-200">
+                    {{ t('benefit.timedOpen.eligibility') }}
+                  </span>
+                </div>
+                <ul class="space-y-1">
+                  <li
+                    v-for="chk in eligibility.checks"
+                    :key="chk.code + ':' + chk.passed"
+                    data-test="timed-open-eligibility-check"
+                    :data-check-code="chk.code"
+                    :data-check-passed="String(chk.passed)"
+                    class="flex min-w-0 items-start gap-2 leading-relaxed"
+                  >
+                    <span
+                      class="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
+                      :class="
+                        chk.passed
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                          : 'bg-red-100 text-red-700 dark:bg-red-900/60 dark:text-red-300'
+                      "
+                      :aria-label="
+                        chk.passed
+                          ? t('benefit.timedOpen.checkPassed')
+                          : t('benefit.timedOpen.checkFailed')
+                      "
+                    >
+                      {{ chk.passed ? '✓' : '✕' }}
+                    </span>
+                    <span
+                      class="min-w-0 flex-1 break-words tabular-nums"
+                      :class="
+                        chk.passed
+                          ? 'text-emerald-800/80 dark:text-emerald-300/80'
+                          : 'text-red-700 dark:text-red-300'
+                      "
+                    >
+                      {{ chk.text }}
+                    </span>
+                  </li>
+                </ul>
               </div>
             </div>
 
@@ -836,6 +887,7 @@ import {
   type TimedOpenViewState,
   type TimedOpenWindowState
 } from '@/utils/timedOpen'
+import { resolveTimedOpenEligibilitySummary } from '@/utils/timedOpenEligibility'
 interface Entry {
   id: number
   created_at: string
@@ -930,12 +982,6 @@ function timedWindowStateLabel(state: TimedOpenWindowState): string {
   if (state === 'upcoming') return t('benefit.timedOpen.windowStateUpcoming')
   return t('benefit.timedOpen.windowStateEnded')
 }
-function timedReasonLabel(reason?: string): string {
-  if (reason && te('benefit.timedOpen.reasons.' + reason)) {
-    return t('benefit.timedOpen.reasons.' + reason)
-  }
-  return t('benefit.timedOpen.reasons.default')
-}
 function timedCountdownText(view: TimedOpenViewState): string {
   if (!view.countdownKind || view.countdownMs <= 0) return ''
   const formatted = formatCountdownDuration(view.countdownMs)
@@ -962,9 +1008,11 @@ const timedOpenCardEntries = computed(() => {
     prevDay: t('benefit.timedOpen.windowPrevDay'),
     nextDay: t('benefit.timedOpen.windowNextDay')
   }
+  const i18nFns = { t, te }
   return timedOpenItems.value.map((item) => ({
     item,
-    view: resolveTimedOpenViewState(item, nowMs.value, labels)
+    view: resolveTimedOpenViewState(item, nowMs.value, labels),
+    eligibility: resolveTimedOpenEligibilitySummary(item, i18nFns)
   }))
 })
 const timedOpenLoading = ref(true)

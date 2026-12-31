@@ -193,6 +193,7 @@ func (c *TimedOpenRuntimeCache) NotifyChanged(ctx context.Context) {
 	if c == nil {
 		return
 	}
+	c.clearSubCache()
 	reloadCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := c.Reload(reloadCtx); err != nil {
 		slog.Warn("timed_open.local_reload_failed", "error", err)
@@ -208,7 +209,11 @@ func (c *TimedOpenRuntimeCache) NotifyChanged(ctx context.Context) {
 // Reload fetches all published group_timed_open campaigns and active/nearby
 // materialized windows and swaps the atomic snapshot pointer.
 func (c *TimedOpenRuntimeCache) Reload(ctx context.Context) error {
-	if c == nil || c.db == nil {
+	if c == nil {
+		return nil
+	}
+	if c.db == nil {
+		c.clearSubCache()
 		return nil
 	}
 	c.reloadMu.Lock()
@@ -294,6 +299,7 @@ func (c *TimedOpenRuntimeCache) Reload(ctx context.Context) error {
 		byGroup:   byGroup,
 		windows:   windowsByID,
 	})
+	c.clearSubCache()
 	return nil
 }
 
@@ -340,6 +346,7 @@ func (c *TimedOpenRuntimeCache) ReplaceSnapshotForTest(campaigns map[int64]Timed
 		byGroup:   byGroup,
 		windows:   byWinID,
 	})
+	c.clearSubCache()
 }
 
 func compileTimedOpenCampaign(id int64, spec TimedOpenCampaignSpec) *timedOpenCompiledCampaign {
@@ -647,7 +654,7 @@ func (c *TimedOpenRuntimeCache) matchAudience(ctx context.Context, user *User, c
 	if aud.MinTotalRecharged > 0 && user.TotalRecharged < aud.MinTotalRecharged {
 		return false, "min_total_recharged"
 	}
-	// 5. Optional cached DB check: real external payment (marketing_first_payments, 5m cache).
+	// 5. Optional cached DB check: real external payment (5m cache).
 	if aud.RequireRealPayment {
 		paid, err := c.hasRealPayment(ctx, user.ID, nowUTC)
 		if err != nil {
@@ -694,6 +701,199 @@ func (c *TimedOpenRuntimeCache) matchAudience(ctx context.Context, user *User, c
 	return true, ""
 }
 
+type timedOpenAudienceEvaluation struct {
+	Blacklisted      bool
+	Eligible         bool
+	IneligibleReason string
+	Checks           []TimedOpenEligibilityCheck
+}
+
+type timedOpenGroupNameResolver func(groupIDs []int64) []string
+
+// evaluateAudienceDetailed performs a non-short-circuiting evaluation of all
+// applicable campaign audience rules for end-user display (ListUserTimedOpenCampaigns),
+// keeping the gateway auth hot path (matchAudience) strictly short-circuiting.
+func (c *TimedOpenRuntimeCache) evaluateAudienceDetailed(
+	ctx context.Context,
+	user *User,
+	comp *timedOpenCompiledCampaign,
+	nowUTC time.Time,
+	readBalance BalanceLookupFunc,
+	resolveGroupNames timedOpenGroupNameResolver,
+) timedOpenAudienceEvaluation {
+	aud := comp.Spec.Audience
+
+	// 1. Blacklist always wins; user-facing list hides blacklisted campaigns.
+	if _, blocked := comp.Blacklist[user.ID]; blocked {
+		return timedOpenAudienceEvaluation{
+			Blacklisted:      true,
+			Eligible:         false,
+			IneligibleReason: "blacklisted",
+		}
+	}
+
+	// 2. Whitelist handling matches runtime semantics without exposing user IDs.
+	_, whitelisted := comp.Whitelist[user.ID]
+	if aud.Mode == TimedOpenAudienceModeWhitelist {
+		if whitelisted {
+			return timedOpenAudienceEvaluation{Eligible: true}
+		}
+		return timedOpenAudienceEvaluation{
+			Eligible:         false,
+			IneligibleReason: "not_in_whitelist",
+			Checks: []TimedOpenEligibilityCheck{
+				{Code: "not_in_whitelist", Passed: false},
+			},
+		}
+	}
+	if whitelisted {
+		return timedOpenAudienceEvaluation{Eligible: true}
+	}
+
+	checks := make([]TimedOpenEligibilityCheck, 0, 7)
+
+	// 3. Restricted public groups isolation (only added when it blocks the user).
+	if user.RestrictPublicGroups && !aud.IncludeRestrictedPublicUsers {
+		checks = append(checks, TimedOpenEligibilityCheck{
+			Code:   "restricted_public_user",
+			Passed: false,
+		})
+	}
+
+	// 4. Filtered-mode rules: evaluate EVERY enabled condition without short-circuiting.
+	if aud.Mode == TimedOpenAudienceModeFiltered {
+		if aud.MinAccountAgeDays > 0 {
+			reqDays := aud.MinAccountAgeDays
+			curDays := 0
+			passed := false
+			if !user.CreatedAt.IsZero() {
+				elapsed := nowUTC.Sub(user.CreatedAt.UTC())
+				if elapsed > 0 {
+					curDays = int(elapsed / (24 * time.Hour))
+				}
+				passed = elapsed >= time.Duration(reqDays)*24*time.Hour
+			}
+			checks = append(checks, TimedOpenEligibilityCheck{
+				Code:         "min_account_age_days",
+				Passed:       passed,
+				RequiredDays: &reqDays,
+				CurrentDays:  &curDays,
+			})
+		}
+
+		if len(comp.SignupSources) > 0 {
+			src := normalizeSignupSource(user.SignupSource)
+			_, passed := comp.SignupSources[src]
+			checks = append(checks, TimedOpenEligibilityCheck{
+				Code:           "signup_source",
+				Passed:         passed,
+				AllowedSources: slices.Clone(aud.AllowedSignupSources),
+				CurrentSource:  src,
+			})
+		}
+
+		if aud.MinTotalRecharged > 0 {
+			reqAmt := aud.MinTotalRecharged
+			curAmt := user.TotalRecharged
+			checks = append(checks, TimedOpenEligibilityCheck{
+				Code:           "min_total_recharged",
+				Passed:         curAmt >= reqAmt,
+				RequiredAmount: &reqAmt,
+				CurrentAmount:  &curAmt,
+			})
+		}
+
+		if aud.RequireRealPayment {
+			paid, err := c.hasRealPayment(ctx, user.ID, nowUTC)
+			if err != nil {
+				slog.Warn("timed_open.real_payment_lookup_failed", "user_id", user.ID, "error", err)
+				paid = false
+			}
+			checks = append(checks, TimedOpenEligibilityCheck{
+				Code:   "require_real_payment",
+				Passed: paid,
+			})
+		}
+
+		if aud.MinBalance > 0 {
+			reqAmt := aud.MinBalance
+			bal := user.Balance
+			balKnown := true
+			lookup := readBalance
+			if lookup == nil {
+				lookup = c.balanceReader
+			}
+			if lookup != nil {
+				resolved, err := lookup(ctx, user.ID)
+				if err != nil {
+					slog.Warn("timed_open.balance_lookup_failed", "user_id", user.ID, "error", err)
+					balKnown = false
+				} else {
+					bal = resolved
+				}
+			}
+			chk := TimedOpenEligibilityCheck{
+				Code:           "min_balance",
+				Passed:         balKnown && bal >= reqAmt,
+				RequiredAmount: &reqAmt,
+			}
+			if balKnown {
+				curAmt := bal
+				chk.CurrentAmount = &curAmt
+			}
+			checks = append(checks, chk)
+		}
+
+		if aud.SubscriptionFilter == TimedOpenSubscriptionFilterHasActive || aud.SubscriptionFilter == TimedOpenSubscriptionFilterNoActive {
+			var groupNames []string
+			if len(aud.SubscriptionGroupIDs) > 0 && resolveGroupNames != nil {
+				groupNames = resolveGroupNames(aud.SubscriptionGroupIDs)
+			}
+			hasSub, err := c.hasActiveSubscription(ctx, user.ID, comp.ID, aud.SubscriptionGroupIDs, nowUTC)
+			if err != nil {
+				slog.Warn("timed_open.subscription_lookup_failed", "user_id", user.ID, "error", err)
+				checks = append(checks, TimedOpenEligibilityCheck{
+					Code:                   "subscription_filter",
+					Passed:                 false,
+					SubscriptionGroupNames: groupNames,
+				})
+			} else if aud.SubscriptionFilter == TimedOpenSubscriptionFilterHasActive {
+				checks = append(checks, TimedOpenEligibilityCheck{
+					Code:                   "subscription_required",
+					Passed:                 hasSub,
+					SubscriptionGroupNames: groupNames,
+				})
+			} else {
+				checks = append(checks, TimedOpenEligibilityCheck{
+					Code:                   "subscription_excluded",
+					Passed:                 !hasSub,
+					SubscriptionGroupNames: groupNames,
+				})
+			}
+		}
+	}
+
+	eligible := true
+	firstReason := ""
+	for _, chk := range checks {
+		if !chk.Passed {
+			eligible = false
+			if firstReason == "" {
+				firstReason = chk.Code
+			}
+		}
+	}
+
+	if len(checks) == 0 {
+		checks = nil
+	}
+	return timedOpenAudienceEvaluation{
+		Eligible:         eligible,
+		IneligibleReason: firstReason,
+		Checks:           checks,
+	}
+}
+
 func normalizeSignupSource(s string) string {
 	out := ""
 	for i := 0; i < len(s); i++ {
@@ -718,21 +918,76 @@ func (c *TimedOpenRuntimeCache) hasRealPayment(ctx context.Context, userID int64
 	if c.db == nil {
 		return false, nil
 	}
+	// Preserve marketing_first_payments's balance-only first-recharge semantics for
+	// token benefit packs while allowing timed-open real-payment checks to count
+	// both completed external balance and subscription orders (indexed by user_id).
 	var exists bool
-	if err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM marketing_first_payments WHERE user_id = $1)`, userID).Scan(&exists); err != nil {
+	if err := c.db.QueryRowContext(ctx, `
+		SELECT (
+			EXISTS(SELECT 1 FROM marketing_first_payments WHERE user_id = $1)
+			OR EXISTS(
+				SELECT 1 FROM payment_orders
+				WHERE user_id = $1
+					AND order_type IN ('balance', 'subscription')
+					AND status = 'COMPLETED'
+					AND completed_at IS NOT NULL
+					AND pay_amount > 0
+					AND paid_at IS NOT NULL
+					AND payment_type <> 'balance'
+					AND trim(payment_trade_no) <> ''
+					AND trim(out_trade_no) <> ''
+			)
+		)
+	`, userID).Scan(&exists); err != nil {
 		return false, err
 	}
 	c.realPayCache.Store(userID, timedOpenBoolCacheEntry{value: exists, expiresAt: now.Add(5 * time.Minute)})
 	return exists, nil
 }
 
+// InvalidateRealPaymentCache evicts a single user's real-payment cache entry
+// after payment fulfillment completes so eligibility updates immediately.
+func (c *TimedOpenRuntimeCache) InvalidateRealPaymentCache(userID int64) {
+	if c == nil || userID <= 0 {
+		return
+	}
+	c.realPayCache.Delete(userID)
+}
+
+// InvalidateUserSubscriptionCache evicts cached subscription filter entries for userID.
+func (c *TimedOpenRuntimeCache) InvalidateUserSubscriptionCache(userID int64) {
+	if c == nil || userID <= 0 {
+		return
+	}
+	c.subCache.Range(func(k, _ any) bool {
+		if sk, ok := k.(timedOpenSubCacheKey); ok && sk.userID == userID {
+			c.subCache.Delete(k)
+		}
+		return true
+	})
+}
+
 type timedOpenSubCacheKey struct {
-	userID     int64
-	campaignID int64
+	userID      int64
+	campaignID  int64
+	groupIDsKey string
+}
+
+func canonicalSortedIDsKey(ids []int64) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	return pqInt64ArrayLiteral(sorted)
 }
 
 func (c *TimedOpenRuntimeCache) hasActiveSubscription(ctx context.Context, userID, campaignID int64, groupIDs []int64, now time.Time) (bool, error) {
-	key := timedOpenSubCacheKey{userID: userID, campaignID: campaignID}
+	key := timedOpenSubCacheKey{
+		userID:      userID,
+		campaignID:  campaignID,
+		groupIDsKey: canonicalSortedIDsKey(groupIDs),
+	}
 	if v, ok := c.subCache.Load(key); ok {
 		if e, ok := v.(timedOpenBoolCacheEntry); ok && now.Before(e.expiresAt) {
 			return e.value, nil
@@ -751,7 +1006,14 @@ func (c *TimedOpenRuntimeCache) hasActiveSubscription(ctx context.Context, userI
 					AND us.deleted_at IS NULL
 					AND us.status = 'active'
 					AND us.expires_at > now()
-					AND us.group_id = ANY($2)
+					AND (
+						us.group_id = ANY($2)
+						OR EXISTS (
+							SELECT 1 FROM user_subscription_groups usg
+							WHERE usg.subscription_id = us.id
+								AND usg.group_id = ANY($2)
+						)
+					)
 			)
 		`, userID, pqInt64ArrayLiteral(groupIDs)).Scan(&exists)
 	} else {
@@ -772,11 +1034,18 @@ func (c *TimedOpenRuntimeCache) hasActiveSubscription(ctx context.Context, userI
 	return exists, nil
 }
 
+func (c *TimedOpenRuntimeCache) clearSubCache() {
+	if c == nil {
+		return
+	}
+	c.subCache.Range(func(k, _ any) bool { c.subCache.Delete(k); return true })
+}
+
 // ClearAudienceCaches drops ephemeral audience caches (used by tests and admin actions).
 func (c *TimedOpenRuntimeCache) ClearAudienceCaches() {
 	if c == nil {
 		return
 	}
 	c.realPayCache.Range(func(k, _ any) bool { c.realPayCache.Delete(k); return true })
-	c.subCache.Range(func(k, _ any) bool { c.subCache.Delete(k); return true })
+	c.clearSubCache()
 }

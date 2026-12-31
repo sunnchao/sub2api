@@ -50,6 +50,38 @@ const (
 
 var allowedTimedOpenSteps = []int{1, 5, 10, 15, 30, 60, 120}
 
+// validTimedOpenSignupSources mirrors the users.signup_source DB CHECK constraint.
+var validTimedOpenSignupSources = []string{
+	"email",
+	"linuxdo",
+	"wechat",
+	"oidc",
+	"github",
+	"google",
+	"dingtalk",
+	"newapi",
+}
+
+// IsValidTimedOpenSignupSource reports whether s (after lowercasing/trimming) is a supported signup source.
+func IsValidTimedOpenSignupSource(s string) bool {
+	return slices.Contains(validTimedOpenSignupSources, strings.ToLower(strings.TrimSpace(s)))
+}
+
+// TimedOpenEligibilityCheck describes a single audience eligibility rule evaluated
+// for user-facing display (carrying threshold and current values without leaking
+// whitelist/blacklist user IDs).
+type TimedOpenEligibilityCheck struct {
+	Code                   string   `json:"code"`
+	Passed                 bool     `json:"passed"`
+	RequiredAmount         *float64 `json:"required_amount,omitempty"`
+	CurrentAmount          *float64 `json:"current_amount,omitempty"`
+	RequiredDays           *int     `json:"required_days,omitempty"`
+	CurrentDays            *int     `json:"current_days,omitempty"`
+	AllowedSources         []string `json:"allowed_sources,omitempty"`
+	CurrentSource          string   `json:"current_source,omitempty"`
+	SubscriptionGroupNames []string `json:"subscription_group_names,omitempty"`
+}
+
 // TimedOpenGrant is transient request metadata attached only when a user without
 // permanent or subscription access is admitted by a group_timed_open campaign.
 type TimedOpenGrant struct {
@@ -377,6 +409,11 @@ func validateAudienceRule(rule TimedOpenAudienceRule) error {
 	}
 	if rule.Mode == TimedOpenAudienceModeWhitelist && len(rule.WhitelistUserIDs) == 0 {
 		return invalidTimedOpen("whitelist mode requires at least one whitelist user ID")
+	}
+	for _, src := range rule.AllowedSignupSources {
+		if !IsValidTimedOpenSignupSource(src) {
+			return invalidTimedOpen(fmt.Sprintf("Invalid signup source %q (allowed: %s)", src, strings.Join(validTimedOpenSignupSources, ", ")))
+		}
 	}
 	return nil
 }
