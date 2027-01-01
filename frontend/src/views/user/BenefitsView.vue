@@ -855,7 +855,7 @@
   </AppLayout>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -863,19 +863,18 @@ import BenefitPanel from '@/components/user/BenefitPanel.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
+import { useTimedOpenCampaigns } from '@/composables/useTimedOpenCampaigns'
 import { keysAPI, userGroupsAPI } from '@/api'
 import type { ApiKey, Group } from '@/types'
 import {
   benefits,
   chooseBenefit,
   benefitDate,
-  getUserTimedOpenCampaigns,
   orderBenefitState,
   type BenefitRoute,
   type TokenPack,
   type Grant,
-  type Reward,
-  type UserTimedOpenItem
+  type Reward
 } from '@/api/benefits'
 import {
   formatCountdownDuration,
@@ -905,8 +904,6 @@ const activeTab = ref<'packs' | 'timed-open'>(
 )
 const packsTabRef = ref<HTMLButtonElement | null>(null)
 const timedOpenTabRef = ref<HTMLButtonElement | null>(null)
-const nowMs = ref(Date.now())
-let tickTimer: ReturnType<typeof setInterval> | null = null
 watch(
   () => route.query.tab,
   (val) => {
@@ -1002,7 +999,15 @@ const colors = {
   revoked: 'bg-red-400'
 }
 const fields = Object.keys(colors) as (keyof typeof colors)[]
-const timedOpenItems = ref<UserTimedOpenItem[]>([])
+const {
+  items: timedOpenItems,
+  nowMs,
+  loading: timedOpenLoading,
+  error: timedOpenError,
+  reload: loadTimedOpen
+} = useTimedOpenCampaigns(() => {
+  if (activeTab.value === 'timed-open') app.showError(t('benefit.error'))
+})
 const timedOpenCardEntries = computed(() => {
   const labels = {
     prevDay: t('benefit.timedOpen.windowPrevDay'),
@@ -1015,9 +1020,6 @@ const timedOpenCardEntries = computed(() => {
     eligibility: resolveTimedOpenEligibilitySummary(item, i18nFns)
   }))
 })
-const timedOpenLoading = ref(true)
-const timedOpenError = ref(false)
-let timedOpenReqId = 0
 
 const packs = ref<TokenPack[]>([])
 const choices = ref<Grant[]>([])
@@ -1103,26 +1105,6 @@ async function all<T>(kind: string) {
     rows.push(...page)
     if (page.length < 100) return rows
   } while (true)
-}
-async function loadTimedOpen() {
-  const reqId = ++timedOpenReqId
-  timedOpenLoading.value = true
-  timedOpenError.value = false
-  try {
-    const list = await getUserTimedOpenCampaigns()
-    if (reqId !== timedOpenReqId) return
-    timedOpenItems.value = list || []
-  } catch {
-    if (reqId !== timedOpenReqId) return
-    timedOpenError.value = true
-    if (activeTab.value === 'timed-open') {
-      app.showError(t('benefit.error'))
-    }
-  } finally {
-    if (reqId === timedOpenReqId) {
-      timedOpenLoading.value = false
-    }
-  }
 }
 async function loadPacksCore() {
   const reqId = ++packsReqId
@@ -1249,13 +1231,6 @@ async function ledger(id: number) {
   }
 }
 onMounted(() => {
-  void loadTimedOpen()
   loadPacksTab(false)
-  tickTimer = setInterval(() => {
-    nowMs.value = Date.now()
-  }, 1000)
-})
-onUnmounted(() => {
-  if (tickTimer) clearInterval(tickTimer)
 })
 </script>

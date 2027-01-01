@@ -146,9 +146,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getUserTimedOpenCampaigns, type UserTimedOpenItem } from '@/api/benefits'
+import { useTimedOpenCampaigns } from '@/composables/useTimedOpenCampaigns'
 import {
   formatCountdownDuration,
   formatDateTimeShort,
@@ -160,9 +160,7 @@ import {
 import { resolveTimedOpenEligibilitySummary } from '@/utils/timedOpenEligibility'
 
 const { t, te } = useI18n()
-const items = ref<UserTimedOpenItem[]>([])
-const nowMs = ref(Date.now())
-let timer: ReturnType<typeof setInterval> | null = null
+const { items, nowMs } = useTimedOpenCampaigns()
 
 const highlighted = computed(() => {
   const labels = {
@@ -219,20 +217,4 @@ function formatNextOpen(next: TimedOpenNextOpenInfo): string {
     : t('benefit.timedOpen.nextOpenDate', { date: next.dateLabel, time: next.timeLabel })
 }
 
-onMounted(async () => {
-  try {
-    items.value = (await getUserTimedOpenCampaigns()) || []
-    if (items.value.length > 0) {
-      timer = setInterval(() => {
-        nowMs.value = Date.now()
-      }, 1000)
-    }
-  } catch {
-    items.value = []
-  }
-})
-
-onUnmounted(() => {
-  if (timer) clearInterval(timer)
-})
 </script>

@@ -70,89 +70,190 @@ func scheduleAheadDays(spec TimedOpenCampaignSpec) int {
 	return 14
 }
 
-// ensureTimedOpenSchedulesTx materializes [today, today+aheadDays] inside a transaction.
-// It uses pg_try_advisory_xact_lock + UNIQUE(campaign_id, schedule_date) so concurrent
-// replicas never create duplicate schedules or windows.
-func ensureTimedOpenSchedulesTx(ctx context.Context, tx *sql.Tx, campaignID int64, spec TimedOpenCampaignSpec, now time.Time) (bool, error) {
+// All writers hold the campaign row FOR UPDATE. Publish passes the previous
+// live rule (zero on first publication) to reconcile existing dates. Sweeps
+// pass nil and only fill gaps.
+func ensureTimedOpenSchedulesTx(ctx context.Context, tx *sql.Tx, campaignID int64, spec TimedOpenCampaignSpec, now time.Time, previous *TimedOpenCampaignSpec) (bool, error) {
+	publish := previous != nil
 	loc, err := spec.Location()
 	if err != nil {
 		return false, err
 	}
+	local := now.In(loc)
+	today := timedOpenCalendarDate(local)
+	yesterday := today.AddDate(0, 0, -1)
 	ahead := scheduleAheadDays(spec)
-	nowLocal := now.In(loc)
-	today := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
-	createdAny := false
-
+	firstDate := yesterday.Format(time.DateOnly)
+	lastDate := today.AddDate(0, 0, ahead).Format(time.DateOnly)
+	if publish {
+		// A change across the date line can shift the local date by two days.
+		// Include the previous night in the old zone, even on a repair publish.
+		firstDate = yesterday.AddDate(0, 0, -2).Format(time.DateOnly)
+		// A shorter generation horizon must not leave older future rules live.
+		lastDate = "infinity"
+	}
+	rows, err := readTimedOpenSchedules(ctx, tx, campaignID, firstDate, lastDate, false)
+	if err != nil {
+		return false, err
+	}
+	days := make(map[string]TimedOpenScheduleDTO, len(rows))
+	for _, row := range rows {
+		days[row.ScheduleDate] = row
+	}
+	firstCampaignDay := timedOpenCalendarDate(spec.StartsAt.In(loc))
+	lastCampaignDay := timedOpenCalendarDate(spec.EndsAt.Add(-time.Nanosecond).In(loc))
 	for offset := -1; offset <= ahead; offset++ {
 		day := today.AddDate(0, 0, offset)
-		dayEnd := day.AddDate(0, 0, 1).UTC()
-		dayStart := day.UTC()
-		if !spec.EndsAt.After(dayStart) || !spec.StartsAt.Before(dayEnd) {
+		if day.Before(firstCampaignDay) || day.After(lastCampaignDay) {
 			continue
 		}
-		// Only materialize yesterday when it can still yield an active cross-midnight window.
-		if offset == -1 && spec.StartsAt.In(loc).After(dayEnd) {
-			continue
+		date := day.Format(time.DateOnly)
+		if _, ok := days[date]; !ok {
+			days[date] = TimedOpenScheduleDTO{CampaignID: campaignID, ScheduleDate: date}
 		}
-		dateStr := day.Format("2006-01-02")
+	}
 
-		// Advisory lock keyed on (campaign_id, date) prevents double generation races.
-		var locked bool
-		if err := tx.QueryRowContext(ctx,
-			`SELECT pg_try_advisory_xact_lock(hashtext('timed_open:' || $1::text), ($2::date - DATE '2000-01-01'))`,
-			campaignID, dateStr,
-		).Scan(&locked); err != nil {
-			return createdAny, err
-		}
-		if !locked {
+	changed := false
+	for date, row := range days {
+		if row.Locked || (row.ID != 0 && !publish) {
 			continue
 		}
-
-		var exists bool
-		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS(SELECT 1 FROM marketing_timed_open_schedules WHERE campaign_id = $1 AND schedule_date = $2::date)`,
-			campaignID, dateStr,
-		).Scan(&exists); err != nil {
-			return createdAny, err
-		}
-		if exists {
-			continue
-		}
-
-		preview, err := GenerateDailyWindows(spec, day, nil)
+		day, err := time.Parse(time.DateOnly, date)
 		if err != nil {
-			return createdAny, err
+			return false, err
 		}
-		var seedArg any
-		if preview.Seed != nil {
-			seedArg = *preview.Seed
-		}
-		var scheduleID int64
-		err = tx.QueryRowContext(ctx, `
-			INSERT INTO marketing_timed_open_schedules
-				(campaign_id, schedule_date, timezone, source, seed, is_closed, locked)
-			VALUES ($1, $2::date, $3, $4, $5, $6, false)
-			ON CONFLICT (campaign_id, schedule_date) DO NOTHING
-			RETURNING id
-		`, campaignID, dateStr, spec.Timezone, preview.Source, seedArg, preview.IsClosed).Scan(&scheduleID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return createdAny, err
-		}
-		for _, w := range preview.Windows {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO marketing_timed_open_windows
-					(schedule_id, campaign_id, group_id, starts_at, ends_at, status)
-				VALUES ($1, $2, $3, $4, $5, 'scheduled')
-			`, scheduleID, campaignID, spec.GroupID, w.StartsAt, w.EndsAt); err != nil {
-				return createdAny, err
+		if publish && !day.Before(yesterday) && !day.After(today) && len(row.Windows) > 0 {
+			if err := recoverLegacyTimedOpenClose(ctx, tx, *previous, &row, day, now); err != nil {
+				return false, err
 			}
 		}
-		createdAny = true
+		if day.Before(today) {
+			// Leave historical intervals intact. Only an unexpired overnight
+			// interval from the old zone could still grant access this far back.
+			row.Windows = slices.DeleteFunc(row.Windows, func(w TimedOpenWindowDTO) bool { return !w.EndsAt.After(now) })
+			if day.Before(yesterday) && len(row.Windows) == 0 {
+				continue
+			}
+		}
+		// Replaying a stored seed applies the new constraints without rerolling
+		// on repeated publishes, name changes or manual single-day regeneration.
+		preview, err := GenerateDailyWindows(spec, day, row.Seed)
+		if err != nil {
+			return false, err
+		}
+		if day.Before(today) {
+			preview.Windows = slices.DeleteFunc(preview.Windows, func(w TimedOpenMaterializedWindow) bool { return !w.EndsAt.After(now) })
+			if len(row.Windows) == 0 && len(preview.Windows) == 0 {
+				// A random draw may miss the remaining overnight range. Persist its
+				// seed too, or each sweep could retry until it opens a window.
+				if preview.Seed == nil || row.Seed != nil || !spec.RandomRule.canSpillInto(local) {
+					continue
+				}
+			}
+		}
+		updated, err := syncTimedOpenDayTx(ctx, tx, row, preview, spec.GroupID)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || updated
 	}
-	return createdAny, nil
+	return changed, nil
+}
+
+// Before migration 280 a close shortened ends_at without recording the planned
+// end. Recover it only for a still-live original interval with a matching audit
+// timestamp. A stale shorter window without that audit must still be repaired.
+func recoverLegacyTimedOpenClose(ctx context.Context, tx *sql.Tx, previous TimedOpenCampaignSpec, row *TimedOpenScheduleDTO, day, now time.Time) error {
+	if previous.GroupID == 0 || (previous.ScheduleMode == TimedOpenScheduleModeAutoRandom && row.Seed == nil) {
+		return nil
+	}
+	plan, err := GenerateDailyWindows(previous, day, row.Seed)
+	if err != nil {
+		// A legacy rule that cannot be replayed should not block a corrected draft.
+		return nil
+	}
+	for i := range row.Windows {
+		w := &row.Windows[i]
+		if w.GroupID != previous.GroupID || w.EndsAt.After(now) {
+			continue
+		}
+		match := slices.IndexFunc(plan.Windows, func(p TimedOpenMaterializedWindow) bool {
+			return p.EndsAt.After(now) && p.StartsAt.Sub(w.StartsAt).Abs() < time.Microsecond
+		})
+		if match < 0 {
+			continue
+		}
+		err := tx.QueryRowContext(ctx, `
+			UPDATE marketing_timed_open_windows w SET scheduled_ends_at=$2
+			WHERE w.id=$1 AND w.scheduled_ends_at IS NULL AND EXISTS (
+				SELECT 1 FROM marketing_audit a
+				WHERE a.target=w.campaign_id AND a.action='timed_open_emergency'
+					AND a.after_value->>'mode'='close_now'
+					AND (a.after_value->>'closed_at')::timestamptz
+						BETWEEN w.ends_at - interval '1 microsecond' AND w.ends_at + interval '1 microsecond'
+			) RETURNING scheduled_ends_at
+		`, w.ID, plan.Windows[match].EndsAt).Scan(&w.EndsAt)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r TimedOpenRandomRule) canSpillInto(local time.Time) bool {
+	_, end, err := parseTimeRangeSpan(TimedOpenTimeRange{Start: r.AllowedStart, End: r.AllowedEnd})
+	return err == nil && end > 1440+local.Hour()*60+local.Minute()
+}
+
+// Keep window IDs for unchanged intervals. Cancel replaced rows instead of
+// deleting them because usage_logs and in-flight grants refer to their IDs.
+func syncTimedOpenDayTx(ctx context.Context, tx *sql.Tx, row TimedOpenScheduleDTO, preview TimedOpenDayPreview, groupID int64) (bool, error) {
+	pending := preview.Windows
+	var cancelIDs []int64
+	for _, w := range row.Windows {
+		match := slices.IndexFunc(pending, func(next TimedOpenMaterializedWindow) bool {
+			// PostgreSQL timestamptz stores microseconds; campaign bounds can carry nanoseconds.
+			return w.GroupID == groupID && w.StartsAt.Sub(next.StartsAt).Abs() < time.Microsecond &&
+				w.EndsAt.Sub(next.EndsAt).Abs() < time.Microsecond
+		})
+		if match < 0 {
+			cancelIDs = append(cancelIDs, w.ID)
+		} else {
+			pending = slices.Delete(pending, match, match+1)
+		}
+	}
+	if row.ID != 0 && len(cancelIDs) == 0 && len(pending) == 0 &&
+		row.Source == preview.Source && row.Timezone == preview.Timezone &&
+		row.IsClosed == preview.IsClosed && (row.Seed == nil) == (preview.Seed == nil) {
+		return false, nil
+	}
+	var scheduleID int64
+	err := tx.QueryRowContext(ctx, `
+		INSERT INTO marketing_timed_open_schedules (campaign_id, schedule_date, timezone, source, seed, is_closed)
+		VALUES ($1, $2::date, $3, $4, $5, $6)
+		ON CONFLICT (campaign_id, schedule_date) DO UPDATE
+		SET timezone = EXCLUDED.timezone, source = EXCLUDED.source, seed = EXCLUDED.seed,
+			is_closed = EXCLUDED.is_closed, updated_at = now()
+		RETURNING id
+	`, row.CampaignID, row.ScheduleDate, preview.Timezone, preview.Source, preview.Seed, preview.IsClosed).Scan(&scheduleID)
+	if err != nil {
+		return false, err
+	}
+	if len(cancelIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE marketing_timed_open_windows
+			SET status = 'cancelled', scheduled_ends_at = NULL WHERE id = ANY($1)`, pqInt64ArrayLiteral(cancelIDs)); err != nil {
+			return false, err
+		}
+	}
+	for _, w := range pending {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO marketing_timed_open_windows (schedule_id, campaign_id, group_id, starts_at, ends_at, status)
+			VALUES ($1, $2, $3, $4, $5, 'scheduled')
+		`, scheduleID, row.CampaignID, groupID, w.StartsAt, w.EndsAt); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // SweepTimedOpenSchedules materializes missing daily schedules for all published
@@ -162,34 +263,20 @@ func (m *MarketingService) SweepTimedOpenSchedules(ctx context.Context, now time
 		return false, nil
 	}
 	rows, err := m.db.QueryContext(ctx, `
-		SELECT id, published FROM marketing_campaigns
+		SELECT id FROM marketing_campaigns
 		WHERE campaign_type = $1 AND status = 'published' AND published IS NOT NULL
 	`, CampaignTypeGroupTimedOpen)
 	if err != nil {
 		return false, err
 	}
-	type item struct {
-		id   int64
-		spec TimedOpenCampaignSpec
-	}
-	var list []item
+	var ids []int64
 	for rows.Next() {
 		var id int64
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
+		if err := rows.Scan(&id); err != nil {
 			_ = rows.Close()
 			return false, err
 		}
-		var spec TimedOpenCampaignSpec
-		if err := json.Unmarshal(raw, &spec); err != nil {
-			slog.Warn("timed_open.invalid_published_spec", "campaign_id", id, "error", err)
-			continue
-		}
-		spec.Normalize()
-		if !spec.EndsAt.After(now) {
-			continue
-		}
-		list = append(list, item{id: id, spec: spec})
+		ids = append(ids, id)
 	}
 	if err := rows.Close(); err != nil {
 		return false, err
@@ -199,15 +286,33 @@ func (m *MarketingService) SweepTimedOpenSchedules(ctx context.Context, now time
 	}
 
 	changedAny := false
-	for _, it := range list {
+	for _, id := range ids {
 		var changed bool
 		err := benefitTx(ctx, m.db, func(tx *sql.Tx) error {
-			c, err := ensureTimedOpenSchedulesTx(ctx, tx, it.id, it.spec, now)
-			changed = c
+			// Read under the same lock as publish and overrides. Never fill a
+			// missing date from a snapshot taken before a concurrent publish.
+			var raw []byte
+			err := tx.QueryRowContext(ctx, `SELECT published FROM marketing_campaigns
+				WHERE id=$1 AND status='published' AND published IS NOT NULL FOR UPDATE SKIP LOCKED`, id).Scan(&raw)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			var spec TimedOpenCampaignSpec
+			if err := json.Unmarshal(raw, &spec); err != nil {
+				return err
+			}
+			if !spec.EndsAt.After(now) {
+				return nil
+			}
+			spec.Normalize()
+			changed, err = ensureTimedOpenSchedulesTx(ctx, tx, id, spec, now, nil)
 			return err
 		})
 		if err != nil {
-			slog.Warn("timed_open.sweep_campaign_failed", "campaign_id", it.id, "error", err)
+			slog.Warn("timed_open.sweep_campaign_failed", "campaign_id", id, "error", err)
 			continue
 		}
 		if changed {
@@ -256,15 +361,18 @@ func (m *MarketingService) ListTimedOpenSchedules(ctx context.Context, campaignI
 	if err != nil {
 		loc = time.UTC
 	}
-	nowLocal := time.Now().In(loc)
+	nowLocal := timedOpenCalendarDate(time.Now().In(loc))
 	if strings.TrimSpace(fromDate) == "" {
 		fromDate = nowLocal.AddDate(0, 0, -1).Format("2006-01-02")
 	}
 	if strings.TrimSpace(toDate) == "" {
 		toDate = nowLocal.AddDate(0, 0, 13).Format("2006-01-02")
 	}
+	return readTimedOpenSchedules(ctx, m.db, campaignID, fromDate, toDate, true)
+}
 
-	rows, err := m.db.QueryContext(ctx, `
+func readTimedOpenSchedules(ctx context.Context, db benefitQuery, campaignID int64, fromDate, toDate string, includeCancelled bool) ([]TimedOpenScheduleDTO, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT id, campaign_id, schedule_date::text, timezone, source, seed, is_closed, locked, generated_at, updated_at
 		FROM marketing_timed_open_schedules
 		WHERE campaign_id = $1 AND schedule_date >= $2::date AND schedule_date <= $3::date
@@ -300,12 +408,15 @@ func (m *MarketingService) ListTimedOpenSchedules(ctx context.Context, campaignI
 		return out, nil
 	}
 
-	wRows, err := m.db.QueryContext(ctx, `
-		SELECT id, schedule_id, campaign_id, group_id, starts_at, ends_at, status
+	// Reconciliation compares planned intervals, including emergency closures.
+	// Admin history and runtime access always use the actual shortened end.
+	wRows, err := db.QueryContext(ctx, `
+		SELECT id, schedule_id, campaign_id, group_id, starts_at,
+		       CASE WHEN $2 THEN ends_at ELSE COALESCE(scheduled_ends_at, ends_at) END, status
 		FROM marketing_timed_open_windows
-		WHERE schedule_id = ANY($1)
+		WHERE schedule_id = ANY($1) AND ($2 OR status='scheduled' OR scheduled_ends_at IS NOT NULL)
 		ORDER BY starts_at ASC, id ASC
-	`, pqInt64ArrayLiteral(ids))
+	`, pqInt64ArrayLiteral(ids), includeCancelled)
 	if err != nil {
 		return nil, err
 	}
@@ -338,9 +449,10 @@ func pqInt64ArrayLiteral(ids []int64) string {
 // OverrideTimedOpenSchedule replaces a single local date schedule with explicit
 // admin-supplied windows (or marks the date closed) and locks it against regeneration.
 func (m *MarketingService) OverrideTimedOpenSchedule(ctx context.Context, actor, campaignID int64, scheduleDate string, isClosed bool, ranges []TimedOpenTimeRange, reason string) (*TimedOpenScheduleDTO, error) {
-	if actor <= 0 || strings.TrimSpace(reason) == "" {
-		return nil, invalidTimedOpen("An audit reason is required")
+	if actor <= 0 {
+		return nil, invalidTimedOpen("An administrator is required")
 	}
+	reason = marketingAuditReason(reason, "timed_open_override")
 	scheduleDate = strings.TrimSpace(scheduleDate)
 	if scheduleDate == "" {
 		return nil, invalidTimedOpen("schedule_date is required")
@@ -367,7 +479,7 @@ func (m *MarketingService) OverrideTimedOpenSchedule(ctx context.Context, actor,
 		if err != nil {
 			return err
 		}
-		day, err := time.ParseInLocation("2006-01-02", scheduleDate, loc)
+		day, err := time.Parse(time.DateOnly, scheduleDate)
 		if err != nil {
 			return invalidTimedOpen("schedule_date must be YYYY-MM-DD")
 		}
@@ -397,8 +509,8 @@ func (m *MarketingService) OverrideTimedOpenSchedule(ctx context.Context, actor,
 		// Preserve historical rows for usage_logs attribution; cancel instead of delete.
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE marketing_timed_open_windows
-			SET status = 'cancelled'
-			WHERE schedule_id = $1 AND status = 'scheduled'
+			SET status = 'cancelled', scheduled_ends_at = NULL
+			WHERE schedule_id = $1 AND (status = 'scheduled' OR scheduled_ends_at IS NOT NULL)
 		`, scheduleID); err != nil {
 			return err
 		}
@@ -410,9 +522,9 @@ func (m *MarketingService) OverrideTimedOpenSchedule(ctx context.Context, actor,
 				if parseErr != nil {
 					return parseErr
 				}
-				w, wErr := localWindowToUTC(day, loc, st, en)
-				if wErr != nil {
-					return wErr
+				w := localWindowToUTC(day, loc, st, en)
+				if !w.EndsAt.After(w.StartsAt) {
+					return invalidTimedOpen("Window does not exist on the selected local date")
 				}
 				var winID int64
 				if err := tx.QueryRowContext(ctx, `
@@ -454,9 +566,10 @@ func (m *MarketingService) OverrideTimedOpenSchedule(ctx context.Context, actor,
 // RegenerateTimedOpenSchedule creates a fresh random schedule for a single local date.
 // By default it refuses to overwrite locked schedules or days that have already started.
 func (m *MarketingService) RegenerateTimedOpenSchedule(ctx context.Context, actor, campaignID int64, scheduleDate string, force bool, reason string) (*TimedOpenScheduleDTO, error) {
-	if actor <= 0 || strings.TrimSpace(reason) == "" {
-		return nil, invalidTimedOpen("An audit reason is required")
+	if actor <= 0 {
+		return nil, invalidTimedOpen("An administrator is required")
 	}
+	reason = marketingAuditReason(reason, "timed_open_regenerate")
 	scheduleDate = strings.TrimSpace(scheduleDate)
 	if scheduleDate == "" {
 		return nil, invalidTimedOpen("schedule_date is required")
@@ -475,11 +588,7 @@ func (m *MarketingService) RegenerateTimedOpenSchedule(ctx context.Context, acto
 		if spec.ScheduleMode != TimedOpenScheduleModeAutoRandom {
 			return invalidTimedOpen("Only auto_random campaigns support schedule regeneration")
 		}
-		loc, err := spec.Location()
-		if err != nil {
-			return err
-		}
-		day, err := time.ParseInLocation("2006-01-02", scheduleDate, loc)
+		day, err := time.Parse(time.DateOnly, scheduleDate)
 		if err != nil {
 			return invalidTimedOpen("schedule_date must be YYYY-MM-DD")
 		}
@@ -536,7 +645,8 @@ func (m *MarketingService) RegenerateTimedOpenSchedule(ctx context.Context, acto
 		}
 
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE marketing_timed_open_windows SET status = 'cancelled' WHERE schedule_id = $1 AND status = 'scheduled'`,
+			`UPDATE marketing_timed_open_windows SET status = 'cancelled', scheduled_ends_at = NULL
+			 WHERE schedule_id = $1 AND (status = 'scheduled' OR scheduled_ends_at IS NOT NULL)`,
 			scheduleID,
 		); err != nil {
 			return err
@@ -580,13 +690,14 @@ func (m *MarketingService) RegenerateTimedOpenSchedule(ctx context.Context, acto
 // EmergencyToggleTimedOpen immediately opens a temporary window for durationMinutes
 // or immediately terminates the currently active window(s).
 func (m *MarketingService) EmergencyToggleTimedOpen(ctx context.Context, actor, campaignID int64, mode string, durationMinutes int, reason string) (map[string]any, error) {
-	if actor <= 0 || strings.TrimSpace(reason) == "" {
-		return nil, invalidTimedOpen("An audit reason is required")
+	if actor <= 0 {
+		return nil, invalidTimedOpen("An administrator is required")
 	}
 	mode = strings.TrimSpace(mode)
 	if mode != "open_now" && mode != "close_now" {
 		return nil, invalidTimedOpen("mode must be open_now or close_now")
 	}
+	reason = marketingAuditReason(reason, mode)
 	if mode == "open_now" && (durationMinutes < 1 || durationMinutes > 720) {
 		return nil, invalidTimedOpen("duration_minutes must be between 1 and 720")
 	}
@@ -647,7 +758,7 @@ func (m *MarketingService) EmergencyToggleTimedOpen(ctx context.Context, actor, 
 		} else {
 			res, err := tx.ExecContext(ctx, `
 				UPDATE marketing_timed_open_windows
-				SET ends_at = $2
+				SET scheduled_ends_at = ends_at, ends_at = $2
 				WHERE campaign_id = $1 AND status = 'scheduled' AND starts_at < $2 AND ends_at > $2
 			`, campaignID, now)
 			if err != nil {
@@ -657,7 +768,7 @@ func (m *MarketingService) EmergencyToggleTimedOpen(ctx context.Context, actor, 
 			// Also cancel any active window whose start timestamp matches now exactly.
 			cancelRes, err := tx.ExecContext(ctx, `
 				UPDATE marketing_timed_open_windows
-				SET status = 'cancelled'
+				SET scheduled_ends_at = ends_at, status = 'cancelled'
 				WHERE campaign_id = $1 AND status = 'scheduled' AND starts_at = $2
 			`, campaignID, now)
 			if err != nil {

@@ -275,13 +275,13 @@ func timedOpenClosedAuthError(info *service.GroupTimedOpenInfo) *multiGroupAuthE
 	if info != nil && info.BlindBox {
 		msg = "该分组今日将随机限时开放，当前尚未开放，敬请期待"
 	} else if info != nil && info.NextWindowStartsAt != nil && info.NextWindowEndsAt != nil {
-		loc := timezone.Location()
+		loc := info.WindowLocation
 		if loc == nil {
-			loc = time.UTC
+			loc = timezone.Location()
 		}
 		st := info.NextWindowStartsAt.In(loc).Format("15:04")
 		en := info.NextWindowEndsAt.In(loc).Format("15:04")
-		msg = fmt.Sprintf("该分组当前不在限时开放时段内，下次开放：%s–%s", st, en)
+		msg = fmt.Sprintf("该分组当前不在限时开放时段内，下次开放：%s–%s（%s）", st, en, loc)
 	}
 	return &multiGroupAuthError{
 		Status:       http.StatusForbidden,

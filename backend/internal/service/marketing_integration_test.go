@@ -66,7 +66,7 @@ func TestMarketingLifecycle(t *testing.T) {
 	c := MarketingCampaign{Name: "campaign", Mode: "shared", First: true, Starts: time.Now().Add(-time.Hour), Ends: time.Now().Add(time.Hour), Tiers: []BenefitTier{{Cents: 5000, Rewards: []BenefitTemplate{smaller}}, {Cents: 10000, Rewards: []BenefitTemplate{reward}}}}
 	publish := func(c MarketingCampaign) MarketingCampaign {
 		t.Helper()
-		edit := MarketingEdit{Campaign: c, Reason: "test"}
+		edit := MarketingEdit{Campaign: c}
 		_, err := m.Edit(ctx, 9, "campaigns", edit)
 		require.NoError(t, err)
 		edit.ID = number("SELECT max(id) FROM marketing_campaigns")
@@ -84,6 +84,11 @@ func TestMarketingLifecycle(t *testing.T) {
 		return c
 	}
 	c = publish(c)
+	require.EqualValues(t, 2, number("SELECT count(*) FROM marketing_audit WHERE actor=9 AND target=$1 AND action IN ('campaigns','publish') AND reason<>'' AND after_value IS NOT NULL", c.ID))
+	_, err = m.Edit(ctx, 9, "templates", MarketingEdit{Template: reward, Reason: "  "})
+	require.NoError(t, err)
+	_, err = m.Edit(ctx, 0, "templates", MarketingEdit{Template: reward, Reason: "legacy"})
+	require.Error(t, err)
 	require.Equal(t, 30, c.Tiers[0].Rewards[0].Days)
 	order := func(id, uid int64, campaigns ...MarketingCampaign) {
 		t.Helper()
@@ -129,6 +134,9 @@ func TestMarketingLifecycle(t *testing.T) {
 	}
 	require.Zero(t, number("SELECT count(*) FROM marketing_first_payments WHERE user_id=10"))
 	require.EqualValues(t, 1, number("SELECT count(*) FROM marketing_order_events WHERE order_id=102 AND state='review' AND frozen"))
+	_, err = m.Edit(ctx, 9, "resolve", MarketingEdit{ID: 102})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, number("SELECT count(*) FROM marketing_order_events WHERE order_id=102 AND state='skipped' AND NOT frozen AND detail<>''"))
 	choice := c
 	choice.First = false
 	choice.Mode = "choice"
@@ -189,8 +197,11 @@ func TestMarketingLifecycle(t *testing.T) {
 	require.EqualValues(t, 5000, r.Reserved)
 	require.Equal(t, "balance", r.Source)
 	m.review(r.Request)
-	_, err = m.Edit(ctx, 9, "release", MarketingEdit{Request: r.Request, Receipt: "test-receipt", Reason: "provider confirmed zero usage"})
+	_, err = m.Edit(ctx, 9, "meter", MarketingEdit{Request: r.Request, Receipt: "test-receipt"})
+	require.ErrorContains(t, err, "provider usage object")
+	_, err = m.Edit(ctx, 9, "release", MarketingEdit{Request: r.Request, Receipt: "test-receipt"})
 	require.NoError(t, err)
+	require.EqualValues(t, 1, number("SELECT count(*) FROM marketing_audit WHERE actor=9 AND action='release' AND reason LIKE '%test-receipt'"))
 	results := make([]*BenefitReservation, 2)
 	attempts := race(func() error { var e error; results[0], e = reserve(1, "alias", body); return e }, func() error { var e error; results[1], e = reserve(2, route.Model, body); return e })
 	require.NotEqual(t, attempts[0] == nil, attempts[1] == nil, "%v", attempts)
@@ -262,7 +273,7 @@ func TestMarketingLifecycle(t *testing.T) {
 	packID := number("SELECT id FROM token_packs WHERE grant_id=$1 AND item=1", grant(9))
 	for range 2 {
 		expires := time.Now().Add(time.Hour)
-		_, err = m.Edit(ctx, 9, "adjust", MarketingEdit{ID: packID, Delta: 100, Expires: &expires, Reason: "extend and top up"})
+		_, err = m.Edit(ctx, 9, "adjust", MarketingEdit{ID: packID, Delta: 100, Expires: &expires})
 		require.NoError(t, err)
 		exec("UPDATE token_packs SET expires_at=now() WHERE id=$1", packID)
 		require.NoError(t, m.sweep(ctx))
@@ -278,8 +289,9 @@ func TestMarketingLifecycle(t *testing.T) {
 	require.EqualValues(t, 1, number("SELECT count(*) FROM marketing_order_events WHERE order_id=10 AND state='review' AND frozen"))
 	_, err = m.Edit(ctx, 9, "pause", MarketingEdit{ID: c.ID, Version: c.Version, Reason: "pause after payment"})
 	require.NoError(t, err)
+	require.EqualValues(t, 1, number("SELECT count(*) FROM marketing_audit WHERE action='pause' AND target=$1 AND reason='pause after payment'", c.ID))
 	confirmed := time.Now().UTC()
-	edit := MarketingEdit{ID: 10, Reason: "provider attested", ConfirmedAt: &confirmed}
+	edit := MarketingEdit{ID: 10, ConfirmedAt: &confirmed}
 	_, err = m.Edit(ctx, 9, "verify", edit)
 	require.Error(t, err)
 	edit.Receipt = "receipt-10"
@@ -310,7 +322,7 @@ func TestMarketingLifecycle(t *testing.T) {
 	require.NoError(t, m.persist(ctx, cmd))
 	require.NoError(t, apply())
 	require.EqualValues(t, 1, number("SELECT count(*) FROM token_disabled_routes WHERE request_id=$1", over.Request))
-	resume := MarketingEdit{Request: over.Request, Reason: "limits verified"}
+	resume := MarketingEdit{Request: over.Request}
 	_, err = m.Edit(ctx, 9, "resume", resume)
 	require.Error(t, err)
 	resume.Receipt = "verification-1"
@@ -393,4 +405,16 @@ func TestMarketingLifecycle(t *testing.T) {
 	otherLedger, err := m.List(ctx, "ledger", 9, packID, 0)
 	require.NoError(t, err)
 	require.Empty(t, otherLedger)
+	for _, action := range []string{"freeze", "unfreeze", "revoke"} {
+		_, err = m.Edit(ctx, 9, action, MarketingEdit{ID: packID})
+		require.NoError(t, err, action)
+	}
+	order(15, 9, choice)
+	exec("UPDATE marketing_order_events SET state='failed',attempts=10 WHERE order_id=15")
+	_, err = m.Edit(ctx, 9, "retry", MarketingEdit{ID: 15})
+	require.NoError(t, err)
+	require.Zero(t, number("SELECT attempts FROM marketing_order_events WHERE order_id=15"))
+	_, err = m.Edit(ctx, 9, "end", MarketingEdit{ID: c.ID, Version: c.Version})
+	require.NoError(t, err)
+	require.Zero(t, number("SELECT count(*) FROM marketing_audit WHERE actor<>9 OR btrim(reason)='' OR after_value IS NULL"))
 }

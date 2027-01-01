@@ -602,6 +602,7 @@ func buildGroupTimedOpenInfo(comp *timedOpenCompiledCampaign, nowUTC time.Time, 
 		if err != nil {
 			loc = time.UTC
 		}
+		info.WindowLocation = loc
 		if next.StartsAt.In(loc).Format("2006-01-02") == nowUTC.In(loc).Format("2006-01-02") {
 			info.Status = TimedOpenStatusUpcoming
 		} else {

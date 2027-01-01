@@ -50,23 +50,25 @@
           <input v-model.trim="form.description" class="input" />
         </label>
         <label class="space-y-1">
-          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{ t('benefit.starts') }}</span>
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.starts', { timezone: form.timezone })
+          }}</span>
           <input v-model="startsLocal" type="datetime-local" class="input" required />
         </label>
         <label class="space-y-1">
-          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{ t('benefit.ends') }}</span>
+          <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
+            t('benefit.timedOpen.editor.ends', { timezone: form.timezone })
+          }}</span>
           <input v-model="endsLocal" type="datetime-local" class="input" required />
         </label>
         <label class="space-y-1">
           <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{
             t('benefit.timedOpen.editor.timezone')
           }}</span>
-          <select v-model="form.timezone" class="input">
-            <option value="Asia/Shanghai">Asia/Shanghai (UTC+8)</option>
-            <option value="UTC">UTC</option>
-            <option value="America/New_York">America/New_York</option>
-            <option value="Europe/London">Europe/London</option>
-            <option value="Asia/Tokyo">Asia/Tokyo</option>
+          <select v-model="form.timezone" class="input" data-test="timed-open-timezone">
+            <option v-for="zone in timezoneOptions" :key="zone" :value="zone">
+              {{ zone === 'Asia/Shanghai' ? 'Asia/Shanghai (UTC+8)' : zone }}
+            </option>
           </select>
         </label>
         <label class="space-y-1 sm:col-span-2">
@@ -580,11 +582,6 @@
       </div>
     </fieldset>
 
-    <label class="block space-y-1">
-      <span class="block text-xs font-medium text-gray-600 dark:text-gray-300">{{ t('benefit.reason') }}</span>
-      <input v-model.trim="reason" class="input" required />
-    </label>
-
     <div class="flex flex-wrap gap-2">
       <button type="submit" class="btn btn-primary" :disabled="saving || !form.group_id">
         {{ t('benefit.timedOpen.editor.saveDraft') }}
@@ -598,6 +595,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { formatLocalHHMM, localDateKey } from '@/utils/timedOpen'
 import type { Group } from '@/types'
 import {
   editMarketing,
@@ -627,14 +625,21 @@ const app = useAppStore()
 const weekdayOptions = ['1', '2', '3', '4', '5', '6', '0']
 const existingId = computed(() => props.initialRow?.id ?? 0)
 const existingVersion = computed(() => props.initialRow?.version ?? 0)
+const timezoneOptions = computed(() => {
+  const zones = ['Asia/Shanghai', 'UTC', 'America/New_York', 'Europe/London', 'Asia/Tokyo']
+  const saved = props.initialRow?.spec?.timezone
+  if (saved && !zones.includes(saved)) zones.push(saved)
+  return zones
+})
 
 function defaultSpec(): TimedOpenCampaignSpec {
+  const now = Math.floor(Date.now() / 60000) * 60000
   return {
     name: '',
     description: '',
     group_id: 0,
-    starts_at: new Date().toISOString(),
-    ends_at: new Date(Date.now() + 7 * 86400000).toISOString(),
+    starts_at: new Date(now).toISOString(),
+    ends_at: new Date(now + 7 * 86400000).toISOString(),
     timezone: 'Asia/Shanghai',
     visibility_mode: 'advance_preview',
     allow_prebind: true,
@@ -669,16 +674,33 @@ function defaultSpec(): TimedOpenCampaignSpec {
   }
 }
 
-function toShanghaiInput(isoStr: string): string {
-  if (!isoStr) return ''
-  const d = new Date(isoStr)
-  if (Number.isNaN(d.getTime())) return ''
-  return new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 16)
+function dateTimeInput(instant: string | number, timezone: string): string {
+  const date = localDateKey(instant, timezone)
+  return date ? `${date}T${formatLocalHHMM(instant, timezone)}` : ''
 }
 
-function fromShanghaiInput(val: string): string {
-  if (!val) return ''
-  return new Date(val + '+08:00').toISOString()
+// Retain the original instant (including seconds) until this field is edited.
+// On a DST transition try both offsets and reject nonexistent local times.
+function campaignBound(field: 'starts_at' | 'ends_at') {
+  return computed({
+    get: () => dateTimeInput(form.value[field], form.value.timezone),
+    set(value: string) {
+      const { timezone } = form.value
+      if (value) {
+        const wallTime = Date.parse(value + 'Z')
+        for (const sample of [wallTime - 86400000, wallTime + 86400000]) {
+          const offset = Date.parse(dateTimeInput(sample, timezone) + 'Z') - sample
+          const instant = wallTime - offset
+          if (dateTimeInput(instant, timezone) === value) {
+            form.value[field] = new Date(instant).toISOString()
+            return
+          }
+        }
+        app.showError(t('benefit.timedOpen.editor.invalidLocalTime', { timezone }))
+      }
+      form.value[field] = ''
+    }
+  })
 }
 
 const form = ref<TimedOpenCampaignSpec>(defaultSpec())
@@ -762,14 +784,13 @@ const randomFeasibilityWarning = computed(() => {
 })
 
 const allowPrebind = ref(true)
-const startsLocal = ref('')
-const endsLocal = ref('')
+const startsLocal = campaignBound('starts_at')
+const endsLocal = campaignBound('ends_at')
 const selectedSignupSources = ref<string[]>([])
 const legacyCustomSignupSources = ref<string[]>([])
 const subGroupIdsText = ref('')
 const whitelistText = ref('')
 const blacklistText = ref('')
-const reason = ref('')
 const newWeekdayKey = ref('6')
 const saving = ref(false)
 const previewBusy = ref(false)
@@ -793,7 +814,7 @@ function hydrateFromProps() {
   const src = props.initialRow?.spec
   const next = src ? (JSON.parse(JSON.stringify(src)) as TimedOpenCampaignSpec) : defaultSpec()
   if (!next.manual_rule) next.manual_rule = { default_windows: [{ start: '10:00', end: '12:00' }] }
-  if (!next.manual_rule.default_windows?.length) next.manual_rule.default_windows = [{ start: '10:00', end: '12:00' }]
+  if (!next.manual_rule.default_windows) next.manual_rule.default_windows = []
   if (!next.manual_rule.weekday_rules) next.manual_rule.weekday_rules = {}
   if (!next.random_rule) next.random_rule = defaultSpec().random_rule
   const savedStep = Number(next.random_rule.step_minutes)
@@ -802,10 +823,9 @@ function hydrateFromProps() {
       ? savedStep
       : null
   if (!next.audience) next.audience = defaultSpec().audience
+  if (!next.timezone) next.timezone = 'Asia/Shanghai'
   form.value = next
   allowPrebind.value = next.allow_prebind !== false
-  startsLocal.value = toShanghaiInput(next.starts_at)
-  endsLocal.value = toShanghaiInput(next.ends_at)
   const normalizedSources = Array.from(
     new Set(
       (next.audience.allowed_signup_sources || [])
@@ -820,7 +840,6 @@ function hydrateFromProps() {
   subGroupIdsText.value = (next.audience.subscription_group_ids || []).join(', ')
   whitelistText.value = (next.audience.whitelist_user_ids || []).join(', ')
   blacklistText.value = (next.audience.blacklist_user_ids || []).join(', ')
-  reason.value = ''
   previewDays.value = []
   previewError.value = ''
 }
@@ -874,8 +893,6 @@ function parseIds(text: string): number[] | undefined {
 
 function buildPayloadSpec(): TimedOpenCampaignSpec {
   const spec = JSON.parse(JSON.stringify(form.value)) as TimedOpenCampaignSpec
-  spec.starts_at = fromShanghaiInput(startsLocal.value)
-  spec.ends_at = fromShanghaiInput(endsLocal.value)
   spec.allow_prebind = allowPrebind.value
   if (spec.audience.mode === 'whitelist') {
     spec.audience.include_restricted_public_users = false
@@ -900,21 +917,12 @@ function buildPayloadSpec(): TimedOpenCampaignSpec {
   return spec
 }
 
-function formatClock(isoStr: string, tz: string): string {
-  return new Date(isoStr).toLocaleTimeString('en-GB', {
-    timeZone: tz || 'Asia/Shanghai',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  })
-}
-
 function formatWindowSpan(w: TimedOpenMaterializedWindow, tz: string): string {
-  return `${formatClock(w.starts_at, tz)}–${formatClock(w.ends_at, tz)}`
+  return `${formatLocalHHMM(w.starts_at, tz)}–${formatLocalHHMM(w.ends_at, tz)}`
 }
 
 function minutesOfDay(isoStr: string, tz: string): number {
-  const hhmm = formatClock(isoStr, tz)
+  const hhmm = formatLocalHHMM(isoStr, tz)
   const [h, m] = hhmm.split(':').map(Number)
   return h * 60 + m
 }
@@ -953,8 +961,7 @@ async function save() {
     const spec = buildPayloadSpec()
     const payload: Record<string, unknown> = {
       campaign_type: 'group_timed_open',
-      timed_open: spec,
-      reason: reason.value
+      timed_open: spec
     }
     if (existingId.value > 0) {
       payload.id = existingId.value

@@ -37,6 +37,7 @@ export interface Definition<T> {
   campaign_type?: 'recharge_token_benefit' | 'group_timed_open'
   version: number
   spec: T
+  published?: T | null
   status: string
   published_version?: number
 }
@@ -316,7 +317,7 @@ export async function overrideTimedOpenSchedule(
     schedule_date: string
     is_closed: boolean
     windows: TimedOpenTimeRange[]
-    reason: string
+    reason?: string
   }
 ) {
   return (
@@ -325,7 +326,7 @@ export async function overrideTimedOpenSchedule(
 }
 export async function regenerateTimedOpenSchedule(
   id: number,
-  body: { schedule_date: string; force: boolean; reason: string }
+  body: { schedule_date: string; force: boolean; reason?: string }
 ) {
   return (
     await apiClient.post<TimedOpenScheduleDTO>(
@@ -336,7 +337,7 @@ export async function regenerateTimedOpenSchedule(
 }
 export async function emergencyToggleTimedOpen(
   id: number,
-  body: { mode: 'open_now' | 'close_now'; duration_minutes?: number; reason: string }
+  body: { mode: 'open_now' | 'close_now'; duration_minutes?: number; reason?: string }
 ) {
   return (
     await apiClient.post<Record<string, unknown>>(

@@ -93,14 +93,15 @@ type TimedOpenGrant struct {
 // GroupTimedOpenInfo exposes user-facing timed-open metadata on group DTOs.
 // For blind_box campaigns before a window opens, future timestamps MUST remain nil.
 type GroupTimedOpenInfo struct {
-	GrantOnly           bool       `json:"grant_only"`
-	CampaignID          int64      `json:"campaign_id"`
-	CampaignName        string     `json:"campaign_name"`
-	Status              string     `json:"status"`
-	BlindBox            bool       `json:"blind_box"`
-	CurrentWindowEndsAt *time.Time `json:"current_window_ends_at"`
-	NextWindowStartsAt  *time.Time `json:"next_window_starts_at"`
-	NextWindowEndsAt    *time.Time `json:"next_window_ends_at"`
+	GrantOnly           bool           `json:"grant_only"`
+	CampaignID          int64          `json:"campaign_id"`
+	CampaignName        string         `json:"campaign_name"`
+	Status              string         `json:"status"`
+	BlindBox            bool           `json:"blind_box"`
+	CurrentWindowEndsAt *time.Time     `json:"current_window_ends_at"`
+	NextWindowStartsAt  *time.Time     `json:"next_window_starts_at"`
+	NextWindowEndsAt    *time.Time     `json:"next_window_ends_at"`
+	WindowLocation      *time.Location `json:"-"`
 }
 
 // TimedOpenTimeRange represents a local wall-clock interval [Start, End) in HH:MM.
@@ -450,14 +451,33 @@ func ceilDiv(a, b int) int {
 	return (a + b - 1) / b
 }
 
-func localWindowToUTC(day time.Time, loc *time.Location, startMin, endMin int) (TimedOpenMaterializedWindow, error) {
-	base := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
-	start := base.Add(time.Duration(startMin) * time.Minute).UTC()
-	end := base.Add(time.Duration(endMin) * time.Minute).UTC()
-	if !end.After(start) {
-		return TimedOpenMaterializedWindow{}, invalidTimedOpen("Window end must be after start")
+// Store a local calendar date as a date-only value for weekday selection and
+// arithmetic. Some timezones skip midnight, which can normalize to yesterday.
+func timedOpenCalendarDate(local time.Time) time.Time {
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func localWindowToUTC(day time.Time, loc *time.Location, startMin, endMin int) TimedOpenMaterializedWindow {
+	// Each endpoint is a wall clock reading, including on 23/25-hour days.
+	// Try the earlier offset first so a repeated time resolves consistently.
+	at := func(minute int) time.Time {
+		wall := time.Date(day.Year(), day.Month(), day.Day(), 0, minute, 0, 0, time.UTC)
+		_, before := wall.Add(-24 * time.Hour).In(loc).Zone()
+		first := wall.Add(-time.Duration(before) * time.Second)
+		_, offset := first.In(loc).Zone()
+		if offset == before {
+			return first
+		}
+		adjusted := wall.Add(-time.Duration(offset) * time.Second)
+		if _, actual := adjusted.In(loc).Zone(); actual == offset {
+			return adjusted
+		}
+		// A skipped local time maps to the transition itself. Windows entirely
+		// inside the gap collapse to zero and are omitted by clipToCampaignBounds.
+		transition, _ := first.In(loc).ZoneBounds()
+		return transition.UTC()
 	}
-	return TimedOpenMaterializedWindow{StartsAt: start, EndsAt: end}, nil
+	return TimedOpenMaterializedWindow{StartsAt: at(startMin), EndsAt: at(endMin)}
 }
 
 func clipToCampaignBounds(win TimedOpenMaterializedWindow, campaignStart, campaignEnd time.Time) (TimedOpenMaterializedWindow, bool) {
@@ -484,7 +504,7 @@ func GenerateDailyWindows(spec TimedOpenCampaignSpec, localDay time.Time, provid
 	if err != nil {
 		return TimedOpenDayPreview{}, err
 	}
-	day := time.Date(localDay.Year(), localDay.Month(), localDay.Day(), 0, 0, 0, 0, loc)
+	day := timedOpenCalendarDate(localDay)
 	wd := int(day.Weekday())
 	preview := TimedOpenDayPreview{
 		ScheduleDate: day.Format("2006-01-02"),
@@ -513,10 +533,7 @@ func GenerateDailyWindows(spec TimedOpenCampaignSpec, localDay time.Time, provid
 			if parseErr != nil {
 				return TimedOpenDayPreview{}, parseErr
 			}
-			w, wErr := localWindowToUTC(day, loc, st, en)
-			if wErr != nil {
-				return TimedOpenDayPreview{}, wErr
-			}
+			w := localWindowToUTC(day, loc, st, en)
 			if clipped, ok := clipToCampaignBounds(w, spec.StartsAt, spec.EndsAt); ok {
 				preview.Windows = append(preview.Windows, clipped)
 			}
@@ -539,10 +556,7 @@ func GenerateDailyWindows(spec TimedOpenCampaignSpec, localDay time.Time, provid
 		preview.Seed = &seed
 		spans := generateRandomSpansOneShot(spec.RandomRule, seed)
 		for _, sp := range spans {
-			w, wErr := localWindowToUTC(day, loc, sp[0], sp[1])
-			if wErr != nil {
-				return TimedOpenDayPreview{}, wErr
-			}
+			w := localWindowToUTC(day, loc, sp[0], sp[1])
 			if clipped, ok := clipToCampaignBounds(w, spec.StartsAt, spec.EndsAt); ok {
 				preview.Windows = append(preview.Windows, clipped)
 			}
@@ -649,10 +663,9 @@ func PreviewTimedOpenSchedule(spec TimedOpenCampaignSpec, fromDate string, days 
 	}
 	var startDay time.Time
 	if strings.TrimSpace(fromDate) == "" {
-		now := time.Now().In(loc)
-		startDay = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		startDay = timedOpenCalendarDate(time.Now().In(loc))
 	} else {
-		parsed, parseErr := time.ParseInLocation("2006-01-02", strings.TrimSpace(fromDate), loc)
+		parsed, parseErr := time.Parse(time.DateOnly, strings.TrimSpace(fromDate))
 		if parseErr != nil {
 			return nil, invalidTimedOpen("from must be YYYY-MM-DD")
 		}

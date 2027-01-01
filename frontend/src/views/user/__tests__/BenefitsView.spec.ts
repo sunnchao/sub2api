@@ -218,6 +218,26 @@ describe('BenefitsView', () => {
     vi.useRealTimers()
   })
 
+  it('picks up a republished campaign when returning to a previously empty tab', async () => {
+    vi.setSystemTime(new Date('2026-12-31T17:20:41+08:00'))
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const wrapper = mountBenefits()
+    try {
+      await flushPromises()
+      expect(wrapper.find('[data-test="timed-open-empty"]').exists()).toBe(true)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(getUserTimedOpenCampaignsMock).toHaveBeenCalledTimes(1)
+      getUserTimedOpenCampaignsMock.mockResolvedValueOnce([sampleTimedOpenItem])
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(wrapper.text()).toContain('16:00–20:00')
+    } finally {
+      wrapper.unmount()
+      hidden.mockRestore()
+    }
+  })
+
   it('shows accessible skeleton while timed-open loads and renders cards immediately even while available and keys are pending', async () => {
     const timedOpenDef = createDeferred<UserTimedOpenItem[]>()
     const groupsDef = createDeferred<Group[]>()
@@ -415,6 +435,36 @@ describe('BenefitsView', () => {
     expect(wrapper.text()).toContain('新客福利包')
     expect(wrapper.get('[data-test="benefit-panel-summary"]').attributes('data-refresh-key')).toBe('1')
     expect(wrapper.get('[data-test="benefit-panel-usage"]').attributes('data-refresh-key')).toBe('1')
+  })
+
+  it('updates an open page after a window is republished and never lets a late poll undo refresh', async () => {
+    vi.setSystemTime(new Date('2026-12-31T17:20:41+08:00'))
+    const updated = {
+      ...sampleTimedOpenItem,
+      status: 'upcoming' as const,
+      current_window_ends_at: null,
+      today_windows: [{ starts_at: '2026-12-31T13:00:00Z', ends_at: '2026-12-31T14:00:00Z' }]
+    }
+    getUserTimedOpenCampaignsMock.mockResolvedValueOnce([sampleTimedOpenItem]).mockResolvedValueOnce([updated])
+    const wrapper = mountBenefits()
+    await flushPromises()
+    expect(wrapper.text()).toContain('16:00–20:00')
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(wrapper.text()).toContain('21:00–22:00')
+    expect(wrapper.text()).not.toContain('16:00–20:00')
+    expect(wrapper.find('[data-test="benefits-tab-timed-open-live"]').exists()).toBe(false)
+
+    const delayed = createDeferred<UserTimedOpenItem[]>()
+    getUserTimedOpenCampaignsMock.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce([])
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(wrapper.find('[data-test="benefits-refreshing-indicator"]').exists()).toBe(false)
+    await wrapper.get('[data-test="benefits-refresh-btn"]').trigger('click')
+    await flushPromises()
+    delayed.resolve([updated])
+    await flushPromises()
+    expect(wrapper.find('[data-test="timed-open-empty"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('cleans up the countdown interval timer on unmount', async () => {

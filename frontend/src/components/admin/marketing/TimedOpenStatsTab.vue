@@ -91,7 +91,7 @@
           <thead class="bg-gray-50 text-gray-500 dark:bg-dark-800 dark:text-gray-300">
             <tr>
               <th class="p-3">{{ t('benefit.timedOpen.drawer.date') }}</th>
-              <th class="p-3">{{ t('benefit.timedOpen.stats.windowTime') }}</th>
+              <th class="p-3">{{ t('benefit.timedOpen.stats.windowTime') }} ({{ timezone }})</th>
               <th class="p-3">{{ t('benefit.status') }}</th>
               <th class="p-3">{{ t('benefit.timedOpen.stats.grantedCol') }}</th>
               <th class="p-3">{{ t('benefit.timedOpen.stats.baselineCol') }}</th>
@@ -100,7 +100,9 @@
           <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
             <tr v-for="w in stats.windows" :key="w.window_id">
               <td class="p-3 font-medium">{{ w.schedule_date }}</td>
-              <td class="p-3">{{ benefitDate(w.starts_at) }} – {{ benefitDate(w.ends_at) }}</td>
+              <td class="p-3">
+                {{ formatDateTimeShort(w.starts_at, timezone) }} – {{ formatDateTimeShort(w.ends_at, timezone) }}
+              </td>
               <td class="p-3">
                 {{
                   w.status === 'cancelled'
@@ -127,11 +129,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { addDaysToDateKey, formatDateTimeShort, localDateKey } from '@/utils/timedOpen'
 import {
-  benefitDate,
   getTimedOpenStats,
   marketing,
   type Definition,
@@ -151,9 +153,26 @@ const selectedCampaignId = ref(0)
 const loading = ref(false)
 const stats = ref<TimedOpenStatsResponse | null>(null)
 
-const today = new Date()
-const fromDate = ref(new Date(today.getTime() - 13 * 86400000 + 8 * 3600000).toISOString().slice(0, 10))
-const toDate = ref(new Date(today.getTime() + 86400000 + 8 * 3600000).toISOString().slice(0, 10))
+const timezone = computed(() => {
+  const campaign = campaigns.value.find((row) => row.id === selectedCampaignId.value)
+  return campaign?.published?.timezone || campaign?.spec?.timezone || 'Asia/Shanghai'
+})
+const fromDate = ref('')
+const toDate = ref('')
+
+const defaultRange = computed(() => {
+  const today = localDateKey(Date.now(), timezone.value)
+  return { from: addDaysToDateKey(today, -13), to: addDaysToDateKey(today, 1) }
+})
+watch(
+  defaultRange,
+  (range, previous) => {
+    if (previous && (fromDate.value !== previous.from || toDate.value !== previous.to)) return
+    fromDate.value = range.from
+    toDate.value = range.to
+  },
+  { immediate: true, flush: 'sync' }
+)
 
 async function loadCampaigns() {
   try {

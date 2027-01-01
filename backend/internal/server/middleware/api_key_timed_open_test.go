@@ -96,6 +96,26 @@ func TestTimedOpenMiddlewareSingleMultiAndGemini(t *testing.T) {
 		require.NotContains(t, wg.Body.String(), "2027-")
 	})
 
+	t.Run("advance_preview_uses_campaign_timezone", func(t *testing.T) {
+		eval := service.NewTimedOpenRuntimeCache(nil, nil)
+		start := time.Date(2027, 1, 1, 4, 15, 0, 0, time.UTC)
+		eval.ReplaceSnapshotForTest(map[int64]service.TimedOpenCampaignSpec{
+			7: {
+				GroupID:  10,
+				StartsAt: start.Add(-2 * time.Hour),
+				EndsAt:   start.Add(3 * time.Hour),
+				Timezone: "Pacific/Kiritimati",
+			},
+		}, []service.TimedOpenWindowDTO{
+			{ID: 77, CampaignID: 7, GroupID: 10, StartsAt: start, EndsAt: start.Add(75 * time.Minute)},
+		})
+		result := eval.EvaluateAccess(context.Background(), user, 10, start.Add(-time.Hour), nil)
+		require.Equal(t, service.TimedOpenDecisionClosedWindow, result.Decision)
+		message := timedOpenClosedAuthError(result.Info).Message
+		require.Contains(t, message, "18:15–19:30")
+		require.Contains(t, message, "Pacific/Kiritimati")
+	})
+
 	t.Run("multi_group_skips_closed_timed_open_and_switches_back_when_open", func(t *testing.T) {
 		key := &service.APIKey{
 			ID:       2,

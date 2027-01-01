@@ -15,7 +15,7 @@ import (
 type MarketingEdit struct {
 	ID           int64                  `json:"id"`
 	Version      int                    `json:"version"`
-	Reason       string                 `json:"reason"`
+	Reason       string                 `json:"reason,omitempty"`
 	CampaignType string                 `json:"campaign_type,omitempty"`
 	Campaign     MarketingCampaign      `json:"campaign"`
 	TimedOpen    *TimedOpenCampaignSpec `json:"timed_open,omitempty"`
@@ -27,6 +27,15 @@ type MarketingEdit struct {
 	Usage        string                 `json:"usage"`
 	Request      string                 `json:"request"`
 	ConfirmedAt  *time.Time             `json:"confirmed_at"`
+}
+
+// Older clients can still supply an audit note. New clients only send the
+// action, which also provides a non-empty detail for review resolutions.
+func marketingAuditReason(reason, action string) string {
+	if strings.TrimSpace(reason) == "" {
+		return action
+	}
+	return reason
 }
 
 func (m *MarketingService) Edit(ctx context.Context, actor int64, action string, in MarketingEdit) (any, error) {
@@ -41,9 +50,10 @@ func (m *MarketingService) Edit(ctx context.Context, actor int64, action string,
 		t, gap := c.tier(in.Cents)
 		return map[string]any{"tier": t, "gap": gap, "budget": t.budget(c.Mode)}, nil
 	}
-	if actor <= 0 || strings.TrimSpace(in.Reason) == "" {
-		return nil, invalidBenefit("An audit reason is required")
+	if actor <= 0 {
+		return nil, invalidBenefit("An administrator is required")
 	}
+	in.Reason = marketingAuditReason(in.Reason, action)
 	if (action == "meter" || action == "release" || action == "verify" || action == "resume") && strings.TrimSpace(in.Receipt) == "" {
 		return nil, invalidBenefit("A provider receipt reference is required")
 	}
@@ -177,25 +187,24 @@ func (m *MarketingService) Edit(ctx context.Context, actor int64, action string,
 			if meta.CampaignType == "" {
 				meta.CampaignType = CampaignTypeRechargeTokenBenefit
 			}
-			var timedOpenSpec TimedOpenCampaignSpec
+			var timedRow struct {
+				Spec      TimedOpenCampaignSpec `json:"spec"`
+				Published TimedOpenCampaignSpec `json:"published"`
+			}
 			if action == "publish" {
 				if meta.CampaignType == CampaignTypeGroupTimedOpen {
-					var row struct {
-						Spec TimedOpenCampaignSpec `json:"spec"`
-					}
-					if err = json.Unmarshal(before, &row); err != nil {
+					if err = json.Unmarshal(before, &timedRow); err != nil {
 						return err
 					}
-					if err = row.Spec.Validate(); err != nil {
+					if err = timedRow.Spec.Validate(); err != nil {
 						return err
 					}
-					if !row.Spec.EndsAt.After(time.Now()) {
+					if !timedRow.Spec.EndsAt.After(time.Now()) {
 						return invalidTimedOpen("Campaign has ended")
 					}
-					if err = validateTimedOpenTargetGroupTx(ctx, tx, row.Spec.GroupID); err != nil {
+					if err = validateTimedOpenTargetGroupTx(ctx, tx, timedRow.Spec.GroupID); err != nil {
 						return err
 					}
-					timedOpenSpec = row.Spec
 				} else {
 					var row struct{ Spec MarketingCampaign }
 					if err = json.Unmarshal(before, &row); err != nil {
@@ -226,7 +235,7 @@ func (m *MarketingService) Edit(ctx context.Context, actor int64, action string,
     published_version=CASE WHEN $2='published' THEN version ELSE published_version END,updated_at=now() WHERE id=$1 AND version=$3 AND status<>'ended' RETURNING id`, id, status, in.Version).Scan(&id)
 			if err == nil && meta.CampaignType == CampaignTypeGroupTimedOpen {
 				if action == "publish" {
-					if _, err = ensureTimedOpenSchedulesTx(ctx, tx, id, timedOpenSpec, time.Now().UTC()); err != nil {
+					if _, err = ensureTimedOpenSchedulesTx(ctx, tx, id, timedRow.Spec, time.Now().UTC(), &timedRow.Published); err != nil {
 						return err
 					}
 				}

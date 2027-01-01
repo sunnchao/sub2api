@@ -50,7 +50,7 @@ func (p *testRedisTimedOpenPubSub) SubscribeTimedOpenUpdates(ctx context.Context
 	}
 }
 
-// Covers migrations 274-279 double-replay idempotency and integration acceptance Cases
+// Covers migrations 274-280 double-replay idempotency and integration acceptance Cases
 // 4, 5, 6, 8, 9, 14, 15 (attribution/DB side), 16 (Phase 1 isolation), 17 (DB audience), and 18 (dual-scope stats).
 func TestTimedOpenEndToEndIntegration(t *testing.T) {
 	ctx := context.Background()
@@ -176,7 +176,7 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 			(101, 13, 1);
 	`)
 
-	// Replay migrations 274..279 TWICE (verifying idempotency and _notx single statement).
+	// Replay migrations 274..280 TWICE (verifying idempotency and _notx single statement).
 	migrationFiles := []string{
 		"274_marketing_token_benefits.sql",
 		"275_usage_benefit_billing_snapshot.sql",
@@ -184,6 +184,7 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 		"277_usage_benefit_key_index_notx.sql",
 		"278_marketing_group_timed_open.sql",
 		"279_usage_logs_timed_open_index_notx.sql",
+		"280_timed_open_emergency_window_end.sql",
 	}
 	for round := 1; round <= 2; round++ {
 		for _, name := range migrationFiles {
@@ -209,6 +210,9 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 		cacheB.Stop()
 	})
 	m := &MarketingService{BenefitStore: &BenefitStore{db: db}, timedOpen: cacheA}
+	t.Run("publish_replaces_materialized_windows", func(t *testing.T) {
+		testTimedOpenRepublish(t, m, cacheB)
+	})
 
 	// Case 14: Reject subscription group on draft save.
 	subSpec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
@@ -259,7 +263,7 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 	// Case 5: Manual override locks a future date; regenerate without force is rejected; sweep keeps it.
 	loc, _ := spec.Location()
 	tomorrow := now.In(loc).AddDate(0, 0, 2).Format("2006-01-02")
-	overridden, err := m.OverrideTimedOpenSchedule(ctx, 99, campaignID, tomorrow, false, []TimedOpenTimeRange{{Start: "11:00", End: "12:00"}}, "manual lock")
+	overridden, err := m.OverrideTimedOpenSchedule(ctx, 99, campaignID, tomorrow, false, []TimedOpenTimeRange{{Start: "11:00", End: "12:00"}}, "")
 	require.NoError(t, err)
 	require.True(t, overridden.Locked)
 	require.Len(t, overridden.Windows, 1)
@@ -276,12 +280,12 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 	require.Equal(t, TimedOpenScheduleSourceOverride, src)
 
 	// Force regenerate succeeds.
-	regen, err := m.RegenerateTimedOpenSchedule(ctx, 99, campaignID, tomorrow, true, "force regen")
+	regen, err := m.RegenerateTimedOpenSchedule(ctx, 99, campaignID, tomorrow, true, "")
 	require.NoError(t, err)
 	require.Equal(t, TimedOpenScheduleSourceAutoRandom, regen.Source)
 
 	// Case 8: Dual-instance emergency toggle propagates via Redis Pub/Sub within < 1s & writes audit.
-	resOpen, err := m.EmergencyToggleTimedOpen(ctx, 99, campaignID, "open_now", 30, "flash open")
+	resOpen, err := m.EmergencyToggleTimedOpen(ctx, 99, campaignID, "open_now", 30, "")
 	require.NoError(t, err)
 	winID, ok := resOpen["window_id"].(int64)
 	require.True(t, ok)
@@ -332,15 +336,15 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 	require.InDelta(t, 3.00, stats.Summary.BaselineActualUSD, 0.0001)
 
 	// Emergency close propagates to peer cache within < 1s.
-	_, err = m.EmergencyToggleTimedOpen(ctx, 99, campaignID, "close_now", 0, "flash close")
+	_, err = m.EmergencyToggleTimedOpen(ctx, 99, campaignID, "close_now", 0, " ")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		return cacheB.EvaluateAccess(ctx, user1, 10, time.Now().UTC(), nil).Decision == TimedOpenDecisionClosedWindow
 	}, 2*time.Second, 20*time.Millisecond)
 
 	var auditCnt int64
-	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM marketing_audit WHERE action = 'timed_open_emergency' AND target = $1`, campaignID).Scan(&auditCnt))
-	require.EqualValues(t, 2, auditCnt)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM marketing_audit WHERE action IN ('timed_open_emergency','timed_open_override','timed_open_regenerate') AND target = $1 AND actor=99 AND reason<>'' AND after_value IS NOT NULL`, campaignID).Scan(&auditCnt))
+	require.EqualValues(t, 4, auditCnt)
 
 	// Case 17 (DB predicates): require_real_payment & subscription_filter.
 	dbCache := NewTimedOpenRuntimeCache(db, nil) // Case 9: nil pubsub degrades cleanly without panic.
@@ -396,4 +400,217 @@ func TestTimedOpenEndToEndIntegration(t *testing.T) {
 
 	// Reload on no-pubsub cache succeeds directly from PostgreSQL (Case 9 fallback).
 	require.NoError(t, dbCache.Reload(ctx))
+}
+
+func testTimedOpenRepublish(t *testing.T, m *MarketingService, peer *TimedOpenRuntimeCache) {
+	ctx := context.Background()
+	spec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	spec.GroupID = 12
+	spec.Timezone = "Asia/Tokyo"
+	loc, err := spec.Location()
+	require.NoError(t, err)
+	now := time.Now().In(loc)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	spec.StartsAt = today.AddDate(0, 0, -3)
+	spec.ManualRule.DefaultWindows = []TimedOpenTimeRange{{Start: "05:00", End: "10:00"}}
+	var id int64
+	var version int
+	save := func() {
+		t.Helper()
+		out, err := m.Edit(ctx, 99, "campaigns", MarketingEdit{ID: id, Version: version, TimedOpen: &spec})
+		require.NoError(t, err)
+		var row struct {
+			ID      int64
+			Version int
+		}
+		require.NoError(t, json.Unmarshal(out.(json.RawMessage), &row))
+		id, version = row.ID, row.Version
+	}
+	publish := func() {
+		t.Helper()
+		_, err := m.Edit(ctx, 99, "publish", MarketingEdit{ID: id, Version: version})
+		require.NoError(t, err)
+	}
+	date := func(offset int) string { return today.AddDate(0, 0, offset).Format(time.DateOnly) }
+	schedules := func() []TimedOpenScheduleDTO {
+		t.Helper()
+		rows, err := m.ListTimedOpenSchedules(ctx, id, date(0), date(2))
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		return rows
+	}
+	user := &User{ID: 1}
+	access := func(cache *TimedOpenRuntimeCache, at time.Time) TimedOpenAccessResult {
+		return cache.EvaluateAccess(ctx, user, spec.GroupID, at, nil)
+	}
+	save()
+	publish()
+	oldStart := today.Add(5 * time.Hour)
+	old := access(m.timedOpen, oldStart)
+	require.Equal(t, TimedOpenDecisionAllowed, old.Decision)
+	_, err = m.db.Exec(`INSERT INTO usage_logs(request_id,user_id,api_key_id,group_id,created_at,timed_open_campaign_id,timed_open_window_id)
+		VALUES ('before-republish',1,1,12,$1,$2,$3)`, oldStart, id, old.Grant.WindowID)
+	require.NoError(t, err)
+	_, err = m.OverrideTimedOpenSchedule(ctx, 99, id, date(2), true, nil, "holiday")
+	require.NoError(t, err)
+	locked := schedules()[2]
+
+	spec.ManualRule.DefaultWindows = []TimedOpenTimeRange{{Start: "16:00", End: "18:00"}}
+	save()
+	_, err = m.SweepTimedOpenSchedules(ctx, now)
+	require.NoError(t, err)
+	require.True(t, m.timedOpen.IsGrantWindowActive(old.Grant, oldStart), "draft must not alter live access")
+	publish()
+	start, end := today.Add(16*time.Hour), today.Add(18*time.Hour)
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, oldStart).Decision)
+	require.False(t, m.timedOpen.IsGrantWindowActive(old.Grant, oldStart))
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, start.Add(-time.Nanosecond)).Decision)
+	require.Equal(t, TimedOpenDecisionAllowed, access(m.timedOpen, start).Decision)
+	require.Equal(t, TimedOpenDecisionAllowed, access(m.timedOpen, end.Add(-time.Nanosecond)).Decision)
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, end).Decision)
+	require.Eventually(t, func() bool {
+		return access(peer, oldStart).Decision == TimedOpenDecisionClosedWindow && access(peer, start).Decision == TimedOpenDecisionAllowed
+	}, 2*time.Second, 20*time.Millisecond)
+	manual := schedules()
+	for i, s := range manual[:2] {
+		require.Len(t, s.Windows, 2)
+		require.Equal(t, TimedOpenWindowStatusCancelled, s.Windows[0].Status)
+		require.Equal(t, TimedOpenWindowStatusScheduled, s.Windows[1].Status)
+		require.True(t, start.AddDate(0, 0, i).Equal(s.Windows[1].StartsAt))
+		require.True(t, end.AddDate(0, 0, i).Equal(s.Windows[1].EndsAt))
+	}
+	require.Equal(t, locked, manual[2])
+	stats, err := m.GetTimedOpenStats(ctx, id, date(0), date(0))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, stats.Summary.GrantedRequests)
+	publish()
+	require.Equal(t, manual, schedules())
+
+	// An existing live version could already have stale rows from an older server.
+	_, err = m.db.Exec(`UPDATE marketing_timed_open_windows SET starts_at=$1, ends_at=$2 WHERE id=$3`, oldStart, oldStart.Add(time.Hour), manual[0].Windows[1].ID)
+	require.NoError(t, err)
+	publish()
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, oldStart).Decision)
+	require.Equal(t, TimedOpenDecisionAllowed, access(m.timedOpen, start).Decision)
+
+	spec.ScheduleMode = TimedOpenScheduleModeAutoRandom
+	spec.RandomRule.SegmentsMax = 1
+	spec.RandomRule.AllowedStart, spec.RandomRule.AllowedEnd = "01:00", "04:00"
+	save()
+	publish()
+	random := schedules()
+	require.NotNil(t, random[0].Seed)
+	spec.Name = "renamed"
+	spec.VisibilityMode = TimedOpenVisibilityBlindBox
+	save()
+	publish()
+	require.Equal(t, random, schedules(), "metadata edits must not reroll random dates")
+	spec.RandomRule.AllowedStart, spec.RandomRule.AllowedEnd = "20:00", "23:00"
+	save()
+	publish()
+	updated := schedules()
+	require.Equal(t, locked, updated[2])
+	for i, s := range updated[:2] {
+		expected, err := GenerateDailyWindows(spec, today.AddDate(0, 0, i), s.Seed)
+		require.NoError(t, err)
+		var active []TimedOpenWindowDTO
+		for _, w := range s.Windows {
+			if w.Status == TimedOpenWindowStatusScheduled {
+				active = append(active, w)
+			}
+		}
+		require.Len(t, active, 1)
+		require.True(t, expected.Windows[0].StartsAt.Equal(active[0].StartsAt))
+		require.True(t, expected.Windows[0].EndsAt.Equal(active[0].EndsAt))
+	}
+	publish()
+	_, err = m.SweepTimedOpenSchedules(ctx, now)
+	require.NoError(t, err)
+	require.NoError(t, m.timedOpen.Reload(ctx))
+	require.Equal(t, updated, schedules())
+	closed := access(m.timedOpen, oldStart)
+	require.Equal(t, TimedOpenDecisionClosedWindow, closed.Decision)
+	require.Equal(t, TimedOpenStatusBlindBox, closed.Info.Status)
+	require.Nil(t, closed.Info.NextWindowStartsAt)
+	require.Nil(t, closed.Info.NextWindowEndsAt)
+
+	// An emergency close shortens an unlocked interval. Publishing the same
+	// rules again must not restore its former end or lock unrelated windows.
+	spec.ScheduleMode = TimedOpenScheduleModeManual
+	spec.ManualRule.DefaultWindows = []TimedOpenTimeRange{{
+		Start: now.Add(-time.Hour).Format("15:04"), End: now.Add(time.Hour).Format("15:04"),
+	}}
+	save()
+	publish()
+	// An ordinary stale end without a close audit must be corrected.
+	active := access(m.timedOpen, time.Now())
+	require.Equal(t, TimedOpenDecisionAllowed, active.Decision)
+	_, err = m.db.Exec("UPDATE marketing_timed_open_windows SET ends_at=$1 WHERE id=$2", now.Add(-20*time.Minute), active.Grant.WindowID)
+	require.NoError(t, err)
+	publish()
+	require.Equal(t, TimedOpenDecisionAllowed, access(m.timedOpen, time.Now()).Decision)
+	_, err = m.EmergencyToggleTimedOpen(ctx, 99, id, "close_now", 0, "")
+	require.NoError(t, err)
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, time.Now()).Decision)
+	publish()
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, time.Now()).Decision)
+	// An older server recorded the close in the audit log but did not yet
+	// store the original end. A repair publish must respect that close too.
+	_, err = m.db.Exec("UPDATE marketing_timed_open_windows SET scheduled_ends_at=NULL WHERE campaign_id=$1", id)
+	require.NoError(t, err)
+	publish()
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, time.Now()).Decision)
+	spec.ManualRule.DefaultWindows[0].End = now.Add(30 * time.Minute).Format("15:04")
+	save()
+	publish()
+	require.Equal(t, TimedOpenDecisionAllowed, access(m.timedOpen, time.Now()).Decision)
+
+	// Crossing the date line can leave an active overnight window whose old
+	// schedule date precedes yesterday in the new timezone.
+	spec.Timezone = "Etc/GMT+12"
+	west, err := spec.Location()
+	require.NoError(t, err)
+	spec.ManualRule.DefaultWindows = []TimedOpenTimeRange{{
+		Start: now.In(west).Add(-23 * time.Hour).Format("15:04"), End: now.In(west).Add(30 * time.Minute).Format("15:04"),
+	}}
+	save()
+	publish()
+	westAccess := access(m.timedOpen, now)
+	require.Equal(t, TimedOpenDecisionAllowed, westAccess.Decision)
+	stats, err = m.GetTimedOpenStats(ctx, id, date(0), date(0))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, stats.Summary.GrantedRequests, "a timezone change must not hide usage from the original schedule date")
+	spec.Timezone = "Pacific/Kiritimati"
+	east, err := spec.Location()
+	require.NoError(t, err)
+	spec.ManualRule.DefaultWindows = []TimedOpenTimeRange{{
+		Start: now.In(east).Add(2 * time.Hour).Format("15:04"), End: now.In(east).Add(3 * time.Hour).Format("15:04"),
+	}}
+	save()
+	publish()
+	require.False(t, m.timedOpen.IsGrantWindowActive(westAccess.Grant, now))
+	require.Equal(t, TimedOpenDecisionClosedWindow, access(m.timedOpen, now).Decision)
+	require.Equal(t, TimedOpenDecisionAllowed, access(m.timedOpen, now.Add(2*time.Hour)).Decision)
+
+	// A sweep late in a potential spill range must also retain a draw with no
+	// remaining windows, so the next sweep cannot reroll yesterday's seed.
+	spec.ScheduleMode = TimedOpenScheduleModeAutoRandom
+	spec.Timezone = "UTC"
+	spec.RandomRule.AllowedStart, spec.RandomRule.AllowedEnd = "23:00", "01:15"
+	spec.RandomRule.StepMinutes = 60
+	spec.RandomRule.DurationMinMinutes, spec.RandomRule.DurationMaxMinutes = 60, 60
+	save()
+	publish()
+	sweepTime := time.Date(now.Year(), now.Month(), now.Day()+20, 1, 5, 0, 0, time.UTC)
+	previousDate := sweepTime.AddDate(0, 0, -1).Format(time.DateOnly)
+	_, err = m.SweepTimedOpenSchedules(ctx, sweepTime)
+	require.NoError(t, err)
+	prior, err := m.ListTimedOpenSchedules(ctx, id, previousDate, previousDate)
+	require.NoError(t, err)
+	require.Len(t, prior, 1)
+	require.NotNil(t, prior[0].Seed)
+	require.Empty(t, prior[0].Windows)
+	changed, err := m.SweepTimedOpenSchedules(ctx, sweepTime.Add(time.Minute))
+	require.NoError(t, err)
+	require.False(t, changed)
 }

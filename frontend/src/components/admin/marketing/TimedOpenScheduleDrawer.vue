@@ -9,53 +9,43 @@
             {{ t('benefit.refresh') }}
           </button>
         </div>
-        <div class="grid gap-3 sm:grid-cols-4">
-          <div class="space-y-1.5 sm:col-span-2">
-            <label class="block space-y-1">
-              <span class="block text-xs text-gray-600 dark:text-gray-300">{{
-                t('benefit.timedOpen.drawer.durationMinutes')
-              }}</span>
-              <input
-                v-model.number="emergencyMinutes"
-                type="number"
-                min="5"
-                max="720"
-                class="input"
-                data-test="emergency-duration-input"
-              />
-            </label>
-            <div class="flex flex-wrap gap-1.5">
-              <button
-                v-for="preset in emergencyPresets"
-                :key="preset.value"
-                type="button"
-                :data-test="`emergency-preset-${preset.value}`"
-                class="rounded border px-2 py-0.5 text-[11px] transition-colors"
-                :class="
-                  emergencyMinutes === preset.value
-                    ? 'border-amber-500 bg-amber-100 font-medium text-amber-900 dark:border-amber-400 dark:bg-amber-900/50 dark:text-amber-200'
-                    : 'border-amber-200 bg-white/80 text-amber-800 hover:bg-amber-100/60 dark:border-amber-800/60 dark:bg-dark-800 dark:text-amber-300'
-                "
-                @click="emergencyMinutes = preset.value"
-              >
-                {{ preset.label }}
-              </button>
-            </div>
-          </div>
-          <label class="space-y-1 sm:col-span-2">
-            <span class="block text-xs text-gray-600 dark:text-gray-300">{{ t('benefit.reason') }}</span>
+        <div class="space-y-1.5 sm:max-w-sm">
+          <label class="block space-y-1">
+            <span class="block text-xs text-gray-600 dark:text-gray-300">{{
+              t('benefit.timedOpen.drawer.durationMinutes')
+            }}</span>
             <input
-              v-model.trim="emergencyReason"
+              v-model.number="emergencyMinutes"
+              type="number"
+              min="5"
+              max="720"
               class="input"
-              :placeholder="t('benefit.timedOpen.drawer.emergencyReasonPlaceholder')"
+              data-test="emergency-duration-input"
             />
           </label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="preset in emergencyPresets"
+              :key="preset.value"
+              type="button"
+              :data-test="`emergency-preset-${preset.value}`"
+              class="rounded border px-2 py-0.5 text-[11px] transition-colors"
+              :class="
+                emergencyMinutes === preset.value
+                  ? 'border-amber-500 bg-amber-100 font-medium text-amber-900 dark:border-amber-400 dark:bg-amber-900/50 dark:text-amber-200'
+                  : 'border-amber-200 bg-white/80 text-amber-800 hover:bg-amber-100/60 dark:border-amber-800/60 dark:bg-dark-800 dark:text-amber-300'
+              "
+              @click="emergencyMinutes = preset.value"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
         </div>
         <div class="flex flex-wrap gap-2">
           <button
             type="button"
             class="btn btn-primary"
-            :disabled="busy || !emergencyReason"
+            :disabled="busy"
             data-test="emergency-open-btn"
             @click="triggerEmergency('open_now')"
           >
@@ -64,7 +54,7 @@
           <button
             type="button"
             class="btn btn-danger"
-            :disabled="busy || !emergencyReason"
+            :disabled="busy"
             data-test="emergency-close-btn"
             @click="triggerEmergency('close_now')"
           >
@@ -120,7 +110,7 @@
                         : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
                     "
                   >
-                    {{ formatClock(w.starts_at, s.timezone) }}–{{ formatClock(w.ends_at, s.timezone) }}
+                    {{ formatLocalHHMM(w.starts_at, s.timezone) }}–{{ formatLocalHHMM(w.ends_at, s.timezone) }}
                   </span>
                 </div>
               </td>
@@ -188,10 +178,6 @@
             + {{ t('benefit.timedOpen.editor.addWindow') }}
           </button>
         </div>
-        <label class="block space-y-1">
-          <span class="block text-xs">{{ t('benefit.reason') }}</span>
-          <input v-model.trim="overrideReason" class="input" required />
-        </label>
         <button type="submit" class="btn btn-primary" :disabled="busy">
           {{ t('benefit.timedOpen.drawer.saveOverride') }}
         </button>
@@ -213,10 +199,6 @@
           <input v-model="regenForce" type="checkbox" class="rounded" />
           {{ t('benefit.timedOpen.drawer.forceRegenerate') }}
         </label>
-        <label class="block space-y-1">
-          <span class="block text-xs">{{ t('benefit.reason') }}</span>
-          <input v-model.trim="regenReason" class="input" required />
-        </label>
         <button type="submit" class="btn btn-primary" :disabled="busy">
           {{ t('benefit.confirm') }}
         </button>
@@ -230,6 +212,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useAppStore } from '@/stores/app'
+import { addDaysToDateKey, formatLocalHHMM, localDateKey } from '@/utils/timedOpen'
 import {
   emergencyToggleTimedOpen,
   listTimedOpenSchedules,
@@ -244,6 +227,7 @@ const props = defineProps<{
   campaignId: number
   campaignName: string
   scheduleMode?: string
+  timezone?: string
 }>()
 
 const emit = defineEmits<{
@@ -268,25 +252,13 @@ const emergencyPresets = computed(() => [
   { value: 60, label: t('benefit.timedOpen.editor.durationOption60') },
   { value: 120, label: t('benefit.timedOpen.editor.durationOption120') }
 ])
-const emergencyReason = ref('')
 
 const overrideDate = ref('')
 const overrideClosed = ref(false)
 const overrideWindows = ref<TimedOpenTimeRange[]>([{ start: '10:00', end: '12:00' }])
-const overrideReason = ref('')
 
 const regenDate = ref('')
 const regenForce = ref(false)
-const regenReason = ref('')
-
-function formatClock(isoStr: string, tz: string): string {
-  return new Date(isoStr).toLocaleTimeString('en-GB', {
-    timeZone: tz || 'Asia/Shanghai',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  })
-}
 
 function sourceLabel(src: string): string {
   const map: Record<string, string> = {
@@ -302,11 +274,8 @@ async function load() {
   if (!props.campaignId) return
   loading.value = true
   try {
-    const today = new Date()
-    const end = new Date(today.getTime() + 13 * 86400000)
-    const fmt = (d: Date) =>
-      new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10)
-    schedules.value = await listTimedOpenSchedules(props.campaignId, fmt(today), fmt(end))
+    const today = localDateKey(Date.now(), props.timezone)
+    schedules.value = await listTimedOpenSchedules(props.campaignId, today, addDaysToDateKey(today, 13))
   } catch (err) {
     app.showError((err as Error)?.message || t('benefit.error'))
   } finally {
@@ -334,19 +303,17 @@ function openOverride(s: TimedOpenScheduleDTO) {
     ? s.windows
         .filter((w) => w.status === 'scheduled')
         .map((w) => ({
-          start: formatClock(w.starts_at, s.timezone),
-          end: formatClock(w.ends_at, s.timezone)
+          start: formatLocalHHMM(w.starts_at, s.timezone),
+          end: formatLocalHHMM(w.ends_at, s.timezone)
         }))
     : [{ start: '10:00', end: '12:00' }]
   if (!overrideWindows.value.length) overrideWindows.value = [{ start: '10:00', end: '12:00' }]
-  overrideReason.value = ''
 }
 
 function openRegenerate(s: TimedOpenScheduleDTO) {
   overrideDate.value = ''
   regenDate.value = s.schedule_date
   regenForce.value = s.locked
-  regenReason.value = ''
 }
 
 async function submitOverride() {
@@ -355,8 +322,7 @@ async function submitOverride() {
     await overrideTimedOpenSchedule(props.campaignId, {
       schedule_date: overrideDate.value,
       is_closed: overrideClosed.value,
-      windows: overrideClosed.value ? [] : overrideWindows.value,
-      reason: overrideReason.value
+      windows: overrideClosed.value ? [] : overrideWindows.value
     })
     overrideDate.value = ''
     app.showSuccess(t('benefit.timedOpen.drawer.actionSuccess'))
@@ -374,8 +340,7 @@ async function submitRegenerate() {
   try {
     await regenerateTimedOpenSchedule(props.campaignId, {
       schedule_date: regenDate.value,
-      force: regenForce.value,
-      reason: regenReason.value
+      force: regenForce.value
     })
     regenDate.value = ''
     app.showSuccess(t('benefit.timedOpen.drawer.actionSuccess'))
@@ -393,10 +358,8 @@ async function triggerEmergency(mode: 'open_now' | 'close_now') {
   try {
     await emergencyToggleTimedOpen(props.campaignId, {
       mode,
-      duration_minutes: mode === 'open_now' ? emergencyMinutes.value : undefined,
-      reason: emergencyReason.value
+      duration_minutes: mode === 'open_now' ? emergencyMinutes.value : undefined
     })
-    emergencyReason.value = ''
     app.showSuccess(t('benefit.timedOpen.drawer.actionSuccess'))
     await load()
     emit('updated')

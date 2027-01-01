@@ -80,25 +80,26 @@ func (m *MarketingService) GetTimedOpenStats(ctx context.Context, campaignID int
 	if err != nil {
 		loc = time.UTC
 	}
-	nowLocal := time.Now().In(loc)
+	nowLocal := timedOpenCalendarDate(time.Now().In(loc))
 	if strings.TrimSpace(fromDate) == "" {
 		fromDate = nowLocal.AddDate(0, 0, -14).Format("2006-01-02")
 	}
 	if strings.TrimSpace(toDate) == "" {
 		toDate = nowLocal.AddDate(0, 0, 1).Format("2006-01-02")
 	}
-	fromDay, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(fromDate), loc)
+	fromDay, err := time.Parse(time.DateOnly, strings.TrimSpace(fromDate))
 	if err != nil {
 		return nil, invalidTimedOpen("from must be YYYY-MM-DD")
 	}
-	toDay, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(toDate), loc)
+	toDay, err := time.Parse(time.DateOnly, strings.TrimSpace(toDate))
 	if err != nil {
 		return nil, invalidTimedOpen("to must be YYYY-MM-DD")
 	}
-	rangeStart := fromDay.UTC()
-	rangeEnd := toDay.AddDate(0, 0, 1).UTC()
-	// Cross-midnight windows scheduled on toDate may extend into the next local day.
-	usageUpperBound := rangeEnd.Add(24 * time.Hour)
+	// Historical windows may have been published in a different timezone.
+	// Keep the index bounds wide enough for UTC+14 through UTC-12 and an
+	// overnight spill. The exact filter is the original schedule_date below.
+	rangeStart := fromDay.Add(-14 * time.Hour)
+	usageUpperBound := toDay.AddDate(0, 0, 2).Add(12 * time.Hour)
 
 	var groupName string
 	_ = m.db.QueryRowContext(ctx, `SELECT name FROM groups WHERE id = $1`, spec.GroupID).Scan(&groupName)

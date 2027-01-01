@@ -5,6 +5,7 @@ import enBenefit from '@/i18n/locales/en/benefit'
 import zhBenefit from '@/i18n/locales/zh/benefit'
 import TimedOpenCampaignEditor from '../TimedOpenCampaignEditor.vue'
 import type { Group } from '@/types'
+import type { TimedOpenCampaignSpec } from '@/api/benefits'
 
 const showSuccess = vi.fn()
 const showError = vi.fn()
@@ -66,6 +67,41 @@ const groups: Group[] = [
   } as Group
 ]
 
+const legacyRandomSpec: TimedOpenCampaignSpec = {
+  name: 'Legacy Random',
+  group_id: 11,
+  starts_at: '2026-12-31T00:00:00Z',
+  ends_at: '2027-01-07T00:00:00Z',
+  timezone: 'Asia/Shanghai',
+  visibility_mode: 'advance_preview',
+  allow_prebind: true,
+  preview_ahead_hours: 24,
+  schedule_mode: 'auto_random',
+  manual_rule: { default_windows: [{ start: '10:00', end: '12:00' }] },
+  random_rule: {
+    allowed_start: '09:00',
+    allowed_end: '22:00',
+    segments_min: 1,
+    segments_max: 2,
+    duration_min_minutes: 30,
+    duration_max_minutes: 90,
+    total_daily_minutes_cap: 180,
+    min_gap_minutes: 30,
+    step_minutes: 15,
+    active_weekdays: [1, 2, 3, 4, 5],
+    generate_ahead_days: 7
+  },
+  audience: {
+    mode: 'all',
+    include_restricted_public_users: false,
+    min_account_age_days: 0,
+    min_total_recharged: 0,
+    require_real_payment: false,
+    min_balance: 0,
+    subscription_filter: 'any'
+  }
+}
+
 describe('TimedOpenCampaignEditor', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -118,6 +154,57 @@ describe('TimedOpenCampaignEditor', () => {
     expect(wrapper.text()).toContain('2026-12-31')
   })
 
+  it('uses the campaign timezone and preserves exact bounds when editing only a weekday window', async () => {
+    const spec: TimedOpenCampaignSpec = {
+      ...legacyRandomSpec,
+      schedule_mode: 'manual',
+      name: 'Weekday only',
+      group_id: 11,
+      starts_at: '2027-03-14T06:30:45.123Z',
+      ends_at: '2027-03-14T21:15:13.427Z',
+      timezone: 'America/New_York',
+      manual_rule: { default_windows: [], weekday_rules: { '0': [{ start: '08:00', end: '09:00' }] } }
+    }
+    const wrapper = mount(TimedOpenCampaignEditor, {
+      props: { groups, initialRow: { id: 21, version: 3, spec } },
+      global: { plugins: [i18n] }
+    })
+    const dates = wrapper.findAll<HTMLInputElement>('input[type="datetime-local"]')
+    expect(dates.map((input) => input.element.value)).toEqual(['2027-03-14T01:30', '2027-03-14T17:15'])
+    const times = wrapper.findAll('input[type="time"]')
+    expect(times).toHaveLength(2)
+    await times[0].setValue('16:00')
+    await times[1].setValue('17:00')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(editMock).toHaveBeenLastCalledWith('campaigns', {
+      campaign_type: 'group_timed_open',
+      id: 21,
+      version: 3,
+      timed_open: {
+        ...spec,
+        manual_rule: { default_windows: [], weekday_rules: { '0': [{ start: '16:00', end: '17:00' }] } }
+      }
+    })
+    await dates[1].setValue('2027-03-14T18:45')
+    await wrapper.get('[data-test="timed-open-timezone"]').setValue('UTC')
+    expect(dates.map((input) => input.element.value)).toEqual(['2027-03-14T06:30', '2027-03-14T22:45'])
+    await wrapper.get('[data-test="timed-open-timezone"]').setValue('America/New_York')
+    await dates[0].setValue('2027-03-14T02:30')
+    expect(showError).toHaveBeenCalledWith(expect.stringContaining('America/New_York'))
+    expect(dates[0].element.value).toBe('')
+  })
+
+  it('displays saved campaign timezones outside the preset list', () => {
+    const spec = { ...legacyRandomSpec, timezone: 'Pacific/Kiritimati' }
+    const wrapper = mount(TimedOpenCampaignEditor, {
+      props: { groups, initialRow: { id: 32, version: 1, spec } },
+      global: { plugins: [i18n] }
+    })
+    expect(wrapper.get<HTMLSelectElement>('[data-test="timed-open-timezone"]').element.value).toBe(spec.timezone)
+    expect(wrapper.get<HTMLInputElement>('input[type="datetime-local"]').element.value).toBe('2026-12-31T14:00')
+  })
+
   it('defaults to 60/120 min options in auto_random mode and validates feasibility', async () => {
     const wrapper = mount(TimedOpenCampaignEditor, {
       props: { groups },
@@ -166,40 +253,7 @@ describe('TimedOpenCampaignEditor', () => {
         initialRow: {
           id: 42,
           version: 2,
-          spec: {
-            name: 'Legacy Random',
-            group_id: 11,
-            starts_at: '2026-12-31T00:00:00Z',
-            ends_at: '2027-01-07T00:00:00Z',
-            timezone: 'Asia/Shanghai',
-            visibility_mode: 'advance_preview',
-            allow_prebind: true,
-            preview_ahead_hours: 24,
-            schedule_mode: 'auto_random',
-            manual_rule: { default_windows: [{ start: '10:00', end: '12:00' }] },
-            random_rule: {
-              allowed_start: '09:00',
-              allowed_end: '22:00',
-              segments_min: 1,
-              segments_max: 2,
-              duration_min_minutes: 30,
-              duration_max_minutes: 90,
-              total_daily_minutes_cap: 180,
-              min_gap_minutes: 30,
-              step_minutes: 15,
-              active_weekdays: [1, 2, 3, 4, 5],
-              generate_ahead_days: 7
-            },
-            audience: {
-              mode: 'all',
-              include_restricted_public_users: false,
-              min_account_age_days: 0,
-              min_total_recharged: 0,
-              require_real_payment: false,
-              min_balance: 0,
-              subscription_filter: 'any'
-            }
-          }
+          spec: legacyRandomSpec
         }
       },
       global: { plugins: [i18n] }
@@ -211,17 +265,13 @@ describe('TimedOpenCampaignEditor', () => {
     expect((stepSelect.element as HTMLSelectElement).value).toBe('15')
     expect(stepSelect.text()).toContain('15 分钟（旧配置）')
 
-    const reasonInput = wrapper.findAll('input').find((el) => el.attributes('required') !== undefined && el.attributes('type') === undefined)
-    expect(reasonInput).toBeDefined()
-    await wrapper.find('form input[required]:not([type="datetime-local"])').setValue('Legacy')
-    // Set the last required input (reason).
-    const allInputs = wrapper.findAll('input[required]')
-    await allInputs[allInputs.length - 1].setValue('Keep legacy step')
+    expect(wrapper.text()).not.toContain('操作原因')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
     expect(editMock).toHaveBeenCalledTimes(1)
     const payload = editMock.mock.calls[0][1] as { timed_open: { random_rule: { step_minutes: number } } }
+    expect(payload).not.toHaveProperty('reason')
     expect(payload.timed_open.random_rule.step_minutes).toBe(15)
   })
 
@@ -307,8 +357,6 @@ describe('TimedOpenCampaignEditor', () => {
     await subGroupInput.setValue('12, 14')
 
     await wrapper.get('[data-test="timed-open-require-real-payment"]').setValue(true)
-    const allInputs = wrapper.findAll('input[required]')
-    await allInputs[allInputs.length - 1].setValue('Update audience filters')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 

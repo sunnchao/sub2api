@@ -238,9 +238,6 @@
             >
           </div>
         </template>
-        <label class="block"
-          >{{ label('reason') }}<input v-model.trim="reason" class="input" required
-        /></label>
         <div class="flex gap-2">
           <button class="btn btn-primary" :disabled="busy">
             {{ label(tab === 'templates' ? 'saveTemplate' : 'save') }}</button
@@ -270,7 +267,8 @@
                 <button
                   v-for="action in actions(row)"
                   :key="action"
-                  class="font-medium text-primary-600 dark:text-primary-400"
+                  class="font-medium text-primary-600 disabled:opacity-50 dark:text-primary-400"
+                  :disabled="busy || (action === 'publish' && editingTimedOpen && target.id === row.id)"
                   @click="begin(action, row)"
                 >
                   {{ label(action) }}
@@ -295,6 +293,7 @@
       :campaign-id="scheduleDrawer.id"
       :campaign-name="scheduleDrawer.name"
       :schedule-mode="scheduleDrawer.mode"
+      :timezone="scheduleDrawer.timezone"
       @close="scheduleDrawer.show = false"
       @updated="load(offset)"
     />
@@ -348,9 +347,6 @@
             >{{ label('expires_at') }}<input class="input" v-model="expires" type="datetime-local" required
           /></label>
         </template>
-        <label class="block"
-          >{{ label('reason') }}<input class="input" v-model.trim="reason" required
-        /></label>
         <button class="btn btn-primary" :disabled="busy">{{ label('confirm') }}</button>
       </form>
     </BaseDialog>
@@ -433,7 +429,7 @@ const columns = {
     'loss'
   ],
   exceptions: ['request_id', 'user_id', 'group_id', 'model', 'state', 'reserved', 'loss', 'created_at'],
-  audit: ['created_at', 'actor', 'action', 'target', 'reason', 'before_value', 'after_value'],
+  audit: ['created_at', 'actor', 'action', 'target', 'before_value', 'after_value'],
   timed_open_stats: []
 }
 type Tab = keyof typeof columns
@@ -448,7 +444,7 @@ const campaignTypeFilters = computed(() => [
 ])
 const editingTimedOpen = ref(false)
 const statsCampaignId = ref<number>(0)
-const scheduleDrawer = ref({ show: false, id: 0, name: '', mode: 'manual' })
+const scheduleDrawer = ref({ show: false, id: 0, name: '', mode: 'manual', timezone: 'Asia/Shanghai' })
 const isDefinition = computed(() => tab.value === 'campaigns' || tab.value === 'templates')
 const canFilter = computed(() => tab.value === 'grants' || tab.value === 'packs')
 const offset = ref(0),
@@ -462,8 +458,7 @@ const dateFields = ['starts', 'ends'] as const
 const editing = ref(false),
   busy = ref(false),
   target = ref<Row>({}),
-  operation = ref(''),
-  reason = ref('')
+  operation = ref('')
 const receipt = ref(''),
   usage = ref(''),
   confirmed = ref('')
@@ -617,7 +612,6 @@ async function models(route: BenefitRoute) {
 }
 async function openEditor(row: Row = {}) {
   target.value = row
-  reason.value = ''
   trial.value = undefined
   const spec = row.spec && JSON.parse(JSON.stringify(row.spec))
   if (tab.value === 'templates') {
@@ -681,11 +675,13 @@ function begin(action: string, row: Row) {
     return openEditor(row)
   }
   if (action === 'manageSchedules') {
+    const live = row.published ?? row.spec
     scheduleDrawer.value = {
       show: true,
       id: row.id,
-      name: row.spec?.name || '',
-      mode: row.spec?.schedule_mode || 'manual'
+      name: live?.name || '',
+      mode: live?.schedule_mode || 'manual',
+      timezone: live?.timezone || 'Asia/Shanghai'
     }
     return
   }
@@ -702,7 +698,6 @@ function begin(action: string, row: Row) {
   usage.value = ''
   operation.value = action
   target.value = row
-  reason.value = ''
   delta.value = 0
   expires.value = row.expires_at ? localDate(row.expires_at) : ''
 }
@@ -710,7 +705,7 @@ async function submit(action: string, data: object) {
   if (busy.value) return
   busy.value = true
   try {
-    await editMarketing(action, { ...data, reason: reason.value })
+    await editMarketing(action, data)
     operation.value = ''
     editing.value = false
     await load(offset.value)

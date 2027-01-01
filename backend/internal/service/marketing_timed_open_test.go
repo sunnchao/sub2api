@@ -121,6 +121,45 @@ func TestTimedOpenCrossMidnightWindow(t *testing.T) {
 	require.Equal(t, TimedOpenDecisionClosedWindow, resEnd.Decision)
 }
 
+func TestTimedOpenLocalWindowsAcrossDST(t *testing.T) {
+	spec := makeTimedOpenSpec(TimedOpenScheduleModeManual)
+	spec.Timezone = "America/New_York"
+	loc, err := spec.Location()
+	require.NoError(t, err)
+	spec.StartsAt = time.Date(2027, 1, 1, 0, 0, 0, 0, loc)
+	spec.EndsAt = spec.StartsAt.AddDate(1, 0, 0)
+	for _, tc := range []struct {
+		date, start, end, startUTC, endUTC string
+	}{
+		{"2027-03-13", "23:00", "04:00", "2027-03-14T04:00:00Z", "2027-03-14T08:00:00Z"},
+		{"2027-03-14", "02:15", "03:30", "2027-03-14T07:00:00Z", "2027-03-14T07:30:00Z"},
+		{"2027-03-14", "16:00", "18:00", "2027-03-14T20:00:00Z", "2027-03-14T22:00:00Z"},
+		{"2027-11-07", "16:00", "18:00", "2027-11-07T21:00:00Z", "2027-11-07T23:00:00Z"},
+	} {
+		spec.ManualRule.DefaultWindows = []TimedOpenTimeRange{{Start: tc.start, End: tc.end}}
+		days, err := PreviewTimedOpenSchedule(spec, tc.date, 1)
+		require.NoError(t, err)
+		require.Len(t, days[0].Windows, 1)
+		require.Equal(t, tc.startUTC, days[0].Windows[0].StartsAt.Format(time.RFC3339))
+		require.Equal(t, tc.endUTC, days[0].Windows[0].EndsAt.Format(time.RFC3339))
+	}
+	spec.ManualRule.DefaultWindows = []TimedOpenTimeRange{{Start: "02:00", End: "03:00"}}
+	days, err := PreviewTimedOpenSchedule(spec, "2027-03-14", 2)
+	require.NoError(t, err)
+	require.Empty(t, days[0].Windows, "the skipped hour cannot grant access")
+	require.Len(t, days[1].Windows, 1)
+
+	// Santiago skips local midnight. The Sunday rule must stay on Sunday.
+	spec.Timezone = "America/Santiago"
+	spec.ManualRule.WeekdayRules = map[string][]TimedOpenTimeRange{"0": {{Start: "16:00", End: "18:00"}}}
+	days, err = PreviewTimedOpenSchedule(spec, "2027-09-05", 2)
+	require.NoError(t, err)
+	require.Equal(t, "2027-09-05", days[0].ScheduleDate)
+	require.Equal(t, "2027-09-06", days[1].ScheduleDate)
+	require.Len(t, days[0].Windows, 1)
+	require.Equal(t, "2027-09-05T19:00:00Z", days[0].Windows[0].StartsAt.Format(time.RFC3339))
+}
+
 // Case 3: Auto-random mathematical feasibility validation + 30-day seed invariants.
 func TestTimedOpenRandomFeasibilityAndDistribution(t *testing.T) {
 	// Impossible configuration: 3 segments * 60 min + 2 * 30 min gap = 240 min > 180 min range.
