@@ -431,4 +431,81 @@ describe('views/user/CheckinView', () => {
     expect(wrapper.text()).toContain('Up Next')
     expect(wrapper.text()).not.toContain('Achieved')
   })
+
+  it('guards calendar cells and amounts against horizontal overflow with full-value tooltips', async () => {
+    setupDefaultMocks('')
+    mockedAPI.getStatus.mockResolvedValue({
+      enabled: true,
+      checked_in_today: true,
+      today_record: {
+        id: 1,
+        user_id: 1,
+        checkin_date: '2027-01-01',
+        streak_days: 1,
+        milestone_cycle_day: 1,
+        base_amount: 0.024,
+        milestone_bonus_amount: 0,
+        total_amount: 0.024,
+        validity_days: 7,
+        expires_at: '2027-01-08T00:00:00Z',
+        created_at: '2027-01-01T08:00:00Z'
+      },
+      current_streak: 1,
+      milestone_cycle_day: 1,
+      next_milestone: null,
+      milestones: [],
+      milestone_cycle_repeat: false,
+      reward_preview: {
+        reward_mode: 'random',
+        base_amount: 0,
+        min_amount: 0.005,
+        max_amount: 0.05,
+        amount_precision: 3,
+        validity_days: 7
+      },
+      eligibility: { eligible: true },
+      captcha_required: false,
+      expiring_summary: { total_active: 135.825, frozen_amount: 0, nearest_amount: 0.024 },
+      rules_description: '',
+      server_date: '2027-01-01',
+      timezone: 'Asia/Shanghai'
+    })
+    mockedAPI.getCalendar.mockResolvedValue({
+      month: '2027-01',
+      checked_dates: [
+        { date: '2027-01-01', base_amount: 0.024, milestone_bonus_amount: 0, total_amount: 0.024, milestone_hit: false },
+        { date: '2027-01-18', base_amount: 12.345, milestone_bonus_amount: 0, total_amount: 12.345, milestone_hit: false },
+        { date: '2027-01-25', base_amount: 123.456, milestone_bonus_amount: 0, total_amount: 123.456, milestone_hit: true }
+      ],
+      month_total_amount: 135.825,
+      month_checkin_days: 3
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const cells = wrapper.findAll('[data-testid="calendar-cell"]')
+    expect(cells.length).toBeGreaterThan(0)
+    for (const cell of cells) {
+      expect(cell.classes()).toContain('overflow-hidden')
+      expect(cell.classes()).toContain('min-w-0')
+      expect(cell.classes()).toContain('h-[58px]')
+      expect(cell.classes()).toContain('sm:h-[68px]')
+    }
+
+    const amounts = wrapper.findAll('[data-testid="calendar-cell-amount"]')
+    expect(amounts.map((el) => el.text())).toEqual(['+$0.024', '+$12.345', '+$123.456'])
+    expect(amounts.map((el) => el.attributes('title'))).toEqual(['+$0.024', '+$12.345', '+$123.456'])
+    for (const el of amounts) {
+      expect(el.classes()).toContain('min-w-0')
+      expect(el.classes()).toContain('max-w-full')
+      expect(el.classes()).toContain('truncate')
+      expect(el.classes()).toContain('whitespace-nowrap')
+      expect(el.classes()).toContain('sm:text-[11px]')
+      expect(el.classes()).toContain('md:text-xs')
+    }
+    expect(amounts[0].classes()).toContain('min-[360px]:text-[9px]')
+    expect(amounts[1].classes()).toContain('min-[390px]:text-[8.5px]')
+    expect(amounts[2].classes()).toContain('text-[8px]')
+  })
 })

@@ -158,8 +158,8 @@
         </div>
 
         <!-- Monthly Calendar Card -->
-        <div class="card p-6">
-          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="card px-2.5 py-4 sm:p-6">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3 px-1.5 sm:px-0">
             <div>
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
                 {{ t('checkin.page.calendarTitle') }}
@@ -203,17 +203,19 @@
           </div>
 
           <div v-else>
-            <div class="grid grid-cols-7 gap-1.5 text-center text-xs font-medium text-gray-500 dark:text-gray-400">
+            <div class="grid grid-cols-7 gap-0.5 text-center text-xs font-medium text-gray-500 dark:text-gray-400 min-[360px]:gap-1 sm:gap-1.5">
               <div v-for="wd in weekdayLabels" :key="wd" class="py-1.5">
                 {{ wd }}
               </div>
             </div>
-            <div class="mt-1 grid grid-cols-7 gap-1.5">
+            <div data-testid="checkin-calendar-grid" class="mt-1 grid grid-cols-7 gap-0.5 min-[360px]:gap-1 sm:gap-1.5">
               <div
                 v-for="(cell, idx) in calendarCells"
                 :key="idx"
+                data-testid="calendar-cell"
+                :title="cell.record ? formatCalendarAmount(cell.record.total_amount) : undefined"
                 :class="[
-                  'min-h-[64px] rounded-lg border p-1.5 text-xs transition-colors',
+                  'flex h-[58px] min-w-0 flex-col justify-between overflow-hidden rounded-lg border px-px py-1.5 text-xs transition-colors sm:h-[68px] sm:p-2',
                   !cell.day
                     ? 'border-transparent bg-transparent'
                     : cell.record
@@ -224,10 +226,10 @@
                 ]"
               >
                 <template v-if="cell.day">
-                  <div class="flex items-center justify-between">
+                  <div class="flex min-w-0 items-center justify-between gap-0.5 px-0.5 sm:px-0">
                     <span
                       :class="[
-                        'font-mono font-medium',
+                        'font-mono text-[10px] font-medium leading-4 min-[360px]:text-[11px] sm:text-xs',
                         cell.isToday
                           ? 'text-primary-600 dark:text-primary-400'
                           : 'text-gray-700 dark:text-gray-300'
@@ -239,11 +241,19 @@
                       v-if="cell.record?.milestone_hit"
                       name="trophy"
                       size="xs"
-                      class="text-amber-500"
+                      class="shrink-0 text-amber-500"
                     />
                   </div>
-                  <div v-if="cell.record" class="mt-1.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    +${{ formatAmount(cell.record.total_amount) }}
+                  <div
+                    v-if="cell.record"
+                    data-testid="calendar-cell-amount"
+                    :title="formatCalendarAmount(cell.record.total_amount)"
+                    :class="[
+                      'min-w-0 max-w-full truncate whitespace-nowrap text-center font-sans font-semibold leading-tight tracking-tighter proportional-nums text-emerald-700 dark:text-emerald-300 sm:text-left sm:font-mono sm:text-[11px] sm:tracking-normal sm:tabular-nums md:text-xs',
+                      calendarAmountSizeClass(cell.record.total_amount)
+                    ]"
+                  >
+                    {{ formatCalendarAmount(cell.record.total_amount) }}
                   </div>
                 </template>
               </div>
@@ -554,6 +564,24 @@ function formatAmount(value: number, precision = amountPrecision.value): string 
   const p = Math.min(4, Math.max(2, Number.isFinite(precision) ? Math.trunc(precision) : 2))
   if (!Number.isFinite(num)) return (0).toFixed(p)
   return num.toFixed(p)
+}
+
+function formatCalendarAmount(value: number): string {
+  return `+$${formatAmount(value)}`
+}
+
+function calendarAmountSizeClass(value: number): string {
+  const len = formatCalendarAmount(value).length
+  if (len <= 6) {
+    return 'text-[9px] min-[360px]:text-[10px]'
+  }
+  if (len === 7) {
+    return 'text-[8px] min-[360px]:text-[9px] min-[390px]:text-[9.5px] min-[420px]:text-[10px]'
+  }
+  if (len === 8) {
+    return 'text-[8px] min-[390px]:text-[8.5px] min-[420px]:text-[9.5px]'
+  }
+  return 'text-[8px] min-[420px]:text-[9px]'
 }
 
 const rewardPreviewText = computed(() => {
