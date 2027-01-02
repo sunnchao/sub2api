@@ -57,20 +57,22 @@ var (
 
 	// Strict Anthropic 404 model-not-found pattern: entire message must be
 	// "model: <id>" with no trailing failure clause (e.g. ", project not found"),
-	// and <id> must match the tested/resolved model ID.
-	batchAnthropicModelPrefixPattern = regexp.MustCompile(`(?i)^model:\s*([^\s,;]+)\s*$`)
+	// and <id> must match the tested/resolved model ID with exact case.
+	batchAnthropicModelPrefixPattern = regexp.MustCompile(`(?i)^model:\s*(['"\x60]?[^\s,;'"\x60()\[\]{}<>]+['"\x60]?)\s*$`)
 
-	// Strict model-ID-bound rejection patterns (R5-1 + R5-3): capture group 1
-	// is ALWAYS verified against the tested/resolved model ID set so ordinary
-	// nouns after "model" (input, configuration, output, response, metadata,
-	// etc.) can never be mistaken for a model ID, while unquoted rejections
-	// naming the actual tested ID (e.g. "Unsupported model jev-a") are accepted.
+	// Strict model-ID-bound rejection patterns (R5-1 + R5-3 + R6 P0-1/P1-2):
+	// Each token capture group reads a complete contiguous non-whitespace,
+	// non-delimiter token whose right boundary (\s or $) is completely disjoint
+	// from the token class so RE2 can NEVER backtrack at an internal dot (such
+	// as "jev-a.v2"). Captured tokens preserve original case and are matched
+	// case-sensitively against the tested/resolved model IDs after trimming only
+	// trailing sentence punctuation.
 	batchModelIDCapturePatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\b(?:the\s+)?(?:model|deployment|engine)\s+(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)\s+(?:does not exist|is not found|was not found|cannot be found|could not be found|not found|is not supported|not supported|is unsupported|is not available|not available|is unavailable|is invalid|is not valid|is not permitted|not permitted|is not allowed|not allowed|is not enabled|is not authorized|has been deprecated|is deprecated|has been retired|is retired|has been decommissioned|is decommissioned|not in whitelist)\b`),
-		regexp.MustCompile(`(?i)\b(?:unknown|invalid|unsupported|unrecognized|no such|deprecated|retired|decommissioned)\s+(?:model|deployment|engine)(?:\s*[:=]\s*|\s+)(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)(?:\s*(?:$|[.!?,;]))`),
-		regexp.MustCompile(`(?i)\b(?:do not have access to|does not have access to|not authorized to use|no access to|permission denied for|no available channel for)\s+(?:the\s+)?(?:model|deployment|engine)\s+(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)(?:\s*(?:$|[.!?,;]))`),
-		regexp.MustCompile(`(?i)\b(models/[a-z0-9._:/@-]+)\s+is\s+not\s+found\b`),
-		regexp.MustCompile(`(?i)\bunsupported\s+bedrock\s+model:\s*(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)`),
+		regexp.MustCompile(`(?i)\b(?:the\s+)?(?:model|deployment|engine)\s+(['"\x60]?[^\s,;'"\x60()\[\]{}<>]+['"\x60]?)\s+(?:does not exist|is not found|was not found|cannot be found|could not be found|not found|is not supported|not supported|is unsupported|is not available|not available|is unavailable|is invalid|is not valid|is not permitted|not permitted|is not allowed|not allowed|is not enabled|is not authorized|has been deprecated|is deprecated|has been retired|is retired|has been decommissioned|is decommissioned|not in whitelist)\b`),
+		regexp.MustCompile(`(?i)\b(?:unknown|invalid|unsupported|unrecognized|no such|deprecated|retired|decommissioned)\s+(?:model|deployment|engine)(?:\s*[:=]\s*|\s+)(['"\x60]?[^\s,;'"\x60()\[\]{}<>]+['"\x60]?[.!?]?)\s*$`),
+		regexp.MustCompile(`(?i)\b(?:do not have access to|does not have access to|not authorized to use|no access to|permission denied for|no available channel for)\s+(?:the\s+)?(?:model|deployment|engine)\s+(['"\x60]?[^\s,;'"\x60()\[\]{}<>]+['"\x60]?[.!?]?)\s*$`),
+		regexp.MustCompile(`(?i)\b(models/[^\s,;'"\x60()\[\]{}<>]+)\s+is\s+not\s+found\b`),
+		regexp.MustCompile(`(?i)\bunsupported\s+bedrock\s+model:\s*(['"\x60]?[^\s,;'"\x60()\[\]{}<>]+['"\x60]?[.!?]?)\s*$`),
 	}
 
 	// Standalone minimal model rejection phrases (entire trimmed message with
@@ -156,7 +158,7 @@ type structuredUpstreamError struct {
 	code    string
 	errType string
 	message string
-	param   string
+	params  []string
 	isJSON  bool
 }
 
@@ -190,14 +192,6 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 	if err := json.Unmarshal([]byte(candidate), &raw); err != nil {
 		return out
 	}
-	if arr, ok := raw.([]any); ok && len(arr) > 0 {
-		raw = arr[0]
-	}
-	obj, ok := raw.(map[string]any)
-	if !ok {
-		return out
-	}
-	out.isJSON = true
 
 	extractFromMap := func(m map[string]any) {
 		if m == nil {
@@ -218,38 +212,68 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 		if detail, ok := m["detail"].(string); ok && strings.TrimSpace(detail) != "" && out.message == "" {
 			out.message = strings.TrimSpace(detail)
 		}
+		// Collect ALL parameter alias values across both nested and top-level
+		// objects (R6 P1-1) so a conflicting param=model + field=messages is
+		// never masked by keeping only the first seen field.
 		for _, paramKey := range []string{"param", "field", "parameter"} {
-			if p, ok := m[paramKey].(string); ok && strings.TrimSpace(p) != "" && out.param == "" {
-				out.param = strings.TrimSpace(p)
-				break
+			if p, ok := m[paramKey].(string); ok && strings.TrimSpace(p) != "" {
+				out.params = append(out.params, strings.TrimSpace(p))
 			}
 		}
 	}
 
-	if errField, exists := obj["error"]; exists {
-		switch typed := errField.(type) {
-		case map[string]any:
-			extractFromMap(typed)
-		case string:
-			if strings.TrimSpace(typed) != "" {
-				out.message = strings.TrimSpace(typed)
+	extractFromObject := func(obj map[string]any) {
+		if obj == nil {
+			return
+		}
+		out.isJSON = true
+		if errField, exists := obj["error"]; exists {
+			switch typed := errField.(type) {
+			case map[string]any:
+				extractFromMap(typed)
+			case string:
+				if strings.TrimSpace(typed) != "" && out.message == "" {
+					out.message = strings.TrimSpace(typed)
+				}
+			}
+		}
+		extractFromMap(obj)
+	}
+
+	switch typed := raw.(type) {
+	case map[string]any:
+		extractFromObject(typed)
+	case []any:
+		for _, elem := range typed {
+			if obj, ok := elem.(map[string]any); ok {
+				extractFromObject(obj)
 			}
 		}
 	}
-	extractFromMap(obj)
 	return out
 }
 
+func stripModelsPrefixCaseInsensitive(s string) (string, bool) {
+	const prefix = "models/"
+	if len(s) > len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return s[len(prefix):], true
+	}
+	return s, false
+}
+
+// buildTestedModelIDSet preserves exact original case of requested/resolved
+// model IDs (matching account model_mapping lookup/removal semantics) while
+// permitting optional case-insensitive stripping of the "models/" prefix.
 func buildTestedModelIDSet(testedModelIDs []string) map[string]struct{} {
 	out := make(map[string]struct{}, len(testedModelIDs)*2)
 	for _, raw := range testedModelIDs {
-		id := strings.ToLower(strings.TrimSpace(raw))
+		id := strings.TrimSpace(raw)
 		if id == "" {
 			continue
 		}
 		out[id] = struct{}{}
-		if trimmed := strings.TrimPrefix(id, "models/"); trimmed != id && trimmed != "" {
-			out[trimmed] = struct{}{}
+		if stripped, ok := stripModelsPrefixCaseInsensitive(id); ok && stripped != "" {
+			out[stripped] = struct{}{}
 		}
 	}
 	return out
@@ -260,17 +284,19 @@ func matchesTestedModelID(candidate string, testedSet map[string]struct{}) bool 
 		return false
 	}
 	clean := strings.TrimSpace(candidate)
-	clean = strings.Trim(clean, "'\"`()[]{}")
+	// Strip only trailing sentence punctuation (e.g. "jev-a." or "gpt-4.5." or "'jev-a'.")
+	// while keeping internal version dots intact (e.g. "jev-a.v2").
 	clean = strings.TrimRight(clean, ".,;:!?")
-	clean = strings.ToLower(strings.TrimSpace(clean))
+	clean = strings.Trim(clean, "'\"`()[]{}")
+	clean = strings.TrimSpace(clean)
 	if clean == "" {
 		return false
 	}
 	if _, ok := testedSet[clean]; ok {
 		return true
 	}
-	if trimmed := strings.TrimPrefix(clean, "models/"); trimmed != clean && trimmed != "" {
-		if _, ok := testedSet[trimmed]; ok {
+	if stripped, ok := stripModelsPrefixCaseInsensitive(clean); ok && stripped != "" {
+		if _, ok := testedSet[stripped]; ok {
 			return true
 		}
 	}
@@ -356,8 +382,6 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	structured := extractStructuredUpstreamError(errMsg)
 	structCodeLower := strings.ToLower(strings.TrimSpace(structured.code))
 	structTypeLower := strings.ToLower(strings.TrimSpace(structured.errType))
-	structMsgLower := strings.ToLower(strings.TrimSpace(structured.message))
-	structParamLower := strings.ToLower(strings.TrimSpace(structured.param))
 
 	// 0. Unconditional HTML / reverse-proxy / wrong-route guard (never removable,
 	// even if the request URL path contains "model", e.g. Cannot POST /models/stream).
@@ -483,11 +507,16 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		return BatchErrorCategoryUnknownError, false, false
 	}
 
-	// 5a. Structured non-model parameter gate (R5-1): if the upstream explicitly
-	// attributes the error to a non-model request field (e.g. param="messages",
-	// "input", "temperature"), unconditionally reject removable_failure.
-	if structParamLower != "" {
-		if _, ok := batchAllowedModelParamNames[structParamLower]; !ok {
+	// 5a. Structured non-model parameter gate (R5-1 + R6 P1-1): check ALL
+	// collected param/field/parameter values across both nested error and
+	// top-level objects. If ANY value points to a non-model request field (e.g.
+	// param="model" + field="messages"), unconditionally reject removable_failure.
+	for _, rawParam := range structured.params {
+		paramLower := strings.ToLower(strings.TrimSpace(rawParam))
+		if paramLower == "" {
+			continue
+		}
+		if _, ok := batchAllowedModelParamNames[paramLower]; !ok {
 			return BatchErrorCategoryUnknownError, false, false
 		}
 	}
@@ -522,19 +551,21 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		}
 	}
 
-	evalMsg := msgLower
-	if structured.isJSON && structMsgLower != "" {
-		evalMsg = structMsgLower
+	// Preserve original casing on evalMsgRaw so captured model IDs are matched
+	// case-sensitively (R6 P1-2) while English keywords remain case-insensitive.
+	evalMsgRaw := strings.TrimSpace(errMsg)
+	if structured.isJSON && strings.TrimSpace(structured.message) != "" {
+		evalMsgRaw = strings.TrimSpace(structured.message)
 	} else {
-		evalMsg = strings.TrimSpace(batchHTTPMessagePrefixPattern.ReplaceAllString(evalMsg, ""))
+		evalMsgRaw = strings.TrimSpace(batchHTTPMessagePrefixPattern.ReplaceAllString(evalMsgRaw, ""))
 	}
 
 	// 5d. Non-model subject/parameter/route blocker evaluated BEFORE Anthropic
 	// model: prefix and BEFORE any text fallback so messages mentioning project,
 	// organization, workspace, endpoint, parameter, route, etc. can never be
 	// misclassified as removable model errors.
-	if batchNonModelBlockerWordPattern.MatchString(evalMsg) {
-		if batchNonModelAccountCodeHintPattern.MatchString(evalMsg) {
+	if batchNonModelBlockerWordPattern.MatchString(evalMsgRaw) {
+		if batchNonModelAccountCodeHintPattern.MatchString(evalMsgRaw) {
 			return BatchErrorCategoryAccountError, true, false
 		}
 		return BatchErrorCategoryUnknownError, false, false
@@ -544,21 +575,20 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 
 	// 5e. Strict Anthropic 404: {"type":"error","error":{"type":"not_found_error","message":"model: <id>"}}
 	// Entire message must strictly equal "model: <id>" where <id> matches the
-	// tested/resolved model ID (rejecting e.g. "model: jev-a, project not found").
+	// tested/resolved model ID with exact case.
 	if httpStatus == http.StatusNotFound && structTypeLower == "not_found_error" {
-		if m := batchAnthropicModelPrefixPattern.FindStringSubmatch(strings.TrimSpace(evalMsg)); len(m) == 2 {
+		if m := batchAnthropicModelPrefixPattern.FindStringSubmatch(evalMsgRaw); len(m) == 2 {
 			if matchesTestedModelID(m[1], testedSet) {
 				return BatchErrorCategoryModelError, false, true
 			}
 		}
 	}
 
-	// 5f. Model-ID-bound text fallback (R5-1 + R5-3): any captured identifier
-	// MUST strictly equal the requested or resolved model ID so ordinary nouns
-	// like "Model input is invalid" or "Model configuration is invalid" are
-	// unconditionally rejected while unquoted "Unsupported model jev-a" passes.
+	// 5f. Model-ID-bound text fallback (R5-1 + R5-3 + R6 P0-1/P1-2): capture
+	// full non-whitespace tokens preserving original case without internal-dot
+	// backtracking, and require exact case-sensitive match against testedSet.
 	for _, pat := range batchModelIDCapturePatterns {
-		if m := pat.FindStringSubmatch(evalMsg); len(m) == 2 {
+		if m := pat.FindStringSubmatch(evalMsgRaw); len(m) == 2 {
 			if matchesTestedModelID(m[1], testedSet) {
 				return BatchErrorCategoryModelError, false, true
 			}
@@ -566,7 +596,7 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	}
 
 	// 5g. Standalone minimal model rejection phrase (entire message, no extra nouns).
-	minimalPhrase := strings.TrimSpace(strings.TrimRight(evalMsg, ".!?;:"))
+	minimalPhrase := strings.TrimSpace(strings.TrimRight(strings.ToLower(evalMsgRaw), ".!?;:"))
 	if _, ok := batchStandaloneModelErrorPhrases[minimalPhrase]; ok {
 		return BatchErrorCategoryModelError, false, true
 	}

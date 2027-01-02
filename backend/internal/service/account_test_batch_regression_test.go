@@ -2096,6 +2096,88 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 			wantRemovable: true,
 			wantCategory:  BatchErrorCategoryModelError,
 		},
+		// R6 P0-1: internal version dots (e.g. jev-a.v2) must NEVER backtrack to jev-a,
+		// while trailing sentence periods (jev-a., gpt-4.5.) still match cleanly.
+		{
+			name:          "R6 P0-1 400 text/plain Unsupported model jev-a.v2 for this operation is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "text/plain",
+			body:          `Unsupported model jev-a.v2 for this operation`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R6 P0-1 403 text/plain You do not have access to model jev-a.v2 in this region is NOT removable",
+			statusCode:    http.StatusForbidden,
+			contentType:   "text/plain",
+			body:          `You do not have access to model jev-a.v2 in this region`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R6 P0-1 positive 400 text/plain Unsupported model jev-a. IS removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "text/plain",
+			body:          `Unsupported model jev-a.`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "R6 P0-1 positive 400 decimal version model gpt-4.5 with trailing period IS removable",
+			modelID:       "gpt-4.5",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "text/plain",
+			body:          `Unsupported model gpt-4.5.`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		// R6 P1-1: all param/field/parameter aliases across nested error and top-level
+		// objects are inspected; ANY non-model value blocks removable_failure.
+		{
+			name:          "R6 P1-1 400 param=model plus nested field=messages is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"param":"model","field":"messages","message":"Unsupported model jev-a"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R6 P1-1 400 param=model plus top-level parameter=messages is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"param":"model","message":"Unsupported model jev-a"},"parameter":"messages"}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R6 P1-1 positive 400 only param=model with matching model IS removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"param":"model","message":"Unsupported model jev-a"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		// R6 P1-2: exact case-sensitive model ID matching aligned with model_mapping keys.
+		{
+			name:          "R6 P1-2 400 case mismatch testing jev-a with Unsupported model JEV-A is NOT removable",
+			modelID:       "jev-a",
+			mapping:       map[string]any{"jev-a": "jev-a", "JEV-A": "JEV-A"},
+			statusCode:    http.StatusBadRequest,
+			contentType:   "text/plain",
+			body:          `Unsupported model JEV-A`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R6 P1-2 positive 400 exact uppercase match testing JEV-A with Unsupported model JEV-A IS removable",
+			modelID:       "JEV-A",
+			mapping:       map[string]any{"jev-a": "jev-a", "JEV-A": "JEV-A"},
+			statusCode:    http.StatusBadRequest,
+			contentType:   "text/plain",
+			body:          `Unsupported model JEV-A`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
 	}
 
 	for _, tc := range cases {
