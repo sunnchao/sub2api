@@ -160,4 +160,89 @@ describe('admin accounts SSE streaming helpers', () => {
 
     consoleError.mockRestore()
   })
+
+  it('throws AbortError instead of original 401 when aborted during in-flight refreshAuthTokens (P1-G)', async () => {
+    let rejectRefresh!: (err: unknown) => void
+    refreshAuthTokensMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRefresh = reject
+        })
+    )
+
+    const cancelMock = vi.fn().mockResolvedValue(undefined)
+    const first401 = {
+      ok: false,
+      status: 401,
+      text: vi.fn().mockResolvedValue('{"message":"token expired","reason":"UNAUTHORIZED"}'),
+      body: {
+        cancel: cancelMock,
+        getReader: vi.fn()
+      }
+    } as unknown as Response
+    global.fetch = vi.fn().mockResolvedValueOnce(first401) as any
+
+    const controller = new AbortController()
+    const promise = streamAccountBatchTest(
+      10,
+      { model_ids: ['gpt-5'] },
+      { signal: controller.signal, onEvent: vi.fn() }
+    )
+
+    // Wait a microtask so refreshAuthTokens is in-flight, then abort and reject refresh.
+    await Promise.resolve()
+    await Promise.resolve()
+    controller.abort()
+    rejectRefresh(new Error('refresh endpoint failed'))
+
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    expect(cancelMock).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels underlying ReadableStream when SSE JSON parsing or onEvent throws (P1-G)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const encoder = new TextEncoder()
+
+    // Case 1: malformed JSON on an open ReadableStream cancels the stream
+    const streamCancel1 = vi.fn()
+    const openStream1 = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {broken-json\n'))
+        // intentionally keep stream open (no controller.close())
+      },
+      cancel: streamCancel1
+    })
+    global.fetch = vi.fn().mockResolvedValueOnce(new Response(openStream1, { status: 200 })) as any
+
+    await expect(
+      streamAccountBatchTest(10, { model_ids: ['gpt-5'] }, { onEvent: vi.fn() })
+    ).rejects.toThrow(/Malformed SSE event payload/)
+    expect(streamCancel1).toHaveBeenCalledTimes(1)
+
+    // Case 2: onEvent callback throws on an open ReadableStream -> cancels stream & rethrows
+    const streamCancel2 = vi.fn()
+    const openStream2 = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"batch_start","total":1,"concurrency":1}\n'))
+      },
+      cancel: streamCancel2
+    })
+    global.fetch = vi.fn().mockResolvedValueOnce(new Response(openStream2, { status: 200 })) as any
+
+    await expect(
+      streamAccountBatchTest(
+        10,
+        { model_ids: ['gpt-5'] },
+        {
+          onEvent: () => {
+            throw new Error('handler boom')
+          }
+        }
+      )
+    ).rejects.toThrow('handler boom')
+    expect(streamCancel2).toHaveBeenCalledTimes(1)
+
+    consoleError.mockRestore()
+  })
 })

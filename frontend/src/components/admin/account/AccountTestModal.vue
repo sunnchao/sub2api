@@ -84,6 +84,7 @@
         :account="account"
         :available-models="availableModels"
         :loading-models="loadingModels"
+        :remove-models-handler="handleRemoveAccountModels"
         @update:running="batchRunning = $event"
         @models-updated="handleBatchModelsUpdated"
       />
@@ -479,7 +480,12 @@ import TextArea from '@/components/common/TextArea.vue'
 import AccountBatchTestPanel from './AccountBatchTestPanel.vue'
 import { Icon } from '@/components/icons'
 import { useClipboard } from '@/composables/useClipboard'
-import { streamAccountTest, type AccountTestSSEEvent } from '@/api/admin/accounts'
+import {
+  removeAccountModels,
+  streamAccountTest,
+  type AccountTestSSEEvent,
+  type RemoveAccountModelsResult
+} from '@/api/admin/accounts'
 import { adminAPI } from '@/api/admin'
 import type { Account, ClaudeModel } from '@/types'
 
@@ -986,6 +992,34 @@ const stopSingleTest = () => {
   }
 }
 
+const handleRemoveAccountModels = async (
+  targetAccountId: number,
+  modelIds: string[]
+): Promise<RemoveAccountModelsResult> => {
+  const res = await removeAccountModels(targetAccountId, modelIds)
+  // Execute inside the persistent AccountTestModal so closing BaseDialog
+  // (which unmounts AccountBatchTestPanel) while the request is in flight
+  // never drops the post-removal refresh notification to AccountsView.
+  if (
+    props.show &&
+    props.account?.id === targetAccountId &&
+    Array.isArray(res.available_models)
+  ) {
+    availableModels.value =
+      props.account.platform === 'gemini' || props.account.platform === 'antigravity'
+        ? sortTestModels(res.available_models)
+        : res.available_models
+    if (
+      selectedModelId.value &&
+      !availableModels.value.some((m) => m.id === selectedModelId.value)
+    ) {
+      selectedModelId.value = availableModels.value[0]?.id || ''
+    }
+  }
+  emit('models-updated', targetAccountId)
+  return res
+}
+
 const handleBatchModelsUpdated = (payload: {
   accountId: number
   availableModels?: ClaudeModel[]
@@ -994,6 +1028,7 @@ const handleBatchModelsUpdated = (payload: {
   explicitSource: string
 }) => {
   if (
+    props.show &&
     props.account?.id === payload.accountId &&
     Array.isArray(payload.availableModels)
   ) {

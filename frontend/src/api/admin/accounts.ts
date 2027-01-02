@@ -374,7 +374,9 @@ export interface BatchTestSSEEvent {
   success?: boolean
   error?: string
   error_code?: string
+  error_category?: string
   account_level?: boolean
+  removable_failure?: boolean
   text_preview?: string
   ttft_ms?: number
   latency_ms?: number
@@ -455,6 +457,41 @@ function safeGetLocale(): string {
   }
 }
 
+function createAbortError(): DOMException {
+  return new DOMException('The operation was aborted.', 'AbortError')
+}
+
+function waitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    return Promise.reject(createAbortError())
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(createAbortError())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        if (signal.aborted) {
+          reject(createAbortError())
+          return
+        }
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        if (signal.aborted) {
+          reject(createAbortError())
+          return
+        }
+        reject(err)
+      }
+    )
+  })
+}
+
 /**
  * Shared authenticated POST SSE helper for admin streaming endpoints.
  * Handles Bearer auth, X-Admin-UI-Request, Accept-Language, credentials,
@@ -491,28 +528,47 @@ export async function streamAdminPostSSE<TEvent>(
     })
   }
 
+  const cancelResponseBody = async (res: Response) => {
+    try {
+      await res.body?.cancel?.()
+    } catch {
+      // Ignore body cancellation errors on already-closed or mocked streams.
+    }
+  }
+
   const initialToken = safeGetStorageItem('auth_token')
   let response = await doFetch(initialToken)
 
   if (response.status === 401 && safeGetStorageItem('refresh_token')) {
+    if (options.signal?.aborted) {
+      await cancelResponseBody(response)
+      throw createAbortError()
+    }
     let refreshedAccessToken: string | null = null
     try {
-      const refreshed = await refreshAuthTokens({ failedAccessToken: initialToken })
+      const refreshed = await waitWithAbort(
+        refreshAuthTokens({ failedAccessToken: initialToken }),
+        options.signal
+      )
       if (refreshed?.access_token) {
         refreshedAccessToken = refreshed.access_token
       }
-    } catch {
-      // Refresh failed; fall through to standard HTTP error handling for the 401 response.
+    } catch (refreshErr) {
+      if (
+        options.signal?.aborted ||
+        (refreshErr instanceof DOMException && refreshErr.name === 'AbortError')
+      ) {
+        await cancelResponseBody(response)
+        throw createAbortError()
+      }
+      // Refresh failed without caller abort; fall through to standard 401 error handling.
+    }
+    if (options.signal?.aborted) {
+      await cancelResponseBody(response)
+      throw createAbortError()
     }
     if (refreshedAccessToken) {
-      try {
-        await response.body?.cancel?.()
-      } catch {
-        // Ignore body cancellation errors on already-closed or mocked streams.
-      }
-      if (options.signal?.aborted) {
-        throw new DOMException('The operation was aborted.', 'AbortError')
-      }
+      await cancelResponseBody(response)
       // Run the retry outside the refresh try/catch so AbortError or network
       // errors from the retried fetch propagate intact instead of falling back
       // to the stale 401 AdminStreamHttpError.
@@ -547,10 +603,14 @@ export async function streamAdminPostSSE<TEvent>(
     }
   }
 
+  let streamDone = false
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) break
+      if (done) {
+        streamDone = true
+        break
+      }
 
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split('\n')
@@ -567,6 +627,15 @@ export async function streamAdminPostSSE<TEvent>(
         processLine(line)
       }
     }
+  } catch (err) {
+    if (!streamDone) {
+      try {
+        await reader.cancel?.()
+      } catch {
+        // Preserve the original read/parse/callback error.
+      }
+    }
+    throw err
   } finally {
     try {
       reader.releaseLock?.()

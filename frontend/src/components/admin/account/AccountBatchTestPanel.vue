@@ -402,9 +402,11 @@
             class="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-500/20"
             :disabled="isRunning || removableFailedModelIds.length === 0"
             :title="
-              removableFailedModelIds.length === 0
-                ? t('admin.accounts.batchTest.noRemovableFailedModelsHint')
-                : ''
+              explicitAccountInfo.hasMalformedConfig
+                ? t('admin.accounts.batchTest.malformedMappingRemoveDisabledHint')
+                : removableFailedModelIds.length === 0
+                  ? t('admin.accounts.batchTest.noRemovableFailedModelsHint')
+                  : ''
             "
             @click="openRemoveConfirm"
           >
@@ -668,17 +670,20 @@ import { useAppStore } from '@/stores/app'
 import {
   streamAccountBatchTest,
   removeAccountModels,
-  type BatchTestSSEEvent
+  type BatchTestSSEEvent,
+  type RemoveAccountModelsResult
 } from '@/api/admin/accounts'
 import type { Account, ClaudeModel } from '@/types'
 
 const MAX_BATCH_TEST_MODELS = 50
+const VALID_TERMINAL_MODEL_STATUSES = new Set(['success', 'error', 'skipped', 'canceled'])
 const ACCOUNT_LEVEL_ERROR_CODES = new Set([
   'account_credential_error',
   'agent_identity_task_missing',
   'agent_identity_task_invalid',
   'internal_panic'
 ])
+const ACCOUNT_LEVEL_ERROR_CATEGORIES = new Set(['auth_error', 'quota_error', 'account_error'])
 
 type BatchRowStatus = 'pending' | 'running' | 'success' | 'error' | 'skipped' | 'canceled' | 'unverified'
 type StatusFilterKey = 'all' | 'success' | 'error' | 'skipped' | 'canceled' | 'unverified'
@@ -703,7 +708,9 @@ interface BatchResultRow {
   textPreview: string
   error: string
   errorCode: string
+  errorCategory: string
   serverConfirmedFailure: boolean
+  removableFailure: boolean
   accountLevelError: boolean
 }
 
@@ -711,6 +718,7 @@ const props = defineProps<{
   account: Account
   availableModels: ClaudeModel[]
   loadingModels: boolean
+  removeModelsHandler?: (accountId: number, modelIds: string[]) => Promise<RemoveAccountModelsResult>
 }>()
 
 const emit = defineEmits<{
@@ -767,6 +775,7 @@ const explicitWildcardsOverride = ref<string[] | null>(null)
 
 let activeController: AbortController | null = null
 let activeRunSeq = 0
+let isUnmounted = false
 
 const concurrencyOptions = computed<Array<{ value: 1 | 2 | 3; label: string }>>(() => [
   { value: 1, label: t('admin.accounts.batchTest.concurrencySerial') },
@@ -790,37 +799,68 @@ const explicitAccountInfo = computed(() => {
     return {
       models: explicitModelsOverride.value,
       totalCount: explicitTotalCountOverride.value,
-      wildcards: explicitWildcardsOverride.value ?? []
+      wildcards: explicitWildcardsOverride.value ?? [],
+      hasMalformedConfig: false
     }
   }
   const creds = props.account.credentials as Record<string, unknown> | undefined
   const rawMapping = creds?.model_mapping
-  if (rawMapping && typeof rawMapping === 'object' && !Array.isArray(rawMapping)) {
-    const keys = Object.keys(rawMapping as Record<string, unknown>).filter((k) => k.trim() !== '')
-    if (keys.length > 0) {
+  if (rawMapping !== undefined && rawMapping !== null) {
+    if (typeof rawMapping !== 'object' || Array.isArray(rawMapping)) {
       return {
-        models: keys.filter((k) => !k.includes('*')),
-        totalCount: keys.length,
-        wildcards: keys.filter((k) => k.includes('*'))
+        models: [] as string[],
+        totalCount: 0,
+        wildcards: [] as string[],
+        hasMalformedConfig: true
+      }
+    }
+    const entries = Object.entries(rawMapping as Record<string, unknown>)
+    if (entries.length > 0) {
+      let malformed = false
+      const validKeys: string[] = []
+      for (const [k, v] of entries) {
+        if (k.trim() === '' || typeof v !== 'string' || v.trim() === '') {
+          malformed = true
+        } else {
+          validKeys.push(k)
+        }
+      }
+      return {
+        models: validKeys.filter((k) => !k.includes('*')),
+        totalCount: validKeys.length,
+        wildcards: validKeys.filter((k) => k.includes('*')),
+        hasMalformedConfig: malformed
       }
     }
   }
   if (props.account.platform === 'typesafe' || props.account.platform === 'ollama_cloud') {
     const extra = props.account.extra as Record<string, unknown> | undefined
     const rawAllowed = extra?.allowed_models
-    if (Array.isArray(rawAllowed)) {
-      const deduped = [
-        ...new Set(
-          rawAllowed
-            .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
-            .map((v) => v.trim())
-        )
-      ]
-      if (deduped.length > 0) {
+    if (rawAllowed !== undefined && rawAllowed !== null) {
+      if (!Array.isArray(rawAllowed)) {
+        return {
+          models: [] as string[],
+          totalCount: 0,
+          wildcards: [] as string[],
+          hasMalformedConfig: true
+        }
+      }
+      let malformed = false
+      const cleaned: string[] = []
+      for (const item of rawAllowed) {
+        if (typeof item !== 'string' || item.trim() === '') {
+          malformed = true
+        } else {
+          cleaned.push(item.trim())
+        }
+      }
+      const deduped = [...new Set(cleaned)]
+      if (deduped.length > 0 || malformed) {
         return {
           models: deduped.filter((k) => !k.includes('*')),
           totalCount: deduped.length,
-          wildcards: deduped.filter((k) => k.includes('*'))
+          wildcards: deduped.filter((k) => k.includes('*')),
+          hasMalformedConfig: malformed
         }
       }
     }
@@ -828,17 +868,21 @@ const explicitAccountInfo = computed(() => {
   return {
     models: [] as string[],
     totalCount: 0,
-    wildcards: [] as string[]
+    wildcards: [] as string[],
+    hasMalformedConfig: false
   }
 })
 
 const explicitRemovableSet = computed(() => new Set(explicitAccountInfo.value.models))
 const explicitTotalCount = computed(() => explicitAccountInfo.value.totalCount)
 
+// Match backend account.go matchAntigravityWildcard / matchWildcard semantics:
+// only a trailing '*' acts as a prefix wildcard (including standalone '*').
 const matchesWildcardPattern = (pattern: string, target: string): boolean => {
-  if (!pattern.includes('*')) return pattern === target
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
-  return new RegExp(`^${escaped}$`).test(target)
+  if (pattern.endsWith('*')) {
+    return target.startsWith(pattern.slice(0, -1))
+  }
+  return pattern === target
 }
 
 const allModelItems = computed<BatchModelOptionItem[]>(() => {
@@ -1063,21 +1107,25 @@ const failedModelIds = computed(() =>
   results.value.filter((row) => row.status === 'error').map((row) => row.modelId)
 )
 
-// Strictly allow removing only server-confirmed model-level failed models that
-// belong to the account's explicit removable model configuration. Transport,
-// auth, premature EOF (unverified), or account-level credential errors are
-// never eligible for model removal.
-const removableFailedModelIds = computed(() =>
-  results.value
+// Strictly allow removing only backend-authorized model-level failures that
+// belong to the account's valid explicit removable model configuration.
+// Transport, auth (401), quota (429), 5xx, premature EOF (unverified), malformed
+// SSE events, and malformed mappings are never eligible for model removal.
+const removableFailedModelIds = computed(() => {
+  if (explicitAccountInfo.value.hasMalformedConfig) {
+    return [] as string[]
+  }
+  return results.value
     .filter(
       (row) =>
         row.status === 'error' &&
         row.serverConfirmedFailure &&
+        row.removableFailure &&
         !row.accountLevelError &&
         explicitRemovableSet.value.has(row.modelId)
     )
     .map((row) => row.modelId)
-)
+})
 
 const matchingWildcardsForRemoval = computed(() => {
   const wildcards = explicitAccountInfo.value.wildcards
@@ -1149,7 +1197,9 @@ const markUnfinishedCanceled = () => {
       row.status = 'canceled'
       row.error = t('admin.accounts.batchTest.statusCanceled')
       row.errorCode = 'canceled'
+      row.errorCategory = 'canceled'
       row.serverConfirmedFailure = false
+      row.removableFailure = false
       row.accountLevelError = false
     }
   }
@@ -1167,7 +1217,9 @@ const markTargetUnfinishedUnverified = (
       row.status = 'unverified'
       row.error = message
       row.errorCode = errorCode
+      row.errorCategory = ''
       row.serverConfirmedFailure = false
+      row.removableFailure = false
       row.accountLevelError = false
     }
   }
@@ -1215,7 +1267,9 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
       textPreview: '',
       error: '',
       errorCode: '',
+      errorCategory: '',
       serverConfirmedFailure: false,
+      removableFailure: false,
       accountLevelError: false
     }))
   } else {
@@ -1229,7 +1283,9 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
         existing.textPreview = ''
         existing.error = ''
         existing.errorCode = ''
+        existing.errorCategory = ''
         existing.serverConfirmedFailure = false
+        existing.removableFailure = false
         existing.accountLevelError = false
       } else {
         results.value.push({
@@ -1241,13 +1297,16 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
           textPreview: '',
           error: '',
           errorCode: '',
+          errorCategory: '',
           serverConfirmedFailure: false,
+          removableFailure: false,
           accountLevelError: false
         })
       }
     }
   }
 
+  const targetModelSet = new Set(uniqueModels)
   const rowMap = new Map(results.value.map((r) => [r.modelId, r]))
   const startedAt = Date.now()
   const runSeq = ++activeRunSeq
@@ -1272,15 +1331,26 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
           if (event.type === 'batch_complete') {
             sawBatchComplete = true
           }
-          handleBatchEvent(event, rowMap)
+          handleBatchEvent(event, rowMap, targetModelSet)
         }
       }
     )
     if (runSeq !== activeRunSeq) return
-    if (!sawBatchComplete) {
-      const msg = t('admin.accounts.batchTest.streamInterrupted')
+    const hasUnfinishedTargets = uniqueModels.some((modelId) => {
+      const row = rowMap.get(modelId)
+      return row && (row.status === 'pending' || row.status === 'running')
+    })
+    if (!sawBatchComplete || hasUnfinishedTargets) {
+      const msg = !sawBatchComplete
+        ? t('admin.accounts.batchTest.streamInterrupted')
+        : t('admin.accounts.batchTest.incompleteBatchResults')
       batchError.value = msg
-      markTargetUnfinishedUnverified(uniqueModels, rowMap, msg, 'stream_interrupted')
+      markTargetUnfinishedUnverified(
+        uniqueModels,
+        rowMap,
+        msg,
+        !sawBatchComplete ? 'stream_interrupted' : 'incomplete_results'
+      )
     }
     if (batchDurationMs.value === null) {
       batchDurationMs.value = Math.max(0, Date.now() - startedAt)
@@ -1308,7 +1378,11 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
   }
 }
 
-const handleBatchEvent = (event: BatchTestSSEEvent, rowMap: Map<string, BatchResultRow>) => {
+const handleBatchEvent = (
+  event: BatchTestSSEEvent,
+  rowMap: Map<string, BatchResultRow>,
+  targetModelSet: Set<string>
+) => {
   switch (event.type) {
     case 'batch_start':
       if (typeof event.concurrency === 'number') {
@@ -1317,7 +1391,7 @@ const handleBatchEvent = (event: BatchTestSSEEvent, rowMap: Map<string, BatchRes
       break
 
     case 'model_start': {
-      if (!event.model_id) return
+      if (!event.model_id || !targetModelSet.has(event.model_id)) return
       const row = rowMap.get(event.model_id)
       if (row) {
         row.status = 'running'
@@ -1329,21 +1403,51 @@ const handleBatchEvent = (event: BatchTestSSEEvent, rowMap: Map<string, BatchRes
     }
 
     case 'model_complete': {
-      if (!event.model_id) return
+      if (!event.model_id || !targetModelSet.has(event.model_id)) return
       const row = rowMap.get(event.model_id)
       if (!row) return
       if (event.resolved_model) {
         row.resolvedModel = event.resolved_model
       }
-      row.status = event.status || (event.success ? 'success' : 'error')
+
+      const rawStatus = typeof event.status === 'string' ? event.status : ''
+      const hasValidStatus = VALID_TERMINAL_MODEL_STATUSES.has(rawStatus)
+      const hasValidSuccess = typeof event.success === 'boolean'
+      const statusConsistent =
+        hasValidStatus &&
+        hasValidSuccess &&
+        (rawStatus === 'success' ? event.success === true : event.success === false)
+
+      if (!statusConsistent) {
+        row.status = 'unverified'
+        row.ttftMs = typeof event.ttft_ms === 'number' ? event.ttft_ms : null
+        row.latencyMs = typeof event.latency_ms === 'number' ? event.latency_ms : null
+        row.textPreview = event.text_preview || ''
+        row.error = event.error || t('admin.accounts.batchTest.invalidEventWarning')
+        row.errorCode = 'invalid_event'
+        row.errorCategory = ''
+        row.accountLevelError = false
+        row.serverConfirmedFailure = false
+        row.removableFailure = false
+        return
+      }
+
+      row.status = rawStatus as BatchRowStatus
       row.ttftMs = typeof event.ttft_ms === 'number' ? event.ttft_ms : null
       row.latencyMs = typeof event.latency_ms === 'number' ? event.latency_ms : null
       row.textPreview = event.text_preview || ''
       row.error = event.error || ''
       row.errorCode = event.error_code || ''
+      row.errorCategory = event.error_category || ''
       row.accountLevelError =
-        Boolean(event.account_level) || ACCOUNT_LEVEL_ERROR_CODES.has(row.errorCode)
+        Boolean(event.account_level) ||
+        ACCOUNT_LEVEL_ERROR_CODES.has(row.errorCode) ||
+        ACCOUNT_LEVEL_ERROR_CATEGORIES.has(row.errorCategory)
       row.serverConfirmedFailure = row.status === 'error' && !row.accountLevelError
+      row.removableFailure =
+        row.status === 'error' &&
+        event.removable_failure === true &&
+        !row.accountLevelError
       break
     }
 
@@ -1391,16 +1495,18 @@ const confirmRemoveFailedModels = async () => {
     return
   }
   const targetAccountId = props.account.id
+  const targets = [...removableFailedModelIds.value]
   removingModels.value = true
   try {
-    const targets = [...removableFailedModelIds.value]
-    const res = await removeAccountModels(targetAccountId, targets)
+    const res = props.removeModelsHandler
+      ? await props.removeModelsHandler(targetAccountId, targets)
+      : await removeAccountModels(targetAccountId, targets)
     const nextExplicitModels = res.explicit_models ?? []
     const nextExplicitTotal = res.explicit_total_count ?? res.remaining_count ?? 0
     const nextWildcards = res.wildcard_models ?? []
     const removedSet = new Set(res.removed_models || [])
 
-    if (props.account.id === targetAccountId) {
+    if (!isUnmounted && props.account.id === targetAccountId) {
       explicitModelsOverride.value = nextExplicitModels
       explicitTotalCountOverride.value = nextExplicitTotal
       explicitWildcardsOverride.value = nextWildcards
@@ -1414,13 +1520,15 @@ const confirmRemoveFailedModels = async () => {
       t('admin.accounts.batchTest.removeSuccess', { count: removedSet.size })
     )
 
-    emit('models-updated', {
-      accountId: targetAccountId,
-      availableModels: res.available_models,
-      explicitModels: nextExplicitModels,
-      explicitTotalCount: nextExplicitTotal,
-      explicitSource: res.explicit_source
-    })
+    if (!props.removeModelsHandler && !isUnmounted) {
+      emit('models-updated', {
+        accountId: targetAccountId,
+        availableModels: res.available_models,
+        explicitModels: nextExplicitModels,
+        explicitTotalCount: nextExplicitTotal,
+        explicitSource: res.explicit_source
+      })
+    }
   } catch (error: unknown) {
     const errObj = error as { reason?: string; message?: string }
     if (errObj?.reason === 'ACCOUNT_MODEL_MAPPING_CANNOT_BE_EMPTY') {
@@ -1429,7 +1537,9 @@ const confirmRemoveFailedModels = async () => {
       showErrorToast(errObj?.message || t('admin.accounts.batchTest.removeFailed'))
     }
   } finally {
-    removingModels.value = false
+    if (!isUnmounted) {
+      removingModels.value = false
+    }
   }
 }
 
@@ -1459,6 +1569,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   stopTest()
 })
 

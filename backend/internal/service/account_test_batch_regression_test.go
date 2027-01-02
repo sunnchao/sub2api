@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
@@ -888,6 +889,653 @@ func TestAccountTestLoggerInitOnceAndCompactOmitsSyntheticTTFT(t *testing.T) {
 		require.False(t, hasTTFT, "compact probe synthetic text must not produce a fake ttft_ms")
 		_, hasLatency := modelComplete["latency_ms"]
 		require.True(t, hasLatency)
+	})
+}
+
+// ---------- R2 P0-B, P1-E, P1-F, P2-I, P2-J regression tests ----------
+
+// P0-B regression: backend fail-closed whitelist for removable_failure.
+// Auth (401 / missing key), quota/rate-limit (429), upstream 5xx, timeout, and
+// HTML 404 errors must NEVER set removable_failure=true; only confirmed
+// model-level rejections (e.g., JSON 404 model_not_found) set removable_failure=true.
+func TestBatchTestAccountConnections_ErrorClassificationAndRemovableFailureWhitelist(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	runSingle := func(t *testing.T, acc *Account, modelID string, upstream *funcHTTPUpstream, timeoutSec int) map[string]any {
+		t.Helper()
+		repo := newBatchTestAccountRepo(acc)
+		svc := &AccountTestService{
+			accountRepo:  repo,
+			httpUpstream: upstream,
+			cfg:          &config.Config{},
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/test/batch", nil)
+		_, err := svc.BatchTestAccountConnections(c, acc.ID, BatchTestAccountInput{
+			ModelIDs:       []string{modelID},
+			Concurrency:    1,
+			TimeoutSeconds: timeoutSec,
+		})
+		require.NoError(t, err)
+		for _, ev := range parseBatchSSEEvents(t, rec.Body.String()) {
+			if ev["type"] == "model_complete" && ev["model_id"] == modelID {
+				return ev
+			}
+		}
+		t.Fatalf("missing model_complete event for %s in %s", modelID, rec.Body.String())
+		return nil
+	}
+
+	t.Run("TypeSafe 401 is auth_error account_level and non-removable", func(t *testing.T) {
+		acc := &Account{
+			ID:       601,
+			Platform: PlatformTypeSafe,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":       "bad-ts-key",
+				"base_url":      "https://typesafe.example.com",
+				"model_mapping": map[string]any{"jev-a": "jev-a", "jev-b": "jev-b"},
+			},
+		}
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":"invalid credential"}`)),
+			}, nil
+		}}
+		ev := runSingle(t, acc, "jev-a", upstream, 15)
+		require.Equal(t, BatchModelStatusError, ev["status"])
+		require.Equal(t, BatchErrorCategoryAuthError, ev["error_category"])
+		require.Equal(t, true, ev["account_level"])
+		require.NotEqual(t, true, ev["removable_failure"])
+	})
+
+	t.Run("OpenAI 401 is auth_error account_level and non-removable", func(t *testing.T) {
+		acc := &Account{
+			ID:       602,
+			Platform: PlatformOpenAI,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":       "sk-bad",
+				"base_url":      "https://api.openai.com",
+				"model_mapping": map[string]any{"gpt-5": "gpt-5", "gpt-5.1": "gpt-5.1"},
+			},
+		}
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}`)),
+			}, nil
+		}}
+		ev := runSingle(t, acc, "gpt-5", upstream, 15)
+		require.Equal(t, BatchErrorCategoryAuthError, ev["error_category"])
+		require.Equal(t, true, ev["account_level"])
+		require.NotEqual(t, true, ev["removable_failure"])
+	})
+
+	t.Run("missing API key is auth_error account_level and non-removable", func(t *testing.T) {
+		acc := &Account{
+			ID:          603,
+			Platform:    PlatformAnthropic,
+			Type:        AccountTypeAPIKey,
+			Status:      StatusActive,
+			Credentials: map[string]any{"api_key": ""},
+		}
+		ev := runSingle(t, acc, "claude-sonnet-4-6", &funcHTTPUpstream{}, 15)
+		require.Equal(t, BatchErrorCategoryAuthError, ev["error_category"])
+		require.Equal(t, true, ev["account_level"])
+		require.NotEqual(t, true, ev["removable_failure"])
+	})
+
+	t.Run("upstream 429 is quota_error account_level and non-removable", func(t *testing.T) {
+		acc := &Account{
+			ID:       604,
+			Platform: PlatformOpenAI,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":  "sk-ok",
+				"base_url": "https://api.openai.com",
+			},
+		}
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Rate limit reached","type":"rate_limit_error"}}`)),
+			}, nil
+		}}
+		ev := runSingle(t, acc, "gpt-5", upstream, 15)
+		require.Equal(t, BatchErrorCategoryQuotaError, ev["error_category"])
+		require.Equal(t, true, ev["account_level"])
+		require.NotEqual(t, true, ev["removable_failure"])
+	})
+
+	t.Run("upstream 500 is upstream_server_error and non-removable", func(t *testing.T) {
+		acc := &Account{
+			ID:       605,
+			Platform: PlatformOpenAI,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":  "sk-ok",
+				"base_url": "https://api.openai.com",
+			},
+		}
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusInternalServerError,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"internal error"}}`)),
+			}, nil
+		}}
+		ev := runSingle(t, acc, "gpt-5", upstream, 15)
+		require.Equal(t, BatchErrorCategoryUpstreamServerError, ev["error_category"])
+		require.NotEqual(t, true, ev["removable_failure"])
+	})
+
+	t.Run("HTML proxy 404 is account_error and non-removable", func(t *testing.T) {
+		acc := &Account{
+			ID:       606,
+			Platform: PlatformOpenAI,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":  "sk-ok",
+				"base_url": "https://wrong-path.example.com",
+			},
+		}
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     http.Header{"Content-Type": []string{"text/html"}},
+				Body:       io.NopCloser(strings.NewReader(`<!DOCTYPE html><html><body>404 page not found</body></html>`)),
+			}, nil
+		}}
+		ev := runSingle(t, acc, "gpt-5", upstream, 15)
+		require.Equal(t, BatchErrorCategoryAccountError, ev["error_category"])
+		require.Equal(t, true, ev["account_level"])
+		require.NotEqual(t, true, ev["removable_failure"])
+	})
+
+	t.Run("JSON 404 model_not_found is model_error and explicitly removable", func(t *testing.T) {
+		acc := &Account{
+			ID:       607,
+			Platform: PlatformOpenAI,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":  "sk-ok",
+				"base_url": "https://api.openai.com",
+			},
+		}
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"The model 'gpt-nonexistent' does not exist","type":"invalid_request_error","code":"model_not_found"}}`)),
+			}, nil
+		}}
+		ev := runSingle(t, acc, "gpt-nonexistent", upstream, 15)
+		require.Equal(t, BatchErrorCategoryModelError, ev["error_category"])
+		require.NotEqual(t, true, ev["account_level"])
+		require.Equal(t, true, ev["removable_failure"])
+	})
+
+	t.Run("per-model timeout is timeout and non-removable", func(t *testing.T) {
+		cat, acctLvl, removable := classifyBatchTestError(0, "timeout", false, "Model test timed out after 10s")
+		require.Equal(t, BatchErrorCategoryTimeout, cat)
+		require.False(t, acctLvl)
+		require.False(t, removable)
+	})
+}
+
+// inMemoryCountingTokenCache implements GeminiTokenCache / AntigravityTokenCache
+// with real in-memory storage and call counters for P1-E and P1-F regressions.
+type inMemoryCountingTokenCache struct {
+	mu          sync.Mutex
+	tokens      map[string]string
+	lockResult  bool
+	getCalls    atomic.Int32
+	setCalls    atomic.Int32
+	deleteCalls atomic.Int32
+}
+
+func newInMemoryCountingTokenCache(lockResult bool) *inMemoryCountingTokenCache {
+	return &inMemoryCountingTokenCache{
+		tokens:     make(map[string]string),
+		lockResult: lockResult,
+	}
+}
+
+func (c *inMemoryCountingTokenCache) GetAccessToken(_ context.Context, key string) (string, error) {
+	c.getCalls.Add(1)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if tok, ok := c.tokens[key]; ok {
+		return tok, nil
+	}
+	return "", errors.New("cache miss")
+}
+
+func (c *inMemoryCountingTokenCache) SetAccessToken(_ context.Context, key string, token string, _ time.Duration) error {
+	c.setCalls.Add(1)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tokens[key] = token
+	return nil
+}
+
+func (c *inMemoryCountingTokenCache) DeleteAccessToken(_ context.Context, key string) error {
+	c.deleteCalls.Add(1)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.tokens, key)
+	return nil
+}
+
+func (c *inMemoryCountingTokenCache) AcquireRefreshLock(_ context.Context, _ string, _ time.Duration) (bool, error) {
+	return c.lockResult, nil
+}
+
+func (c *inMemoryCountingTokenCache) ReleaseRefreshLock(_ context.Context, _ string) error {
+	return nil
+}
+
+// P1-E regression: Gemini OAuth read-only batch tests must keep routing to
+// Code Assist (cloudcode-pa.googleapis.com / v1internal:streamGenerateContent)
+// across (1) first cold run, (2) second warm token-cache-hit run, and
+// (3) post-refresh run where RefreshIfNeeded returns a new result.Account pointer,
+// with ZERO DB credential mutations in read-only mode.
+func TestBatchTestAccountConnections_GeminiSecondReadOnlyRunPreservesCodeAssistProjectID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var codeAssistCalls atomic.Int32
+	futureExp := time.Now().Add(1 * time.Hour).Format(time.RFC3339)
+	account := &Account{
+		ID:          610,
+		Platform:    PlatformGemini,
+		Type:        AccountTypeOAuth,
+		Status:      StatusActive,
+		Concurrency: 2,
+		Credentials: map[string]any{
+			"access_token":           "cached-gemini-oauth-token",
+			"expires_at":             futureExp,
+			"auto_detect_project_id": "true",
+			// intentionally no project_id stored in DB
+		},
+	}
+	repo := newBatchTestAccountRepo(account)
+	cache := newInMemoryCountingTokenCache(true)
+	oauthSvc := &GeminiOAuthService{
+		codeAssist: &stubGeminiCodeAssistClient{
+			projectID: "discovered-proj-123",
+			tierID:    "standard-tier",
+			calls:     &codeAssistCalls,
+		},
+	}
+	geminiTP := NewGeminiTokenProvider(repo, cache, oauthSvc)
+
+	var mu sync.Mutex
+	var seenURLs []string
+	var seenBodies []string
+	upstream := &funcHTTPUpstream{
+		handler: func(req *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(req.Body)
+			mu.Lock()
+			seenURLs = append(seenURLs, req.URL.String())
+			seenBodies = append(seenBodies, string(raw))
+			mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader("data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n")),
+			}, nil
+		},
+	}
+
+	svc := &AccountTestService{
+		accountRepo:         repo,
+		geminiTokenProvider: geminiTP,
+		httpUpstream:        upstream,
+		cfg:                 &config.Config{},
+	}
+
+	runBatch := func() {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/610/test/batch", nil)
+		summary, err := svc.BatchTestAccountConnections(c, 610, BatchTestAccountInput{
+			ModelIDs:           []string{"gemini-2.5-flash"},
+			Concurrency:        1,
+			MutateAccountState: false,
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, summary.Succeeded)
+	}
+
+	// Run #1: cold cache miss -> discovers project_id in memory & caches token
+	runBatch()
+	require.Equal(t, int32(1), cache.setCalls.Load(), "run #1 must populate token cache")
+
+	// Run #2: warm token cache HIT -> must STILL discover/attach project_id in memory and target Code Assist!
+	runBatch()
+
+	require.Len(t, seenURLs, 2)
+	for i, u := range seenURLs {
+		require.Contains(t, u, "cloudcode-pa.googleapis.com", "run #%d must hit Code Assist, not AI Studio", i+1)
+		require.Contains(t, u, "v1internal:streamGenerateContent", "run #%d must use Code Assist endpoint", i+1)
+		require.NotContains(t, u, "generativelanguage.googleapis.com")
+		require.Contains(t, seenBodies[i], `"project":"discovered-proj-123"`)
+	}
+	require.Equal(t, 0, repo.updateCredCalls, "read-only probes must never persist project_id to DB")
+	require.Equal(t, 0, repo.updateCalls)
+
+	// Run #3: expired token refreshed via OAuthRefreshAPI (replaces local account
+	// pointer with result.Account) -> callerAccount snapshot still receives project_id.
+	expiredAcc := &Account{
+		ID:          611,
+		Platform:    PlatformGemini,
+		Type:        AccountTypeOAuth,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"access_token":           "expired-gemini-tok",
+			"refresh_token":          "rt-gemini",
+			"expires_at":             time.Now().Add(-10 * time.Minute).Format(time.RFC3339),
+			"auto_detect_project_id": "true",
+		},
+	}
+	repo3 := newBatchTestAccountRepo(expiredAcc)
+	cache3 := newInMemoryCountingTokenCache(true)
+	refreshedExp := time.Now().Add(1 * time.Hour).Format(time.RFC3339)
+	exec3 := &dynamicRefreshExecutor{
+		canRefresh:       true,
+		cacheKey:         GeminiTokenCacheKey(expiredAcc),
+		needsRefreshFunc: func() bool { return true },
+		refreshFunc: func(_ context.Context, fresh *Account) (map[string]any, error) {
+			return MergeCredentials(deepCopyAnyMap(fresh.Credentials), map[string]any{
+				"access_token": "refreshed-gemini-tok",
+				"expires_at":   refreshedExp,
+			}), nil
+		},
+	}
+	geminiTP3 := NewGeminiTokenProvider(repo3, cache3, oauthSvc)
+	geminiTP3.SetRefreshAPI(NewOAuthRefreshAPI(repo3, cache3), exec3)
+
+	mu.Lock()
+	seenURLs = nil
+	seenBodies = nil
+	mu.Unlock()
+
+	svc3 := &AccountTestService{
+		accountRepo:         repo3,
+		geminiTokenProvider: geminiTP3,
+		httpUpstream:        upstream,
+		cfg:                 &config.Config{},
+	}
+	rec3 := httptest.NewRecorder()
+	c3, _ := gin.CreateTestContext(rec3)
+	c3.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/611/test/batch", nil)
+	summary3, err := svc3.BatchTestAccountConnections(c3, 611, BatchTestAccountInput{
+		ModelIDs:           []string{"gemini-2.5-pro"},
+		Concurrency:        1,
+		MutateAccountState: false,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, summary3.Succeeded)
+	require.Len(t, seenURLs, 1)
+	require.Contains(t, seenURLs[0], "cloudcode-pa.googleapis.com")
+	require.Contains(t, seenBodies[0], `"project":"discovered-proj-123"`)
+}
+
+// P1-F regression:
+// 1. AntigravityGatewayService.TestConnectionWithPrompt consumes the batch
+//    prewarmed token so testing 2 models reads the token cache ONCE (not 3x).
+// 2. When an Antigravity OAuth token is expired and the refresh lock is held,
+//    read-only batch prewarm fails cleanly with account_level=true,
+//    removable_failure=false instead of silently reusing the expired token.
+func TestBatchTestAccountConnections_AntigravityConsumesPrewarmedTokenOnceAndShortCircuitsLockHeldExpired(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("2 models consume prewarmed token once without per-model cache reads", func(t *testing.T) {
+		account := &Account{
+			ID:          620,
+			Platform:    PlatformAntigravity,
+			Type:        AccountTypeOAuth,
+			Status:      StatusActive,
+			Concurrency: 2,
+			Credentials: map[string]any{
+				"access_token": "ag-old-db-token",
+				"project_id":   "ag-proj-1",
+				"expires_at":   time.Now().Add(1 * time.Hour).Format(time.RFC3339),
+			},
+		}
+		repo := newBatchTestAccountRepo(account)
+		cache := newInMemoryCountingTokenCache(true)
+		_ = cache.SetAccessToken(context.Background(), AntigravityTokenCacheKey(account), "ag-prewarmed-cache-token", time.Hour)
+
+		agTP := NewAntigravityTokenProvider(repo, cache, nil)
+
+		var authHeaders []string
+		var mu sync.Mutex
+		upstream := &funcHTTPUpstream{
+			handler: func(req *http.Request) (*http.Response, error) {
+				mu.Lock()
+				authHeaders = append(authHeaders, req.Header.Get("Authorization"))
+				mu.Unlock()
+				body := "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n"
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			},
+		}
+
+		agGateway := &AntigravityGatewayService{
+			accountRepo:   repo,
+			tokenProvider: agTP,
+			httpUpstream:  upstream,
+		}
+		svc := &AccountTestService{
+			accountRepo:               repo,
+			antigravityGatewayService: agGateway,
+			httpUpstream:              upstream,
+			cfg:                       &config.Config{},
+		}
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/620/test/batch", nil)
+
+		summary, err := svc.BatchTestAccountConnections(c, 620, BatchTestAccountInput{
+			ModelIDs:    []string{"gemini-2.5-flash", "gemini-2.5-pro"},
+			Concurrency: 2,
+		})
+		require.NoError(t, err)
+		require.Equal(t, 2, summary.Succeeded)
+		require.Equal(t, int32(1), cache.getCalls.Load(), "Antigravity token cache must be read only once during prewarm, not per model")
+		require.Len(t, authHeaders, 2)
+		for _, auth := range authHeaders {
+			require.Equal(t, "Bearer ag-prewarmed-cache-token", auth)
+		}
+	})
+
+	t.Run("expired Antigravity token with LockHeld short-circuits read-only batch instead of using expired token", func(t *testing.T) {
+		account := &Account{
+			ID:          621,
+			Platform:    PlatformAntigravity,
+			Type:        AccountTypeOAuth,
+			Status:      StatusActive,
+			Concurrency: 1,
+			Credentials: map[string]any{
+				"access_token":  "ag-expired-token",
+				"refresh_token": "ag-rt",
+				"project_id":    "ag-proj-1",
+				"expires_at":    time.Now().Add(-15 * time.Minute).Format(time.RFC3339),
+			},
+		}
+		repo := newBatchTestAccountRepo(account)
+		cache := newInMemoryCountingTokenCache(false) // LockHeld=true, cache miss!
+		exec := &refreshAPIExecutorStub{needsRefresh: true}
+		agTP := NewAntigravityTokenProvider(repo, cache, nil)
+		agTP.SetRefreshAPI(NewOAuthRefreshAPI(repo, cache), exec)
+
+		var upstreamCalls atomic.Int32
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			upstreamCalls.Add(1)
+			return newClaudeStreamOKResponse("should-not-run"), nil
+		}}
+		agGateway := &AntigravityGatewayService{
+			accountRepo:   repo,
+			tokenProvider: agTP,
+			httpUpstream:  upstream,
+		}
+		svc := &AccountTestService{
+			accountRepo:               repo,
+			antigravityGatewayService: agGateway,
+			httpUpstream:              upstream,
+			cfg:                       &config.Config{},
+		}
+
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/621/test/batch", nil)
+
+		summary, err := svc.BatchTestAccountConnections(c, 621, BatchTestAccountInput{
+			ModelIDs:    []string{"gemini-2.5-flash", "gemini-2.5-pro"},
+			Concurrency: 1,
+		})
+		require.NoError(t, err)
+		require.Equal(t, 2, summary.Failed)
+		require.Equal(t, int32(0), upstreamCalls.Load(), "must not send expired token upstream")
+		require.Equal(t, 0, repo.setTempUnschedCalls, "read-only mode must not mark temp unschedulable")
+		for _, ev := range parseBatchSSEEvents(t, rec.Body.String()) {
+			if ev["type"] == "model_complete" {
+				require.Equal(t, BatchErrorCategoryAuthError, ev["error_category"])
+				require.Equal(t, true, ev["account_level"])
+				require.NotEqual(t, true, ev["removable_failure"])
+			}
+		}
+	})
+}
+
+// flushErrorOnlyWriter succeeds on Write() and exposes FlushError() error
+// (no WriteTimeout) while wrapped beneath gin.ResponseWriter.
+type flushErrorOnlyWriter struct {
+	header        http.Header
+	statusCode    int
+	flushErrCalls atomic.Int32
+	flushErr      error
+}
+
+func (w *flushErrorOnlyWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *flushErrorOnlyWriter) Write(p []byte) (int, error) {
+	return len(p), nil
+}
+
+func (w *flushErrorOnlyWriter) WriteHeader(code int) {
+	w.statusCode = code
+}
+
+func (w *flushErrorOnlyWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *flushErrorOnlyWriter) FlushError() error {
+	w.flushErrCalls.Add(1)
+	return w.flushErr
+}
+
+// P2-I regression: when Write succeeds and only FlushError() reports a broken
+// connection beneath Gin's responseWriter (with WriteTimeout == 0), the batch
+// writer must unwrap to FlushError(), cancel batchCtx immediately, and prevent
+// remaining models from hitting upstream.
+func TestBatchTestAccountConnections_FlushErrorBeneathGinCancelsRemainingModels(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	account := &Account{
+		ID:          630,
+		Platform:    PlatformAnthropic,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"api_key":  "sk-ant-test",
+			"base_url": "https://api.anthropic.com",
+		},
+	}
+	var upstreamCalls atomic.Int32
+	upstream := &funcHTTPUpstream{
+		handler: func(req *http.Request) (*http.Response, error) {
+			upstreamCalls.Add(1)
+			return newClaudeStreamOKResponse("should-not-run"), nil
+		},
+	}
+	repo := newBatchTestAccountRepo(account)
+	svc := &AccountTestService{
+		accountRepo:  repo,
+		httpUpstream: upstream,
+		cfg:          &config.Config{},
+	}
+
+	fw := &flushErrorOnlyWriter{flushErr: errors.New("client disconnected on flush")}
+	c, _ := gin.CreateTestContext(fw)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/630/test/batch", nil)
+
+	summary, err := svc.BatchTestAccountConnections(c, 630, BatchTestAccountInput{
+		ModelIDs:    []string{"m1", "m2", "m3"},
+		Concurrency: 1,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, summary)
+	require.GreaterOrEqual(t, fw.flushErrCalls.Load(), int32(1), "flushResponseWriter must unwrap Gin writer and call FlushError()")
+	require.Equal(t, int32(0), upstreamCalls.Load(), "immediate FlushError failure on batch_start must cancel before any upstream call")
+	require.Equal(t, 3, summary.Canceled)
+}
+
+// P2-J regression: blank mapping target values must be rejected in both
+// map[string]any and map[string]string representations so a blank target entry
+// can never become the sole remaining mapping entry.
+func TestApplyExplicitModelRemoval_RejectsBlankTargetValues(t *testing.T) {
+	t.Parallel()
+
+	t.Run("map[string]any with whitespace target rejected", func(t *testing.T) {
+		creds := map[string]any{
+			"api_key": "sk-test",
+			"model_mapping": map[string]any{
+				"a": "a",
+				"b": "   ",
+			},
+		}
+		_, err := ApplyExplicitModelRemoval(PlatformOpenAI, creds, nil, []string{"a"})
+		require.Error(t, err)
+		require.Equal(t, "ACCOUNT_INVALID_MODEL_MAPPING", infraerrors.Reason(err))
+	})
+
+	t.Run("map[string]string with empty target rejected", func(t *testing.T) {
+		creds := map[string]any{
+			"api_key": "sk-test",
+			"model_mapping": map[string]string{
+				"a": "a",
+				"b": "",
+			},
+		}
+		_, err := ApplyExplicitModelRemoval(PlatformOpenAI, creds, nil, []string{"a"})
+		require.Error(t, err)
+		require.Equal(t, "ACCOUNT_INVALID_MODEL_MAPPING", infraerrors.Reason(err))
 	})
 }
 

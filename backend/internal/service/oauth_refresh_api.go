@@ -39,6 +39,21 @@ type OpenAIOAuthRefreshSuccessRepository interface {
 	UpdateOpenAIOAuthCredentialsIfUnchanged(ctx context.Context, id int64, expectedCredentials map[string]any, expectedProxyID *int64, credentials map[string]any) (bool, error)
 }
 
+// OAuthRefreshCredentialsCASRepository conditionally updates OAuth credentials
+// for non-Grok/non-OpenAI OAuth platforms (Gemini, Antigravity, Anthropic, etc.)
+// so a concurrent model_mapping edit is never overwritten or resurrected by a
+// late OAuth refresh writeback.
+type OAuthRefreshCredentialsCASRepository interface {
+	UpdateOAuthCredentialsIfUnchanged(
+		ctx context.Context,
+		id int64,
+		platform string,
+		expectedCredentials map[string]any,
+		expectedProxyID *int64,
+		credentials map[string]any,
+	) (bool, error)
+}
+
 const (
 	defaultRefreshLockTTL                   = 60 * time.Second
 	defaultRefreshLockReleaseTimeout        = 2 * time.Second
@@ -122,12 +137,79 @@ func snapshotOAuthRefreshAccount(account *Account) *Account {
 		return nil
 	}
 	snapshot := *account
-	snapshot.Credentials = shallowCopyMap(account.Credentials)
+	snapshot.Credentials = deepCopyAnyMap(account.Credentials)
 	if account.ProxyID != nil {
 		proxyID := *account.ProxyID
 		snapshot.ProxyID = &proxyID
 	}
 	return &snapshot
+}
+
+// mergeOAuthCredentialDiff applies only keys added, modified, or removed by
+// rotatedCreds relative to attemptedCreds onto currentCreds, preserving any
+// concurrent edits to unrelated business fields such as model_mapping.
+func mergeOAuthCredentialDiff(attemptedCreds, currentCreds, rotatedCreds map[string]any) map[string]any {
+	merged := deepCopyAnyMap(currentCreds)
+	if merged == nil {
+		merged = make(map[string]any, len(rotatedCreds))
+	}
+	for key, value := range rotatedCreds {
+		previous, exists := attemptedCreds[key]
+		if !exists || !reflect.DeepEqual(previous, value) {
+			merged[key] = deepCopyAnyValue(value)
+		}
+	}
+	for key := range attemptedCreds {
+		if _, exists := rotatedCreds[key]; !exists {
+			// Never delete business config like model_mapping or any field modified
+			// concurrently when an executor only returns rotated auth fields.
+			if key == "model_mapping" {
+				continue
+			}
+			if curVal, curExists := currentCreds[key]; curExists && !reflect.DeepEqual(curVal, attemptedCreds[key]) {
+				continue
+			}
+			delete(merged, key)
+		}
+	}
+	return merged
+}
+
+func grokOAuthIdentityUnchanged(attempted, current *Account) bool {
+	if attempted == nil || current == nil {
+		return false
+	}
+	if current.Platform != PlatformGrok || current.Type != AccountTypeOAuth {
+		return false
+	}
+	if !reflect.DeepEqual(current.ProxyID, attempted.ProxyID) {
+		return false
+	}
+	return current.GetGrokRefreshToken() == attempted.GetGrokRefreshToken() &&
+		current.GetGrokAccessToken() == attempted.GetGrokAccessToken() &&
+		current.GetCredentialAsInt64("_token_version") == attempted.GetCredentialAsInt64("_token_version") &&
+		current.GetCredential("sso") == attempted.GetCredential("sso") &&
+		current.GetCredential("sso_token") == attempted.GetCredential("sso_token") &&
+		current.GetCredential("xai_user_id") == attempted.GetCredential("xai_user_id") &&
+		current.GetCredential("email") == attempted.GetCredential("email") &&
+		current.GetCredential("user_id") == attempted.GetCredential("user_id")
+}
+
+func genericOAuthIdentityUnchanged(attempted, current *Account) bool {
+	if attempted == nil || current == nil {
+		return false
+	}
+	if current.Platform != attempted.Platform || current.Type != attempted.Type ||
+		current.IsCredentialShadow() != attempted.IsCredentialShadow() {
+		return false
+	}
+	return current.GetCredential("refresh_token") == attempted.GetCredential("refresh_token") &&
+		current.GetCredential("access_token") == attempted.GetCredential("access_token") &&
+		current.GetCredentialAsInt64("_token_version") == attempted.GetCredentialAsInt64("_token_version") &&
+		current.GetCredential("email") == attempted.GetCredential("email") &&
+		current.GetCredential("oauth_type") == attempted.GetCredential("oauth_type") &&
+		current.GetCredential("client_id") == attempted.GetCredential("client_id") &&
+		current.GetCredential("client_secret") == attempted.GetCredential("client_secret")
 }
 
 // OAuthRefreshAPI 统一的 OAuth Token 刷新入口
@@ -339,27 +421,35 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 					err: fmt.Errorf("grok OAuth refresh success CAS repository is not configured"),
 				}
 			}
-			applied, updateErr := conditionalRepo.UpdateGrokOAuthCredentialsIfUnchanged(
-				ctx,
-				freshAccount.ID,
-				attemptedAccount.Credentials,
-				attemptedAccount.ProxyID,
-				newCredentials,
-			)
-			if updateErr != nil {
-				slog.Error("oauth_refresh_update_failed",
-					"account_id", freshAccount.ID,
-					"platform", freshAccount.Platform,
-					"error", updateErr,
+			expected := attemptedAccount
+			replacement := newCredentials
+			persisted := false
+			for saveAttempt := 0; saveAttempt < 3; saveAttempt++ {
+				applied, updateErr := conditionalRepo.UpdateGrokOAuthCredentialsIfUnchanged(
+					ctx,
+					freshAccount.ID,
+					expected.Credentials,
+					expected.ProxyID,
+					replacement,
 				)
-				// The provider may have rotated and consumed the refresh token.
-				// Retrying after an ambiguous local persistence result can turn a
-				// healthy account into invalid_grant, so contain this provider cycle.
-				return nil, &providerCycleContainmentRefreshError{
-					err: fmt.Errorf("OAuth refresh succeeded but credential persistence failed: %w", updateErr),
+				if updateErr != nil {
+					slog.Error("oauth_refresh_update_failed",
+						"account_id", freshAccount.ID,
+						"platform", freshAccount.Platform,
+						"error", updateErr,
+					)
+					// The provider may have rotated and consumed the refresh token.
+					// Retrying after an ambiguous local persistence result can turn a
+					// healthy account into invalid_grant, so contain this provider cycle.
+					return nil, &providerCycleContainmentRefreshError{
+						err: fmt.Errorf("OAuth refresh succeeded but credential persistence failed: %w", updateErr),
+					}
 				}
-			}
-			if !applied {
+				if applied {
+					persisted = true
+					newCredentials = replacement
+					break
+				}
 				currentAccount, readErr := api.accountRepo.GetByID(ctx, freshAccount.ID)
 				if readErr != nil || currentAccount == nil {
 					if readErr == nil {
@@ -369,11 +459,24 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 						err: fmt.Errorf("grok OAuth success CAS lost and current state is unavailable: %w", readErr),
 					}
 				}
-				slog.Info("oauth_refresh_success_cas_skipped_stale_credentials",
-					"account_id", freshAccount.ID,
-					"platform", freshAccount.Platform,
-				)
-				return &OAuthRefreshResult{Account: currentAccount}, nil
+				if !grokOAuthIdentityUnchanged(attemptedAccount, currentAccount) {
+					slog.Info("oauth_refresh_success_cas_skipped_stale_credentials",
+						"account_id", freshAccount.ID,
+						"platform", freshAccount.Platform,
+					)
+					return &OAuthRefreshResult{Account: currentAccount}, nil
+				}
+				// Non-auth settings (such as model_mapping) changed concurrently while
+				// upstream rotated the token. Merge only this rotation's credential
+				// delta onto the latest row and retry CAS so the fresh token is kept
+				// without resurrecting removed models.
+				expected = snapshotOAuthRefreshAccount(currentAccount)
+				replacement = mergeOAuthCredentialDiff(attemptedAccount.Credentials, currentAccount.Credentials, newCredentials)
+			}
+			if !persisted {
+				return nil, &providerCycleContainmentRefreshError{
+					err: fmt.Errorf("grok OAuth credentials changed repeatedly during persistence"),
+				}
 			}
 			durableAccount, readErr := api.loadGrokDurableAccountAfterPersist(ctx, cacheKey, freshAccount.ID)
 			if readErr != nil || durableAccount == nil {
@@ -389,12 +492,20 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 			// while the provider call was in flight. Return the durable row so
 			// post-refresh cache publication cannot restore that stale snapshot.
 			freshAccount = durableAccount
-		} else if updateErr := persistAccountCredentials(ctx, api.accountRepo, freshAccount, newCredentials); updateErr != nil {
-			slog.Error("oauth_refresh_update_failed",
-				"account_id", freshAccount.ID,
-				"error", updateErr,
-			)
-			return nil, fmt.Errorf("%w: %v", errOAuthRefreshCredentialPersist, updateErr)
+		} else {
+			durableAccount, mergedCreds, applied, updateErr := persistGenericOAuthRefreshCredentials(ctx, api.accountRepo, attemptedAccount, newCredentials)
+			if updateErr != nil {
+				slog.Error("oauth_refresh_update_failed",
+					"account_id", freshAccount.ID,
+					"error", updateErr,
+				)
+				return nil, fmt.Errorf("%w: %v", errOAuthRefreshCredentialPersist, updateErr)
+			}
+			if !applied {
+				return &OAuthRefreshResult{Account: durableAccount}, nil
+			}
+			freshAccount = durableAccount
+			newCredentials = mergedCreds
 		}
 	}
 
@@ -455,20 +566,81 @@ func persistOpenAIRefreshCredentials(parent context.Context, repo AccountReposit
 		// A proxy or non-token setting edit must not discard a completed rotation.
 		// Reapply only this refresh's credential changes to the newest snapshot.
 		expected = snapshotOAuthRefreshAccount(current)
-		replacement = shallowCopyMap(current.Credentials)
-		for key, value := range credentials {
-			previous, exists := attempted.Credentials[key]
-			if !exists || !reflect.DeepEqual(previous, value) {
-				replacement[key] = value
-			}
-		}
-		for key := range attempted.Credentials {
-			if _, exists := credentials[key]; !exists {
-				delete(replacement, key)
-			}
-		}
+		replacement = mergeOAuthCredentialDiff(attempted.Credentials, current.Credentials, credentials)
 	}
 	return nil, false, &providerCycleContainmentRefreshError{err: fmt.Errorf("%w: OpenAI credentials changed repeatedly during persistence", errOAuthRefreshCredentialPersist)}
+}
+
+// persistGenericOAuthRefreshCredentials persists OAuth refresh output for
+// platforms such as Gemini, Antigravity, and Anthropic without resurrecting
+// concurrently modified non-auth fields (e.g., removed model_mapping entries).
+func persistGenericOAuthRefreshCredentials(
+	ctx context.Context,
+	repo AccountRepository,
+	attempted *Account,
+	rotated map[string]any,
+) (*Account, map[string]any, bool, error) {
+	if repo == nil || attempted == nil {
+		return attempted, rotated, true, nil
+	}
+	if attempted.IsCredentialShadow() {
+		return attempted, nil, false, nil
+	}
+	if conditionalRepo, ok := repo.(OAuthRefreshCredentialsCASRepository); ok {
+		expected := attempted
+		replacement := rotated
+		for saveAttempt := 0; saveAttempt < 3; saveAttempt++ {
+			applied, err := conditionalRepo.UpdateOAuthCredentialsIfUnchanged(
+				ctx,
+				attempted.ID,
+				attempted.Platform,
+				expected.Credentials,
+				expected.ProxyID,
+				replacement,
+			)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			current, readErr := repo.GetByID(ctx, attempted.ID)
+			if applied {
+				if readErr == nil && current != nil {
+					return current, replacement, true, nil
+				}
+				updated := snapshotOAuthRefreshAccount(expected)
+				updated.Credentials = deepCopyAnyMap(replacement)
+				return updated, replacement, true, nil
+			}
+			if readErr != nil || current == nil {
+				if readErr == nil {
+					readErr = ErrAccountNotFound
+				}
+				return nil, nil, false, readErr
+			}
+			if !genericOAuthIdentityUnchanged(attempted, current) {
+				return current, nil, false, nil
+			}
+			expected = snapshotOAuthRefreshAccount(current)
+			replacement = mergeOAuthCredentialDiff(attempted.Credentials, current.Credentials, rotated)
+		}
+		return nil, nil, false, errors.New("OAuth credentials changed repeatedly during persistence")
+	}
+
+	// Fallback for repositories that do not expose conditional CAS (e.g.,
+	// lightweight unit-test stubs): re-read the latest account and merge only
+	// this refresh's auth delta onto the live credentials before persisting.
+	target := attempted
+	merged := rotated
+	if current, err := repo.GetByID(ctx, attempted.ID); err == nil && current != nil {
+		if !genericOAuthIdentityUnchanged(attempted, current) {
+			return current, nil, false, nil
+		}
+		target = current
+		merged = mergeOAuthCredentialDiff(attempted.Credentials, current.Credentials, rotated)
+	}
+	if err := persistAccountCredentials(ctx, repo, target, merged); err != nil {
+		return nil, nil, false, err
+	}
+	return target, merged, true, nil
 }
 
 func (api *OAuthRefreshAPI) releaseRefreshLock(parent context.Context, cacheKey string) {

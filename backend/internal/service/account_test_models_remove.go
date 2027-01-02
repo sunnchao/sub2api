@@ -67,6 +67,12 @@ func parseStrictExplicitModelMapping(rawCredentials map[string]any) (mapping map
 					"Account model_mapping contains an empty model key and cannot be safely modified",
 				)
 			}
+			if strings.TrimSpace(v) == "" {
+				return nil, true, infraerrors.BadRequest(
+					"ACCOUNT_INVALID_MODEL_MAPPING",
+					"Account model_mapping contains an empty target value and cannot be safely modified",
+				)
+			}
 			out[k] = v
 		}
 	case map[string]any:
@@ -82,6 +88,12 @@ func parseStrictExplicitModelMapping(rawCredentials map[string]any) (mapping map
 				return nil, true, infraerrors.BadRequest(
 					"ACCOUNT_INVALID_MODEL_MAPPING",
 					"Account model_mapping contains a non-string target value and cannot be safely modified",
+				)
+			}
+			if strings.TrimSpace(str) == "" {
+				return nil, true, infraerrors.BadRequest(
+					"ACCOUNT_INVALID_MODEL_MAPPING",
+					"Account model_mapping contains an empty target value and cannot be safely modified",
 				)
 			}
 			out[k] = str

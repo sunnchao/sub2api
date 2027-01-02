@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/imroc/req/v3"
 	"github.com/stretchr/testify/require"
@@ -1371,4 +1372,310 @@ func TestAntigravityProviderRefreshPolicy(t *testing.T) {
 	require.Equal(t, ProviderRefreshErrorReturn, p.OnRefreshError)
 	require.Equal(t, ProviderLockHeldUseExistingToken, p.OnLockHeld)
 	require.Equal(t, time.Duration(0), p.FailureTTL)
+}
+
+// ---------- R2 P0-A & P1-C regression tests ----------
+
+// casAwareBatchAccountRepo extends batchTestAccountRepo with
+// OAuthRefreshCredentialsCASRepository to exercise the exact conditional CAS
+// persistence path used by *accountRepository in production.
+type casAwareBatchAccountRepo struct {
+	*batchTestAccountRepo
+	casCalls int
+}
+
+func (r *casAwareBatchAccountRepo) UpdateOAuthCredentialsIfUnchanged(
+	_ context.Context,
+	id int64,
+	platform string,
+	expectedCredentials map[string]any,
+	expectedProxyID *int64,
+	credentials map[string]any,
+) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.casCalls++
+	acc, ok := r.accounts[id]
+	if !ok || acc == nil || acc.Platform != platform || acc.Type != AccountTypeOAuth ||
+		!reflect.DeepEqual(acc.Credentials, expectedCredentials) ||
+		!reflect.DeepEqual(acc.ProxyID, expectedProxyID) {
+		return false, nil
+	}
+	r.updateCalls++
+	r.updateCredCalls++
+	acc.Credentials = deepCopyAnyMap(credentials)
+	r.lastUpdatedCreds = deepCopyAnyMap(credentials)
+	return true, nil
+}
+
+// P0-A regression: when an explicit model is removed from Grok's model_mapping
+// while an OAuth refresh is in flight, Grok's CAS miss must merge ONLY this
+// rotation's credential delta onto the latest row and retry CAS so the newly
+// rotated refresh_token/access_token are preserved AND the deleted model stays
+// deleted.
+func TestGrokOAuthRefreshCAS_PreservesRotatedTokenWhenModelMappingRemovedConcurrently(t *testing.T) {
+	t.Run("model_mapping removal during Grok refresh preserves rotated tokens without resurrecting removed model", func(t *testing.T) {
+		proxyID := int64(17)
+		account := &Account{
+			ID:       701,
+			Platform: PlatformGrok,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			ProxyID:  &proxyID,
+			Credentials: map[string]any{
+				"access_token":   "old-access",
+				"refresh_token":  "old-refresh",
+				"_token_version": int64(1),
+				"model_mapping": map[string]any{
+					"a": "a",
+					"b": "b",
+				},
+			},
+		}
+		repo := &refreshAPIAccountRepo{account: account}
+		removedOnce := false
+		repo.beforeSuccessCAS = func(r *refreshAPIAccountRepo) {
+			if removedOnce {
+				return
+			}
+			removedOnce = true
+			plan, err := ApplyExplicitModelRemoval(PlatformGrok, r.account.Credentials, r.account.Extra, []string{"a"})
+			require.NoError(t, err)
+			require.True(t, plan.Changed)
+			updatedCreds := deepCopyAnyMap(r.account.Credentials)
+			updatedCreds[plan.TargetField] = deepCopyAnyValue(plan.NextValue)
+			r.account.Credentials = updatedCreds
+		}
+
+		// Executor mimics GrokTokenRefresher: returns MergeCredentials(stale, rotated)
+		// which still carries the pre-removal model_mapping {"a":"a","b":"b"}.
+		executor := &dynamicRefreshExecutor{
+			canRefresh:       true,
+			cacheKey:         "test:r2:grok:701",
+			needsRefreshFunc: func() bool { return true },
+			refreshFunc: func(_ context.Context, acc *Account) (map[string]any, error) {
+				return MergeCredentials(deepCopyAnyMap(acc.Credentials), map[string]any{
+					"access_token":  "next-access",
+					"refresh_token": "next-refresh",
+					"expires_at":    time.Now().Add(time.Hour).Format(time.RFC3339),
+				}), nil
+			},
+		}
+
+		result, err := NewOAuthRefreshAPI(repo, nil).RefreshIfNeeded(context.Background(), account, executor, time.Hour)
+
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.True(t, result.Refreshed, "rotated Grok token must be persisted via merged CAS retry")
+		require.Equal(t, 2, repo.successCASCalls, "first CAS misses due to model removal, second merged CAS succeeds")
+		require.Equal(t, 1, repo.updateCredentialsCalls)
+		require.Equal(t, "next-refresh", repo.account.GetGrokRefreshToken())
+		require.Equal(t, "next-access", repo.account.GetGrokAccessToken())
+		require.Equal(t, "next-refresh", result.Account.GetGrokRefreshToken())
+
+		mapping, ok := repo.account.Credentials["model_mapping"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, map[string]any{"b": "b"}, mapping, "removed model 'a' must NOT be resurrected")
+	})
+
+	t.Run("concurrent reauthorization changing auth token still wins over stale Grok CAS", func(t *testing.T) {
+		account := &Account{
+			ID:       702,
+			Platform: PlatformGrok,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":   "old-access",
+				"refresh_token":  "old-refresh",
+				"_token_version": int64(1),
+				"model_mapping":  map[string]any{"a": "a", "b": "b"},
+			},
+		}
+		repo := &refreshAPIAccountRepo{account: account}
+		repo.beforeSuccessCAS = func(r *refreshAPIAccountRepo) {
+			r.account.Credentials = map[string]any{
+				"access_token":   "reauth-access",
+				"refresh_token":  "reauth-refresh",
+				"_token_version": int64(2),
+				"model_mapping":  map[string]any{"b": "b"},
+			}
+		}
+		executor := &refreshAPIExecutorStub{
+			needsRefresh: true,
+			credentials: map[string]any{
+				"access_token":  "stale-rotated-access",
+				"refresh_token": "stale-rotated-refresh",
+			},
+		}
+
+		result, err := NewOAuthRefreshAPI(repo, nil).RefreshIfNeeded(context.Background(), account, executor, time.Hour)
+
+		require.NoError(t, err)
+		require.False(t, result.Refreshed)
+		require.Equal(t, 1, repo.successCASCalls)
+		require.Zero(t, repo.updateCredentialsCalls)
+		require.Equal(t, "reauth-refresh", repo.account.GetGrokRefreshToken())
+	})
+}
+
+// P1-C regression: late Gemini / Antigravity OAuth refresh writebacks (holding
+// a pre-removal credentials snapshot from MergeCredentials) must NEVER
+// resurrect models concurrently removed via RemoveAccountModels.
+func TestGeminiAndAntigravityOAuthRefresh_DoesNotResurrectRemovedModelMapping(t *testing.T) {
+	platforms := []struct {
+		name     string
+		platform string
+		useCAS   bool
+	}{
+		{name: "gemini_cas_repo", platform: PlatformGemini, useCAS: true},
+		{name: "antigravity_cas_repo", platform: PlatformAntigravity, useCAS: true},
+		{name: "gemini_fallback_non_cas_repo", platform: PlatformGemini, useCAS: false},
+		{name: "antigravity_fallback_non_cas_repo", platform: PlatformAntigravity, useCAS: false},
+	}
+
+	for _, tc := range platforms {
+		t.Run(tc.name, func(t *testing.T) {
+			acc := &Account{
+				ID:       710,
+				Platform: tc.platform,
+				Type:     AccountTypeOAuth,
+				Status:   StatusActive,
+				Credentials: map[string]any{
+					"access_token":   "old-at",
+					"refresh_token":  "rt-keep",
+					"_token_version": int64(1),
+					"model_mapping": map[string]any{
+						"a": "a",
+						"b": "b",
+					},
+				},
+			}
+			baseRepo := newBatchTestAccountRepo(acc)
+			var repo AccountRepository = baseRepo
+			var casRepo *casAwareBatchAccountRepo
+			if tc.useCAS {
+				casRepo = &casAwareBatchAccountRepo{batchTestAccountRepo: baseRepo}
+				repo = casRepo
+			}
+
+			testSvc := &AccountTestService{accountRepo: repo}
+			executor := &dynamicRefreshExecutor{
+				canRefresh:       true,
+				cacheKey:         "test:r2:" + tc.name,
+				needsRefreshFunc: func() bool { return true },
+				refreshFunc: func(ctx context.Context, fresh *Account) (map[string]any, error) {
+					// Snapshot pre-removal credentials just like real Gemini/Antigravity refreshers.
+					staleSnapshot := deepCopyAnyMap(fresh.Credentials)
+					// Concurrently remove model "a" through the real RemoveAccountModels service.
+					removeRes, removeErr := testSvc.RemoveAccountModels(ctx, acc.ID, []string{"a"})
+					require.NoError(t, removeErr)
+					require.Equal(t, []string{"a"}, removeRes.RemovedModels)
+					// Return MergeCredentials(staleSnapshot, newTokens) which still contains {"a":"a","b":"b"}.
+					return MergeCredentials(staleSnapshot, map[string]any{
+						"access_token": "new-at",
+						"expires_at":   time.Now().Add(time.Hour).Format(time.RFC3339),
+					}), nil
+				},
+			}
+
+			result, err := NewOAuthRefreshAPI(repo, nil).RefreshIfNeeded(context.Background(), acc, executor, time.Hour)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.True(t, result.Refreshed)
+
+			if casRepo != nil {
+				require.Equal(t, 2, casRepo.casCalls, "1st CAS misses on removed model_mapping, 2nd merged CAS succeeds")
+			}
+
+			stored, err := repo.GetByID(context.Background(), acc.ID)
+			require.NoError(t, err)
+			require.Equal(t, "new-at", stored.GetCredential("access_token"))
+			require.Equal(t, "rt-keep", stored.GetCredential("refresh_token"))
+			mapping, ok := stored.Credentials["model_mapping"].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, map[string]any{"b": "b"}, mapping, "late OAuth writeback must NOT resurrect removed model 'a'")
+		})
+	}
+
+	t.Run("concurrent reauthorization during Gemini refresh is not overwritten", func(t *testing.T) {
+		acc := &Account{
+			ID:       711,
+			Platform: PlatformGemini,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":   "old-at",
+				"refresh_token":  "old-rt",
+				"_token_version": int64(1),
+				"model_mapping":  map[string]any{"a": "a", "b": "b"},
+			},
+		}
+		casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(acc)}
+		executor := &dynamicRefreshExecutor{
+			canRefresh:       true,
+			cacheKey:         "test:r2:gemini:reauth",
+			needsRefreshFunc: func() bool { return true },
+			refreshFunc: func(ctx context.Context, fresh *Account) (map[string]any, error) {
+				stale := deepCopyAnyMap(fresh.Credentials)
+				// Simulate concurrent admin reauth with new refresh_token.
+				require.NoError(t, casRepo.UpdateCredentials(ctx, acc.ID, map[string]any{
+					"access_token":   "reauth-at",
+					"refresh_token":  "reauth-rt",
+					"_token_version": int64(2),
+					"model_mapping":  map[string]any{"b": "b"},
+				}))
+				return MergeCredentials(stale, map[string]any{"access_token": "stale-new-at"}), nil
+			},
+		}
+
+		result, err := NewOAuthRefreshAPI(casRepo, nil).RefreshIfNeeded(context.Background(), acc, executor, time.Hour)
+		require.NoError(t, err)
+		require.False(t, result.Refreshed)
+		require.Equal(t, 1, casRepo.casCalls)
+		stored, err := casRepo.GetByID(context.Background(), acc.ID)
+		require.NoError(t, err)
+		require.Equal(t, "reauth-rt", stored.GetCredential("refresh_token"))
+		require.Equal(t, "reauth-at", stored.GetCredential("access_token"))
+	})
+
+	t.Run("TokenRefreshService fallback path without refreshAPI preserves removed model_mapping", func(t *testing.T) {
+		acc := &Account{
+			ID:       712,
+			Platform: PlatformGemini,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":   "old-at",
+				"refresh_token":  "rt-keep",
+				"_token_version": int64(1),
+				"model_mapping": map[string]any{
+					"a": "a",
+					"b": "b",
+				},
+			},
+		}
+		casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(acc)}
+		testSvc := &AccountTestService{accountRepo: casRepo}
+		refresher := &dynamicRefreshExecutor{
+			canRefresh:       true,
+			cacheKey:         "test:r2:fallback",
+			needsRefreshFunc: func() bool { return true },
+			refreshFunc: func(ctx context.Context, fresh *Account) (map[string]any, error) {
+				stale := deepCopyAnyMap(fresh.Credentials)
+				_, removeErr := testSvc.RemoveAccountModels(ctx, acc.ID, []string{"a"})
+				require.NoError(t, removeErr)
+				return MergeCredentials(stale, map[string]any{"access_token": "fallback-new-at"}), nil
+			},
+		}
+		trs := &TokenRefreshService{
+			accountRepo: casRepo,
+			cfg:         &config.TokenRefreshConfig{MaxRetries: 1},
+		}
+		err := trs.refreshWithRetry(context.Background(), acc, refresher, nil, time.Hour)
+		require.NoError(t, err)
+		stored, err := casRepo.GetByID(context.Background(), acc.ID)
+		require.NoError(t, err)
+		require.Equal(t, "fallback-new-at", stored.GetCredential("access_token"))
+		require.Equal(t, map[string]any{"b": "b"}, stored.Credentials["model_mapping"])
+	})
 }

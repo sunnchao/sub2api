@@ -194,3 +194,49 @@ func TestRemoveAccountExplicitModels_RejectsMalformedStructuresAndEmptyMappingWi
 		})
 	}
 }
+
+func TestUpdateOAuthCredentialsIfUnchanged_GeminiAndAntigravityAtomicCASAndOutbox(t *testing.T) {
+	t.Parallel()
+
+	for _, platform := range []string{service.PlatformGemini, service.PlatformAntigravity} {
+		t.Run(platform+" applies when unchanged and misses when stale", func(t *testing.T) {
+			t.Parallel()
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+			t.Cleanup(func() { _ = client.Close() })
+			repo := newAccountRepositoryWithSQL(client, db, nil)
+
+			expectedCreds := map[string]any{
+				"access_token":  "old-at",
+				"refresh_token": "rt-1",
+				"model_mapping": map[string]any{"b": "b"},
+			}
+			newCreds := map[string]any{
+				"access_token":  "new-at",
+				"refresh_token": "rt-1",
+				"model_mapping": map[string]any{"b": "b"},
+			}
+
+			// 1. Stale credentials (0 rows updated -> applied=false)
+			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = \$1::jsonb,\s+updated_at = NOW\(\)\s+WHERE a\.id = \$2.*AND a\.platform = \$3.*AND a\.type = \$4.*AND a\.credentials = \$5::jsonb.*INSERT INTO scheduler_outbox`).
+				WithArgs(sqlmock.AnyArg(), int64(55), platform, service.AccountTypeOAuth, sqlmock.AnyArg(), nil, service.SchedulerOutboxEventAccountChanged).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+
+			applied, err := repo.UpdateOAuthCredentialsIfUnchanged(context.Background(), 55, platform, expectedCreds, nil, newCreds)
+			require.NoError(t, err)
+			require.False(t, applied)
+
+			// 2. Matching credentials (1 row updated -> applied=true)
+			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = \$1::jsonb,\s+updated_at = NOW\(\)\s+WHERE a\.id = \$2.*AND a\.platform = \$3.*AND a\.type = \$4.*AND a\.credentials = \$5::jsonb.*INSERT INTO scheduler_outbox`).
+				WithArgs(sqlmock.AnyArg(), int64(55), platform, service.AccountTypeOAuth, sqlmock.AnyArg(), nil, service.SchedulerOutboxEventAccountChanged).
+				WillReturnResult(sqlmock.NewResult(0, 1))
+
+			applied, err = repo.UpdateOAuthCredentialsIfUnchanged(context.Background(), 55, platform, expectedCreds, nil, newCreds)
+			require.NoError(t, err)
+			require.True(t, applied)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}

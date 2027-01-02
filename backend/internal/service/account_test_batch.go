@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +38,242 @@ const (
 	BatchModelStatusSkipped  = "skipped"
 	BatchModelStatusCanceled = "canceled"
 )
+
+const (
+	BatchErrorCategoryModelError          = "model_error"
+	BatchErrorCategoryAuthError           = "auth_error"
+	BatchErrorCategoryQuotaError          = "quota_error"
+	BatchErrorCategoryUpstreamServerError = "upstream_server_error"
+	BatchErrorCategoryTransportError      = "transport_error"
+	BatchErrorCategoryTimeout             = "timeout"
+	BatchErrorCategoryCanceled            = "canceled"
+	BatchErrorCategoryAccountError        = "account_error"
+	BatchErrorCategoryUnknownError        = "unknown_error"
+)
+
+var batchHTTPStatusPattern = regexp.MustCompile(`(?i)(?:api\s+returned|api\s*返回|endpoint\s+returned|upstream\s+returned|returned\s+status|http)\s+(\d{3})\b|\((\d{3})\)`)
+
+type responseWriterUnwrapper interface {
+	Unwrap() http.ResponseWriter
+}
+
+type flushErrorWriter interface {
+	FlushError() error
+}
+
+// flushResponseWriter walks any ResponseWriter wrapper chain (such as Gin's
+// responseWriter, which implements http.Flusher without returning errors) so
+// an underlying FlushError() error implementation is always invoked.
+func flushResponseWriter(w http.ResponseWriter) error {
+	if w == nil {
+		return nil
+	}
+	for cur := w; cur != nil; {
+		if fe, ok := cur.(flushErrorWriter); ok {
+			return fe.FlushError()
+		}
+		unwrapper, ok := cur.(responseWriterUnwrapper)
+		if !ok {
+			break
+		}
+		next := unwrapper.Unwrap()
+		if next == nil || next == cur {
+			break
+		}
+		cur = next
+	}
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	return nil
+}
+
+func extractBatchErrorHTTPStatus(errMsg string) int {
+	matches := batchHTTPStatusPattern.FindStringSubmatch(errMsg)
+	for i := 1; i < len(matches); i++ {
+		if matches[i] == "" {
+			continue
+		}
+		if code, err := strconv.Atoi(matches[i]); err == nil && code >= 400 && code <= 599 {
+			return code
+		}
+	}
+	return 0
+}
+
+// classifyBatchTestError applies a strict, fail-closed whitelist for removable
+// model failures. Only confirmed model-level rejections (e.g., 404 model not
+// found or explicit model-unsupported/not-permitted 400/403/422 errors without
+// auth/quota/account signals) set removableFailure=true. All auth, credential,
+// quota, 5xx, transport, timeout, cancellation, and unknown errors keep
+// removableFailure=false.
+func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel bool, errMsg string) (category string, accountLevel bool, removableFailure bool) {
+	codeLower := strings.ToLower(strings.TrimSpace(errCode))
+	msgLower := strings.ToLower(strings.TrimSpace(errMsg))
+
+	switch codeLower {
+	case "canceled":
+		return BatchErrorCategoryCanceled, false, false
+	case "timeout":
+		return BatchErrorCategoryTimeout, false, false
+	case "account_credential_error", "agent_identity_task_missing", "agent_identity_task_invalid":
+		return BatchErrorCategoryAuthError, true, false
+	case "internal_panic":
+		return BatchErrorCategoryAccountError, true, false
+	}
+	if explicitAccountLevel {
+		return BatchErrorCategoryAccountError, true, false
+	}
+
+	if httpStatus == 0 {
+		httpStatus = extractBatchErrorHTTPStatus(errMsg)
+	}
+
+	// 1. Account-level authentication / credential / configuration failures (never removable).
+	if httpStatus == http.StatusUnauthorized ||
+		containsAnySubstring(msgLower,
+			"no api key available",
+			"no access token available",
+			"api key is missing",
+			"failed to get access token",
+			"failed to get grok access token",
+			"failed to get service account access token",
+			"failed to get gemini access token",
+			"failed to get antigravity access token",
+			"failed to build agent identity",
+			"failed to resolve account credentials",
+			"failed to authenticate vertex",
+			"获取 access_token 失败",
+			"invalid api key",
+			"invalid_api_key",
+			"incorrect api key",
+			"authentication failed",
+			"authentication_error",
+			"invalid credential",
+			"invalid_grant",
+			"unauthorized",
+			"unauthenticated",
+			"token expired",
+			"token is expired",
+			"invalid token",
+			"bad credentials",
+			"invalid base url",
+			"unsupported account type",
+			"not configured",
+			"account not found",
+			"host is not allowed",
+		) {
+		return BatchErrorCategoryAuthError, true, false
+	}
+
+	// 2. Account-level quota / billing / rate limit failures (never removable).
+	if httpStatus == http.StatusPaymentRequired ||
+		httpStatus == http.StatusTooManyRequests ||
+		containsAnySubstring(msgLower,
+			"insufficient_quota",
+			"insufficient balance",
+			"credit balance",
+			"payment required",
+			"billing",
+			"quota exceeded",
+			"rate limit",
+			"rate_limit",
+			"too many requests",
+			"resource_exhausted",
+			"当前限流中",
+		) {
+		return BatchErrorCategoryQuotaError, true, false
+	}
+
+	// 3. Upstream server errors (never removable).
+	if httpStatus >= 500 ||
+		containsAnySubstring(msgLower,
+			"internal server error",
+			"bad gateway",
+			"service unavailable",
+			"gateway timeout",
+			"overloaded",
+		) {
+		return BatchErrorCategoryUpstreamServerError, false, false
+	}
+
+	// 4. Transport / network / truncated or malformed stream errors (never removable).
+	if containsAnySubstring(msgLower,
+		"request failed:",
+		"stream read error",
+		"stream ended",
+		"ended without valid output",
+		"finished without",
+		"invalid system one response",
+		"ws dial failed",
+		"ws handshake failed",
+		"connection refused",
+		"connection reset",
+		"broken pipe",
+		"no such host",
+		"i/o timeout",
+		"tls:",
+		"context deadline exceeded",
+		"context canceled",
+		"unexpected eof",
+	) {
+		return BatchErrorCategoryTransportError, false, false
+	}
+
+	// 5. Explicit model-level failure whitelist.
+	if httpStatus == http.StatusNotFound {
+		// Guard against generic HTML/proxy 404 pages on a misconfigured base_url.
+		if containsAnySubstring(msgLower, "<!doctype", "<html", "404 page not found", "cannot post /") &&
+			!containsAnySubstring(msgLower, "model", "deployment", "engine") {
+			return BatchErrorCategoryAccountError, true, false
+		}
+		return BatchErrorCategoryModelError, false, true
+	}
+
+	isExplicitModelRejection := containsAnySubstring(msgLower,
+		"model_not_found",
+		"model not found",
+		"not_found_error",
+		"does not exist",
+		"model is not supported",
+		"unsupported model",
+		"unsupported bedrock model",
+		"not in whitelist",
+		"not supported on opencode",
+		"invalid model",
+		"invalid_model",
+		"unknown model",
+		"no such model",
+		"model not permitted",
+		"model not allowed",
+		"access to model",
+		"do not have access to",
+		"does not have access to",
+		"not authorized to use model",
+		"has been deprecated",
+		"has been retired",
+		"decommissioned",
+		"no available channel for model",
+		"model_not_available",
+		"is not found for api version",
+	)
+
+	if isExplicitModelRejection &&
+		(httpStatus == 0 || httpStatus == http.StatusBadRequest || httpStatus == http.StatusForbidden || httpStatus == http.StatusUnprocessableEntity) {
+		return BatchErrorCategoryModelError, false, true
+	}
+
+	return BatchErrorCategoryUnknownError, false, false
+}
+
+func containsAnySubstring(haystack string, needles ...string) bool {
+	for _, needle := range needles {
+		if needle != "" && strings.Contains(haystack, needle) {
+			return true
+		}
+	}
+	return false
+}
 
 type accountTestReadOnlyContextKey struct{}
 type accountTestBatchContextKey struct{}
@@ -272,18 +510,20 @@ type batchModelStartSSEEvent struct {
 }
 
 type batchModelCompleteSSEEvent struct {
-	Type          string `json:"type"`
-	ModelID       string `json:"model_id"`
-	ResolvedModel string `json:"resolved_model,omitempty"`
-	Index         int    `json:"index"`
-	Status        string `json:"status"`
-	Success       bool   `json:"success"`
-	Error         string `json:"error,omitempty"`
-	ErrorCode     string `json:"error_code,omitempty"`
-	AccountLevel  bool   `json:"account_level,omitempty"`
-	TextPreview   string `json:"text_preview,omitempty"`
-	TTFTMs        *int64 `json:"ttft_ms,omitempty"`
-	LatencyMs     int64  `json:"latency_ms"`
+	Type             string `json:"type"`
+	ModelID          string `json:"model_id"`
+	ResolvedModel    string `json:"resolved_model,omitempty"`
+	Index            int    `json:"index"`
+	Status           string `json:"status"`
+	Success          bool   `json:"success"`
+	Error            string `json:"error,omitempty"`
+	ErrorCode        string `json:"error_code,omitempty"`
+	ErrorCategory    string `json:"error_category,omitempty"`
+	AccountLevel     bool   `json:"account_level,omitempty"`
+	RemovableFailure bool   `json:"removable_failure,omitempty"`
+	TextPreview      string `json:"text_preview,omitempty"`
+	TTFTMs           *int64 `json:"ttft_ms,omitempty"`
+	LatencyMs        int64  `json:"latency_ms"`
 }
 
 type batchCompleteSSEEvent struct {
@@ -807,12 +1047,28 @@ func (s *AccountTestService) BatchTestAccountConnections(
 	batchCtx, batchCancel := context.WithCancel(reqCtx)
 	defer batchCancel()
 
-	// Commit SSE headers only after request validation and account lookup succeed.
+	// Commit SSE headers and emit batch_start synchronously before spawning
+	// workers so an immediate write or FlushError failure cancels batchCtx
+	// deterministically before any prewarm or model probe starts.
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
-	c.Writer.Flush()
+	c.Writer.WriteHeaderNow()
+	if initFlushErr := flushResponseWriter(c.Writer); initFlushErr != nil {
+		batchCancel()
+	} else if startPayload, marshalErr := json.Marshal(batchStartSSEEvent{
+		Type:        "batch_start",
+		Total:       len(models),
+		Concurrency: effectiveConcurrency,
+		Models:      models,
+	}); marshalErr == nil {
+		if _, writeErr := fmt.Fprintf(c.Writer, "data: %s\n\n", startPayload); writeErr != nil {
+			batchCancel()
+		} else if flushErr := flushResponseWriter(c.Writer); flushErr != nil {
+			batchCancel()
+		}
+	}
 
 	keepaliveInterval := s.batchKeepaliveInterval
 	if keepaliveInterval <= 0 {
@@ -820,14 +1076,8 @@ func (s *AccountTestService) BatchTestAccountConnections(
 	}
 
 	flushWriter := func() error {
-		if rc := http.NewResponseController(c.Writer); rc != nil {
-			if flushErr := rc.Flush(); flushErr != nil && !errors.Is(flushErr, http.ErrNotSupported) {
-				return flushErr
-			}
-			return nil
-		}
-		c.Writer.Flush()
-		return nil
+		c.Writer.WriteHeaderNow()
+		return flushResponseWriter(c.Writer)
 	}
 
 	// Single writer goroutine owns c.Writer exclusively and emits keepalive comments.
@@ -856,6 +1106,11 @@ func (s *AccountTestService) BatchTestAccountConnections(
 			batchCancel()
 			for range eventCh {
 			}
+		}
+
+		if batchCtx.Err() != nil {
+			abortWriter()
+			return
 		}
 
 		for {
@@ -904,13 +1159,6 @@ func (s *AccountTestService) BatchTestAccountConnections(
 		}
 	}
 
-	emitEvent(batchStartSSEEvent{
-		Type:        "batch_start",
-		Total:       len(models),
-		Concurrency: effectiveConcurrency,
-		Models:      models,
-	})
-
 	summary := &BatchTestSummary{
 		Total:              len(models),
 		EffectiveWorkers:   effectiveConcurrency,
@@ -949,15 +1197,17 @@ func (s *AccountTestService) BatchTestAccountConnections(
 				for _, job := range runnable {
 					summary.Canceled++
 					emitEvent(batchModelCompleteSSEEvent{
-						Type:          "model_complete",
-						ModelID:       job.modelID,
-						ResolvedModel: job.resolvedModel,
-						Index:         job.index,
-						Status:        BatchModelStatusCanceled,
-						Success:       false,
-						Error:         "Test canceled",
-						ErrorCode:     "canceled",
-						LatencyMs:     prewarmDurationMs,
+						Type:             "model_complete",
+						ModelID:          job.modelID,
+						ResolvedModel:    job.resolvedModel,
+						Index:            job.index,
+						Status:           BatchModelStatusCanceled,
+						Success:          false,
+						Error:            "Test canceled",
+						ErrorCode:        "canceled",
+						ErrorCategory:    BatchErrorCategoryCanceled,
+						RemovableFailure: false,
+						LatencyMs:        prewarmDurationMs,
 					})
 				}
 			} else {
@@ -969,16 +1219,18 @@ func (s *AccountTestService) BatchTestAccountConnections(
 				for _, job := range runnable {
 					summary.Failed++
 					emitEvent(batchModelCompleteSSEEvent{
-						Type:          "model_complete",
-						ModelID:       job.modelID,
-						ResolvedModel: job.resolvedModel,
-						Index:         job.index,
-						Status:        BatchModelStatusError,
-						Success:       false,
-						Error:         errMsg,
-						ErrorCode:     errCode,
-						AccountLevel:  true,
-						LatencyMs:     prewarmDurationMs,
+						Type:             "model_complete",
+						ModelID:          job.modelID,
+						ResolvedModel:    job.resolvedModel,
+						Index:            job.index,
+						Status:           BatchModelStatusError,
+						Success:          false,
+						Error:            errMsg,
+						ErrorCode:        errCode,
+						ErrorCategory:    BatchErrorCategoryAuthError,
+						AccountLevel:     true,
+						RemovableFailure: false,
+						LatencyMs:        prewarmDurationMs,
 					})
 				}
 			}
@@ -1010,15 +1262,17 @@ func (s *AccountTestService) BatchTestAccountConnections(
 							summary.Canceled++
 							countsMu.Unlock()
 							emitEvent(batchModelCompleteSSEEvent{
-								Type:          "model_complete",
-								ModelID:       job.modelID,
-								ResolvedModel: job.resolvedModel,
-								Index:         job.index,
-								Status:        BatchModelStatusCanceled,
-								Success:       false,
-								Error:         "Test canceled",
-								ErrorCode:     "canceled",
-								LatencyMs:     0,
+								Type:             "model_complete",
+								ModelID:          job.modelID,
+								ResolvedModel:    job.resolvedModel,
+								Index:            job.index,
+								Status:           BatchModelStatusCanceled,
+								Success:          false,
+								Error:            "Test canceled",
+								ErrorCode:        "canceled",
+								ErrorCategory:    BatchErrorCategoryCanceled,
+								RemovableFailure: false,
+								LatencyMs:        0,
 							})
 							continue
 						}
@@ -1096,16 +1350,18 @@ func (s *AccountTestService) runSingleBatchModelTestSafe(
 				latency = 0
 			}
 			result = batchModelCompleteSSEEvent{
-				Type:          "model_complete",
-				ModelID:       job.modelID,
-				ResolvedModel: job.resolvedModel,
-				Index:         job.index,
-				Status:        BatchModelStatusError,
-				Success:       false,
-				Error:         truncateString(fmt.Sprintf("Internal error during model test: %v", r), 2048),
-				ErrorCode:     "internal_panic",
-				AccountLevel:  true,
-				LatencyMs:     latency,
+				Type:             "model_complete",
+				ModelID:          job.modelID,
+				ResolvedModel:    job.resolvedModel,
+				Index:            job.index,
+				Status:           BatchModelStatusError,
+				Success:          false,
+				Error:            truncateString(fmt.Sprintf("Internal error during model test: %v", r), 2048),
+				ErrorCode:        "internal_panic",
+				ErrorCategory:    BatchErrorCategoryAccountError,
+				AccountLevel:     true,
+				RemovableFailure: false,
+				LatencyMs:        latency,
 			}
 		}
 	}()
@@ -1139,6 +1395,7 @@ func (s *AccountTestService) runSingleBatchModelTest(
 		succeeded       bool
 		lastError       string
 		lastErrorCode   string
+		lastHTTPStatus  int
 		accountLevel    bool
 	)
 
@@ -1171,6 +1428,9 @@ func (s *AccountTestService) runSingleBatchModelTest(
 				if ev.Code != "" {
 					lastErrorCode = ev.Code
 				}
+				if ev.HTTPStatus > 0 {
+					lastHTTPStatus = ev.HTTPStatus
+				}
 				if ev.AccountLevel {
 					accountLevel = true
 				}
@@ -1181,6 +1441,9 @@ func (s *AccountTestService) runSingleBatchModelTest(
 			}
 			if ev.Code != "" {
 				lastErrorCode = ev.Code
+			}
+			if ev.HTTPStatus > 0 {
+				lastHTTPStatus = ev.HTTPStatus
 			}
 			if ev.AccountLevel {
 				accountLevel = true
@@ -1214,6 +1477,7 @@ func (s *AccountTestService) runSingleBatchModelTest(
 	}
 	errText := lastError
 	errCode := lastErrorCode
+	httpStatus := lastHTTPStatus
 	isAccountLevel := accountLevel
 	isSuccess := succeeded && testErr == nil && errText == ""
 	captureMu.Unlock()
@@ -1224,31 +1488,35 @@ func (s *AccountTestService) runSingleBatchModelTest(
 
 	if batchCtx.Err() != nil && !isSuccess {
 		return batchModelCompleteSSEEvent{
-			Type:          "model_complete",
-			ModelID:       job.modelID,
-			ResolvedModel: finalResolved,
-			Index:         job.index,
-			Status:        BatchModelStatusCanceled,
-			Success:       false,
-			Error:         "Test canceled",
-			ErrorCode:     "canceled",
-			TTFTMs:        ttftMs,
-			LatencyMs:     latencyMs,
+			Type:             "model_complete",
+			ModelID:          job.modelID,
+			ResolvedModel:    finalResolved,
+			Index:            job.index,
+			Status:           BatchModelStatusCanceled,
+			Success:          false,
+			Error:            "Test canceled",
+			ErrorCode:        "canceled",
+			ErrorCategory:    BatchErrorCategoryCanceled,
+			RemovableFailure: false,
+			TTFTMs:           ttftMs,
+			LatencyMs:        latencyMs,
 		}
 	}
 
 	if !isSuccess && errors.Is(modelCtx.Err(), context.DeadlineExceeded) {
 		return batchModelCompleteSSEEvent{
-			Type:          "model_complete",
-			ModelID:       job.modelID,
-			ResolvedModel: finalResolved,
-			Index:         job.index,
-			Status:        BatchModelStatusError,
-			Success:       false,
-			Error:         fmt.Sprintf("Model test timed out after %ds", int(perModelTimeout.Seconds())),
-			ErrorCode:     "timeout",
-			TTFTMs:        ttftMs,
-			LatencyMs:     latencyMs,
+			Type:             "model_complete",
+			ModelID:          job.modelID,
+			ResolvedModel:    finalResolved,
+			Index:            job.index,
+			Status:           BatchModelStatusError,
+			Success:          false,
+			Error:            fmt.Sprintf("Model test timed out after %ds", int(perModelTimeout.Seconds())),
+			ErrorCode:        "timeout",
+			ErrorCategory:    BatchErrorCategoryTimeout,
+			RemovableFailure: false,
+			TTFTMs:           ttftMs,
+			LatencyMs:        latencyMs,
 		}
 	}
 
@@ -1272,21 +1540,24 @@ func (s *AccountTestService) runSingleBatchModelTest(
 	if errText == "" {
 		errText = "Test failed"
 	}
+	errCategory, classifiedAccountLevel, removableFailure := classifyBatchTestError(httpStatus, errCode, isAccountLevel, errText)
 	errText = logredact.RedactText(errText, "api_key", "authorization")
 	errText = truncateString(errText, 2048)
 
 	return batchModelCompleteSSEEvent{
-		Type:          "model_complete",
-		ModelID:       job.modelID,
-		ResolvedModel: finalResolved,
-		Index:         job.index,
-		Status:        BatchModelStatusError,
-		Success:       false,
-		Error:         errText,
-		ErrorCode:     errCode,
-		AccountLevel:  isAccountLevel,
-		TTFTMs:        ttftMs,
-		LatencyMs:     latencyMs,
+		Type:             "model_complete",
+		ModelID:          job.modelID,
+		ResolvedModel:    finalResolved,
+		Index:            job.index,
+		Status:           BatchModelStatusError,
+		Success:          false,
+		Error:            errText,
+		ErrorCode:        errCode,
+		ErrorCategory:    errCategory,
+		AccountLevel:     classifiedAccountLevel,
+		RemovableFailure: removableFailure,
+		TTFTMs:           ttftMs,
+		LatencyMs:        latencyMs,
 	}
 }
 

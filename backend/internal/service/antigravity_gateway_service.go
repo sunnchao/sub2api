@@ -409,13 +409,17 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 // TestConnectionWithPrompt 测试 Antigravity 账号连接，支持为图片生成模型指定测试提示词。
 func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context, account *Account, modelID string, prompt string) (*TestConnectionResult, error) {
 
-	// 获取 token
-	if s.tokenProvider == nil {
-		return nil, errors.New("antigravity token provider not configured")
-	}
-	accessToken, err := s.tokenProvider.GetAccessToken(ctx, account)
-	if err != nil {
-		return nil, fmt.Errorf("获取 access_token 失败: %w", err)
+	// 获取 token（批量测试预热后直接复用批内令牌，避免逐模型重复访问缓存/刷新）
+	accessToken, ok := batchPrewarmedTokenFromContext(ctx, account.ID)
+	if !ok {
+		if s.tokenProvider == nil {
+			return nil, errors.New("antigravity token provider not configured")
+		}
+		var err error
+		accessToken, err = s.tokenProvider.GetAccessToken(ctx, account)
+		if err != nil {
+			return nil, fmt.Errorf("获取 access_token 失败: %w", err)
+		}
 	}
 
 	projectID, err := resolveAntigravityProjectID(account)

@@ -1736,6 +1736,20 @@ func (r *accountRepository) UpdateOpenAIOAuthCredentialsIfUnchanged(
 	return r.updateOAuthCredentialsIfUnchanged(ctx, id, service.PlatformOpenAI, expectedCredentials, expectedProxyID, credentials)
 }
 
+// UpdateOAuthCredentialsIfUnchanged conditionally persists rotated OAuth
+// credentials for any OAuth platform (Gemini, Antigravity, Anthropic, etc.)
+// only while the stored credentials and proxy match the expected snapshot.
+func (r *accountRepository) UpdateOAuthCredentialsIfUnchanged(
+	ctx context.Context,
+	id int64,
+	platform string,
+	expectedCredentials map[string]any,
+	expectedProxyID *int64,
+	credentials map[string]any,
+) (bool, error) {
+	return r.updateOAuthCredentialsIfUnchanged(ctx, id, platform, expectedCredentials, expectedProxyID, credentials)
+}
+
 func (r *accountRepository) updateOAuthCredentialsIfUnchanged(
 	ctx context.Context,
 	id int64,

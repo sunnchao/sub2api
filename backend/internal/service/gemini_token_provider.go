@@ -60,11 +60,15 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		return p.getServiceAccountAccessToken(ctx, account)
 	}
 
+	origAccount := account
 	cacheKey := GeminiTokenCacheKey(account)
 
-	// 1) Try cache first.
+	// 1) Try cache first. Even on a warm token cache hit, ensure read-only
+	// auto-detected project_id is populated in memory so Code Assist accounts
+	// do not silently misroute to AI Studio on subsequent read-only probes.
 	if p.tokenCache != nil {
 		if token, err := p.tokenCache.GetAccessToken(ctx, cacheKey); err == nil && strings.TrimSpace(token) != "" {
+			p.ensureAutoDetectedProjectID(ctx, origAccount, origAccount, token)
 			return token, nil
 		}
 	}
@@ -82,6 +86,7 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		} else if result.LockHeld {
 			if p.refreshPolicy.OnLockHeld == ProviderLockHeldWaitForCache && p.tokenCache != nil {
 				if token, cacheErr := p.tokenCache.GetAccessToken(ctx, cacheKey); cacheErr == nil && strings.TrimSpace(token) != "" {
+					p.ensureAutoDetectedProjectID(ctx, origAccount, account, token)
 					return token, nil
 				}
 			}
@@ -108,41 +113,7 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 	// project_id is optional now:
 	// - If present: use Code Assist API (requires project_id)
 	// - If absent: use AI Studio API with OAuth token.
-	projectID := strings.TrimSpace(account.GetCredential("project_id"))
-	autoDetectProjectID := account.GetCredential("auto_detect_project_id") == "true"
-
-	if projectID == "" && autoDetectProjectID {
-		if p.geminiOAuthService == nil {
-			return accessToken, nil
-		}
-
-		var proxyURL string
-		if account.ProxyID != nil && p.geminiOAuthService.proxyRepo != nil {
-			if proxy, err := p.geminiOAuthService.proxyRepo.GetByID(ctx, *account.ProxyID); err == nil && proxy != nil {
-				proxyURL = proxy.URL()
-			}
-		}
-
-		detected, tierID, err := p.geminiOAuthService.fetchProjectID(ctx, accessToken, proxyURL)
-		if err != nil {
-			log.Printf("[GeminiTokenProvider] Auto-detect project_id failed: %v, fallback to AI Studio API mode", err)
-			return accessToken, nil
-		}
-		detected = strings.TrimSpace(detected)
-		tierID = strings.TrimSpace(tierID)
-		if detected != "" {
-			if account.Credentials == nil {
-				account.Credentials = make(map[string]any)
-			}
-			account.Credentials["project_id"] = detected
-			if tierID != "" {
-				account.Credentials["tier_id"] = tierID
-			}
-			if !isAccountTestReadOnly(ctx) {
-				_ = persistAccountCredentials(ctx, p.accountRepo, account, account.Credentials)
-			}
-		}
-	}
+	p.ensureAutoDetectedProjectID(ctx, origAccount, account, accessToken)
 
 	// 3) Populate cache with TTL.
 	if p.tokenCache != nil {
@@ -171,6 +142,89 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 	}
 
 	return accessToken, nil
+}
+
+// ensureAutoDetectedProjectID discovers and attaches project_id/tier_id in memory
+// (and persists when not in read-only test mode) across cold, warm-cache, and
+// post-refresh paths. Writing to both activeAccount and callerAccount guarantees
+// batch prewarm snapshots retain the discovered project_id even when RefreshIfNeeded
+// replaces the local account pointer with result.Account.
+func (p *GeminiTokenProvider) ensureAutoDetectedProjectID(
+	ctx context.Context,
+	callerAccount *Account,
+	activeAccount *Account,
+	accessToken string,
+) {
+	if activeAccount == nil {
+		activeAccount = callerAccount
+	}
+	if activeAccount == nil {
+		return
+	}
+	existingProjectID := strings.TrimSpace(activeAccount.GetCredential("project_id"))
+	if existingProjectID != "" {
+		if callerAccount != nil && callerAccount != activeAccount && strings.TrimSpace(callerAccount.GetCredential("project_id")) == "" {
+			if callerAccount.Credentials == nil {
+				callerAccount.Credentials = make(map[string]any)
+			}
+			callerAccount.Credentials["project_id"] = existingProjectID
+			if tierID := strings.TrimSpace(activeAccount.GetCredential("tier_id")); tierID != "" {
+				callerAccount.Credentials["tier_id"] = tierID
+			}
+		}
+		return
+	}
+	if callerAccount != nil && strings.TrimSpace(callerAccount.GetCredential("project_id")) != "" {
+		return
+	}
+
+	autoDetectProjectID := activeAccount.GetCredential("auto_detect_project_id") == "true" ||
+		(callerAccount != nil && callerAccount.GetCredential("auto_detect_project_id") == "true")
+	if !autoDetectProjectID || p.geminiOAuthService == nil {
+		return
+	}
+
+	var proxyURL string
+	proxyID := activeAccount.ProxyID
+	if proxyID == nil && callerAccount != nil {
+		proxyID = callerAccount.ProxyID
+	}
+	if proxyID != nil && p.geminiOAuthService.proxyRepo != nil {
+		if proxy, err := p.geminiOAuthService.proxyRepo.GetByID(ctx, *proxyID); err == nil && proxy != nil {
+			proxyURL = proxy.URL()
+		}
+	}
+
+	detected, tierID, err := p.geminiOAuthService.fetchProjectID(ctx, accessToken, proxyURL)
+	if err != nil {
+		log.Printf("[GeminiTokenProvider] Auto-detect project_id failed: %v, fallback to AI Studio API mode", err)
+		return
+	}
+	detected = strings.TrimSpace(detected)
+	tierID = strings.TrimSpace(tierID)
+	if detected == "" {
+		return
+	}
+
+	if activeAccount.Credentials == nil {
+		activeAccount.Credentials = make(map[string]any)
+	}
+	activeAccount.Credentials["project_id"] = detected
+	if tierID != "" {
+		activeAccount.Credentials["tier_id"] = tierID
+	}
+	if callerAccount != nil && callerAccount != activeAccount {
+		if callerAccount.Credentials == nil {
+			callerAccount.Credentials = make(map[string]any)
+		}
+		callerAccount.Credentials["project_id"] = detected
+		if tierID != "" {
+			callerAccount.Credentials["tier_id"] = tierID
+		}
+	}
+	if !isAccountTestReadOnly(ctx) {
+		_ = persistAccountCredentials(ctx, p.accountRepo, activeAccount, activeAccount.Credentials)
+	}
 }
 
 func (p *GeminiTokenProvider) getServiceAccountAccessToken(ctx context.Context, account *Account) (string, error) {

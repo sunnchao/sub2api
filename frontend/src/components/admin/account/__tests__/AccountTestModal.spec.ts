@@ -344,7 +344,7 @@ describe('AccountTestModal', () => {
           'data: {"type":"model_start","model_id":"claude-sonnet-4-6","index":0}\n',
           'data: {"type":"model_start","model_id":"claude-opus-4-6","index":1}\n',
           'data: {"type":"model_complete","model_id":"claude-sonnet-4-6","index":0,"status":"success","success":true,"text_preview":"hello","ttft_ms":85,"latency_ms":210}\n',
-          'data: {"type":"model_complete","model_id":"claude-opus-4-6","index":1,"status":"error","success":false,"error":"model not permitted","ttft_ms":0,"latency_ms":150}\n',
+          'data: {"type":"model_complete","model_id":"claude-opus-4-6","index":1,"status":"error","success":false,"error":"model not permitted","error_category":"model_error","removable_failure":true,"ttft_ms":0,"latency_ms":150}\n',
           'data: {"type":"batch_complete","total":2,"succeeded":1,"failed":1,"skipped":0,"canceled":0,"duration_ms":230}\n'
         ])
       )
@@ -352,7 +352,7 @@ describe('AccountTestModal', () => {
         createStreamResponse([
           'data: {"type":"batch_start","total":1,"concurrency":1,"models":["claude-opus-4-6"]}\n',
           'data: {"type":"model_start","model_id":"claude-opus-4-6","index":0}\n',
-          'data: {"type":"model_complete","model_id":"claude-opus-4-6","index":0,"status":"error","success":false,"error":"still forbidden","ttft_ms":0,"latency_ms":110}\n',
+          'data: {"type":"model_complete","model_id":"claude-opus-4-6","index":0,"status":"error","success":false,"error":"still forbidden","error_category":"model_error","removable_failure":true,"ttft_ms":0,"latency_ms":110}\n',
           'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":120}\n'
         ])
       ) as any
@@ -456,8 +456,8 @@ describe('AccountTestModal', () => {
     global.fetch = vi.fn().mockResolvedValue(
       createStreamResponse([
         'data: {"type":"batch_start","total":2,"concurrency":2,"models":["only-model-1","only-model-2"]}\n',
-        'data: {"type":"model_complete","model_id":"only-model-1","index":0,"status":"error","success":false,"error":"404","ttft_ms":0,"latency_ms":50}\n',
-        'data: {"type":"model_complete","model_id":"only-model-2","index":1,"status":"error","success":false,"error":"404","ttft_ms":0,"latency_ms":60}\n',
+        'data: {"type":"model_complete","model_id":"only-model-1","index":0,"status":"error","success":false,"error":"404","error_category":"model_error","removable_failure":true,"ttft_ms":0,"latency_ms":50}\n',
+        'data: {"type":"model_complete","model_id":"only-model-2","index":1,"status":"error","success":false,"error":"404","error_category":"model_error","removable_failure":true,"ttft_ms":0,"latency_ms":60}\n',
         'data: {"type":"batch_complete","total":2,"succeeded":0,"failed":2,"skipped":0,"canceled":0,"duration_ms":70}\n'
       ])
     ) as any
@@ -793,7 +793,7 @@ describe('AccountTestModal', () => {
     global.fetch = vi.fn().mockResolvedValue(
       createStreamResponse([
         'data: {"type":"batch_start","total":1,"concurrency":1,"models":["claude-bad-custom"]}\n',
-        'data: {"type":"model_complete","model_id":"claude-bad-custom","index":0,"status":"error","success":false,"error":"404","latency_ms":90}\n',
+        'data: {"type":"model_complete","model_id":"claude-bad-custom","index":0,"status":"error","success":false,"error":"404","error_category":"model_error","removable_failure":true,"latency_ms":90}\n',
         'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":95}\n'
       ])
     ) as any
@@ -907,5 +907,335 @@ describe('AccountTestModal', () => {
     await flushPromises()
     expect(signalRunB?.aborted).toBe(true)
     wrapper.unmount()
+  })
+
+  it('P0-B: 401/未授权移除错误与缺字段/冲突 model_complete 事件不能进入可移除集合，仅 removable_failure=true 允许确认删除', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'model-a', display_name: 'Model A' },
+      { id: 'model-b', display_name: 'Model B' },
+      { id: 'model-c', display_name: 'Model C' },
+      { id: 'model-d', display_name: 'Model D' }
+    ])
+
+    // 1) Backend-shaped TypeSafe 401 + bare error without removable_failure + missing-fields + conflicting fields
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":4,"concurrency":2,"models":["model-a","model-b","model-c","model-d"]}\n',
+        'data: {"type":"model_complete","model_id":"model-a","index":0,"status":"error","success":false,"error":"API returned 401: invalid credential","error_category":"auth_error","account_level":true,"removable_failure":false,"latency_ms":20}\n',
+        'data: {"type":"model_complete","model_id":"model-b","index":1,"status":"error","success":false,"error":"upstream 500","latency_ms":30}\n',
+        'data: {"type":"model_complete","model_id":"model-c"}\n',
+        'data: {"type":"model_complete","model_id":"model-d","index":3,"status":"success","success":false}\n',
+        'data: {"type":"batch_complete","total":4,"succeeded":0,"failed":2,"skipped":0,"canceled":0,"duration_ms":40}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 501,
+      name: 'Strict Whitelist Account',
+      platform: 'typesafe',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'model-a': 'model-a',
+          'model-b': 'model-b',
+          'model-c': 'model-c',
+          'model-d': 'model-d'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    // Missing/conflicting events must converge to unverified (never inferred as error)
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[2].text()).toContain('admin.accounts.batchTest.statusUnverified')
+    expect(rows[3].text()).toContain('admin.accounts.batchTest.statusUnverified')
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.invalidEventWarning')
+
+    // None of the 4 models can be removed
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=0')
+    expect(removeBtn.attributes('disabled')).toBeDefined()
+    expect(removeAccountModelsMock).not.toHaveBeenCalled()
+
+    // 2) Now re-run with a real backend-confirmed 404 model_error (removable_failure: true)
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":4,"concurrency":2,"models":["model-a","model-b","model-c","model-d"]}\n',
+        'data: {"type":"model_complete","model_id":"model-a","index":0,"status":"error","success":false,"error":"API returned 404: model_not_found","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":25}\n',
+        'data: {"type":"model_complete","model_id":"model-b","index":1,"status":"success","success":true,"latency_ms":25}\n',
+        'data: {"type":"model_complete","model_id":"model-c","index":2,"status":"success","success":true,"latency_ms":25}\n',
+        'data: {"type":"model_complete","model_id":"model-d","index":3,"status":"success","success":true,"latency_ms":25}\n',
+        'data: {"type":"batch_complete","total":4,"succeeded":3,"failed":1,"skipped":0,"canceled":0,"duration_ms":30}\n'
+      ])
+    ) as any
+    removeAccountModelsMock.mockResolvedValueOnce({
+      removed_models: ['model-a'],
+      remaining_count: 3,
+      skipped_models: [],
+      explicit_source: 'model_mapping',
+      explicit_models: ['model-b', 'model-c', 'model-d'],
+      explicit_total_count: 3,
+      available_models: [
+        { id: 'model-b', display_name: 'Model B' },
+        { id: 'model-c', display_name: 'Model C' },
+        { id: 'model-d', display_name: 'Model D' }
+      ]
+    })
+
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const enabledRemoveBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(enabledRemoveBtn.text()).toContain('count=1')
+    expect(enabledRemoveBtn.attributes('disabled')).toBeUndefined()
+    await enabledRemoveBtn.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!.trigger('click')
+    await flushPromises()
+
+    expect(removeAccountModelsMock).toHaveBeenCalledTimes(1)
+    expect(removeAccountModelsMock).toHaveBeenCalledWith(501, ['model-a'])
+    wrapper.unmount()
+  })
+
+  it('P1-D: 确认移除模型后在请求返回前关闭弹窗（卸载子面板），仍向父组件发出 models-updated 通知', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'keep-m', display_name: 'Keep' },
+      { id: 'bad-m', display_name: 'Bad' }
+    ])
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":2,"concurrency":2,"models":["keep-m","bad-m"]}\n',
+        'data: {"type":"model_complete","model_id":"keep-m","index":0,"status":"success","success":true,"latency_ms":20}\n',
+        'data: {"type":"model_complete","model_id":"bad-m","index":1,"status":"error","success":false,"error":"API returned 404: model_not_found","error_category":"model_error","removable_failure":true,"latency_ms":20}\n',
+        'data: {"type":"batch_complete","total":2,"succeeded":1,"failed":1,"skipped":0,"canceled":0,"duration_ms":25}\n'
+      ])
+    ) as any
+
+    let resolveRemove!: (val: any) => void
+    removeAccountModelsMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRemove = resolve
+        })
+    )
+
+    const account = {
+      id: 502,
+      name: 'Close During Remove',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: { 'keep-m': 'keep-m', 'bad-m': 'bad-m' }
+      }
+    }
+    const wrapper = mountModal(account)
+    await wrapper.setProps({ show: true, account: account as any })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    // Trigger removal confirmation -> starts in-flight removeAccountModels
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!.trigger('click')
+    await flushPromises()
+    expect(removeAccountModelsMock).toHaveBeenCalledWith(502, ['bad-m'])
+
+    // Immediately close modal before removal response arrives (BaseDialog unmounts AccountBatchTestPanel)
+    await wrapper.setProps({ show: false, account: null as any })
+    await flushPromises()
+    expect(wrapper.find('.base-dialog-stub').exists()).toBe(false)
+
+    // Now resolve the removal API call
+    resolveRemove({
+      removed_models: ['bad-m'],
+      remaining_count: 1,
+      skipped_models: [],
+      explicit_source: 'model_mapping',
+      explicit_models: ['keep-m'],
+      explicit_total_count: 1,
+      available_models: [{ id: 'keep-m', display_name: 'Keep' }]
+    })
+    await flushPromises()
+
+    // Parent must STILL receive models-updated for account 502!
+    expect(wrapper.emitted('models-updated')).toEqual([[502]])
+    wrapper.unmount()
+  })
+
+  it('P2-H: 收到 batch_complete 后仍有未完成行时，将遗留 running/pending 行收敛为 unverified', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'done-m', display_name: 'Done' },
+      { id: 'stuck-m', display_name: 'Stuck' }
+    ])
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":2,"concurrency":2,"models":["done-m","stuck-m"]}\n',
+        'data: {"type":"model_start","model_id":"done-m","index":0}\n',
+        'data: {"type":"model_start","model_id":"stuck-m","index":1}\n',
+        'data: {"type":"model_complete","model_id":"done-m","index":0,"status":"success","success":true,"latency_ms":20}\n',
+        'data: {"type":"batch_complete","total":2,"succeeded":1,"failed":0,"skipped":0,"canceled":0,"duration_ms":30}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 503,
+      name: 'Incomplete Batch Complete',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[0].text()).toContain('admin.accounts.batchTest.statusSuccess')
+    expect(rows[1].text()).toContain('admin.accounts.batchTest.statusUnverified')
+    expect(rows[1].text()).not.toContain('admin.accounts.batchTest.statusRunning')
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.incompleteBatchResults')
+    wrapper.unmount()
+  })
+
+  it('P2-J: 账号存在空白映射目标值时，前端禁用移除失败模型操作', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'a', display_name: 'A' },
+      { id: 'b', display_name: 'B' }
+    ])
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":1,"concurrency":1,"models":["a"]}\n',
+        'data: {"type":"model_complete","model_id":"a","index":0,"status":"error","success":false,"error":"API returned 404: model_not_found","error_category":"model_error","removable_failure":true,"latency_ms":20}\n',
+        'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":25}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 504,
+      name: 'Blank Target Mapping',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          a: 'a',
+          b: '   '
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    await checkboxes[0].setValue(true)
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=0')
+    expect(removeBtn.attributes('disabled')).toBeDefined()
+    expect(removeBtn.attributes('title')).toContain('admin.accounts.batchTest.malformedMappingRemoveDisabledHint')
+    expect(removeAccountModelsMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('P2-K: 通配提示严格对齐后端末尾星号前缀匹配，中间星号 foo*bar 不误报，foo-* 与 * 准确提示', async () => {
+    // 1) Mid-star foo*bar must NOT match foo-v2-bar
+    getAvailableModels.mockResolvedValue([
+      { id: 'foo-v2-bar', display_name: 'foo-v2-bar' },
+      { id: 'keep', display_name: 'keep' }
+    ])
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":1,"concurrency":1,"models":["foo-v2-bar"]}\n',
+        'data: {"type":"model_complete","model_id":"foo-v2-bar","index":0,"status":"error","success":false,"error":"404","error_category":"model_error","removable_failure":true,"latency_ms":20}\n',
+        'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":25}\n'
+      ])
+    ) as any
+
+    const wrapperMidStar = mountModal({
+      id: 505,
+      name: 'Mid Star Account',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'foo-v2-bar': 'foo-v2-bar',
+          'foo*bar': 'target',
+          keep: 'keep'
+        }
+      }
+    })
+    await wrapperMidStar.setProps({ show: true })
+    await flushPromises()
+    await wrapperMidStar.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+    const checkboxes1 = wrapperMidStar.findAll('input[type="checkbox"]')
+    await checkboxes1[0].setValue(true)
+    await wrapperMidStar.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    await wrapperMidStar.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!.trigger('click')
+    await flushPromises()
+
+    expect(wrapperMidStar.text()).not.toContain('admin.accounts.batchTest.removeWildcardStillMatchesHint')
+    wrapperMidStar.unmount()
+
+    // 2) Trailing-star foo-* and catch-all * DO match foo-v2-bar
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":1,"concurrency":1,"models":["foo-v2-bar"]}\n',
+        'data: {"type":"model_complete","model_id":"foo-v2-bar","index":0,"status":"error","success":false,"error":"404","error_category":"model_error","removable_failure":true,"latency_ms":20}\n',
+        'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":25}\n'
+      ])
+    ) as any
+
+    const wrapperPrefixStar = mountModal({
+      id: 506,
+      name: 'Prefix Star Account',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'foo-v2-bar': 'foo-v2-bar',
+          'foo-*': 'target',
+          '*': 'fallback',
+          keep: 'keep'
+        }
+      }
+    })
+    await wrapperPrefixStar.setProps({ show: true })
+    await flushPromises()
+    await wrapperPrefixStar.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+    const checkboxes2 = wrapperPrefixStar.findAll('input[type="checkbox"]')
+    await checkboxes2[0].setValue(true)
+    await wrapperPrefixStar.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    await wrapperPrefixStar.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!.trigger('click')
+    await flushPromises()
+
+    expect(wrapperPrefixStar.text()).toContain('admin.accounts.batchTest.removeWildcardStillMatchesHint')
+    expect(wrapperPrefixStar.text()).toContain('foo-*')
+    wrapperPrefixStar.unmount()
   })
 })
