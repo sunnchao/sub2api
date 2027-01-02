@@ -315,13 +315,13 @@ function buildOpenAIOAuthParentAccount() {
   } as any
 }
 
-function mountModal(account = buildAccount(), renderGroupSelector = false) {
+function mountModal(account = buildAccount(), renderGroupSelector = false, groups: any[] = []) {
   return mount(EditAccountModal, {
     props: {
       show: true,
       account,
       proxies: [],
-      groups: []
+      groups
     },
     global: {
       stubs: {
@@ -1391,15 +1391,20 @@ describe('EditAccountModal', () => {
   })
 
   it('does not render or submit the long-context billing toggle for Spark shadow accounts', async () => {
+    authIsSimpleMode.value = false
+    const groups = [
+      { id: 1, name: 'openai-default', platform: 'openai', long_context_pricing_enabled: false },
+    ]
     const account = buildOpenAISparkShadowAccount()
+    account.group_ids = [1]
     account.extra = {
-      openai_long_context_billing_enabled: false
+      openai_long_context_billing_enabled: true
     }
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
     updateAccountMock.mockResolvedValue(account)
-    const wrapper = mountModal(account)
+    const wrapper = mountModal(account, false, groups)
 
     expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
 
@@ -1409,7 +1414,82 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty(
       'openai_long_context_billing_enabled'
     )
+    wrapper.unmount()
   })
+
+  it.each([
+    {
+      label: 'apikey false -> true',
+      build: () => buildAccount(),
+      initialEnabled: false,
+      expectedSubmitted: true
+    },
+    {
+      label: 'apikey true -> false',
+      build: () => buildAccount(),
+      initialEnabled: true,
+      expectedSubmitted: false
+    },
+    {
+      label: 'oauth false -> true',
+      build: () => buildOpenAIOAuthParentAccount(),
+      initialEnabled: false,
+      expectedSubmitted: true
+    },
+    {
+      label: 'oauth true -> false',
+      build: () => buildOpenAIOAuthParentAccount(),
+      initialEnabled: true,
+      expectedSubmitted: false
+    },
+    {
+      label: 'setup-token false -> true',
+      build: () => buildOpenAISetupTokenAccount(),
+      initialEnabled: false,
+      expectedSubmitted: true
+    },
+    {
+      label: 'setup-token true -> false',
+      build: () => buildOpenAISetupTokenAccount(),
+      initialEnabled: true,
+      expectedSubmitted: false
+    }
+  ])(
+    'shows and toggles OpenAI long-context billing when all selected groups enable tier pricing ($label)',
+    async ({ build, initialEnabled, expectedSubmitted }) => {
+      authIsSimpleMode.value = false
+      const groups = [
+        { id: 1, name: 'openai-default', platform: 'openai', long_context_pricing_enabled: true },
+        { id: 2, name: 'openai-vip', platform: 'openai', long_context_pricing_enabled: true }
+      ]
+      const account = build()
+      account.group_ids = [1, 2]
+      account.extra = {
+        ...(account.extra || {}),
+        openai_long_context_billing_enabled: initialEnabled
+      }
+      updateAccountMock.mockReset()
+      checkMixedChannelRiskMock.mockReset()
+      checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+      updateAccountMock.mockResolvedValue(account)
+
+      const wrapper = mountModal(account, false, groups)
+      const toggle = wrapper.get('[data-testid="openai-long-context-billing-toggle"]')
+      expect(toggle.attributes('aria-checked')).toBe(String(initialEnabled))
+
+      await toggle.trigger('click')
+      expect(toggle.attributes('aria-checked')).toBe(String(expectedSubmitted))
+
+      await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+      await flushPromises()
+
+      expect(updateAccountMock).toHaveBeenCalledTimes(1)
+      expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_long_context_billing_enabled).toBe(
+        expectedSubmitted
+      )
+      wrapper.unmount()
+    }
+  )
 
   it('preserves an explicit OpenAI long-context billing opt-out', async () => {
     const account = buildAccount()

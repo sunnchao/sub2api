@@ -353,18 +353,65 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
-  it('hides only the redundant account toggle when every selected group enables tier pricing', async () => {
+  it('keeps the account toggle and submits its value when every selected group enables tier pricing', async () => {
     authIsSimpleMode.value = false
-    const wrapper = mountModal([
-      { id: 1, long_context_pricing_enabled: true },
-      { id: 2, long_context_pricing_enabled: true },
-    ])
+    const groups = [
+      { id: 1, name: 'openai-default', platform: 'openai', long_context_pricing_enabled: true },
+      { id: 2, name: 'openai-vip', platform: 'openai', long_context_pricing_enabled: true },
+    ]
+    const wrapper = mountModal(groups)
 
     await selectButtonByText(wrapper, 'OpenAI')
     await wrapper.get('[data-testid="select-pricing-groups"]').trigger('click')
 
-    expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
+    // OpenAI OAuth-based category still shows the toggle
+    const oauthToggle = wrapper.get('[data-testid="openai-long-context-billing-toggle"]')
+    expect(oauthToggle.attributes('aria-checked')).toBe('false')
     expect(wrapper.find('[data-testid="create-openai-ws-mode"]').exists()).toBe(true)
+
+    // Switch to OpenAI API Key, enable the toggle, and verify submission payload
+    await selectButtonByText(wrapper, 'API Key')
+    const apiKeyToggle = wrapper.get('[data-testid="openai-long-context-billing-toggle"]')
+    expect(apiKeyToggle.attributes('aria-checked')).toBe('false')
+    await apiKeyToggle.trigger('click')
+    expect(apiKeyToggle.attributes('aria-checked')).toBe('true')
+
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('openai grouped account')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock).toHaveBeenCalledTimes(1)
+    expect(createAccountMock.mock.calls[0]?.[0]?.group_ids).toEqual([1, 2])
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps the OAuth account toggle and submits its value when every selected group enables tier pricing', async () => {
+    authIsSimpleMode.value = false
+    const groups = [
+      { id: 1, name: 'openai-default', platform: 'openai', long_context_pricing_enabled: true },
+      { id: 2, name: 'openai-vip', platform: 'openai', long_context_pricing_enabled: true },
+    ]
+    const wrapper = mountModal(groups)
+
+    await selectButtonByText(wrapper, 'OpenAI')
+    await wrapper.get('[data-testid="select-pricing-groups"]').trigger('click')
+
+    const oauthToggle = wrapper.get('[data-testid="openai-long-context-billing-toggle"]')
+    expect(oauthToggle.attributes('aria-checked')).toBe('false')
+    await oauthToggle.trigger('click')
+    expect(oauthToggle.attributes('aria-checked')).toBe('true')
+
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('openai grouped oauth')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
+    await flushPromises()
+
+    expect(importCodexSessionMock).toHaveBeenCalledTimes(1)
+    expect(importCodexSessionMock.mock.calls[0]?.[0]?.group_ids).toEqual([1, 2])
+    expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(true)
+    wrapper.unmount()
   })
 
   it('keeps the account toggle when any selected group disables tier pricing', async () => {
@@ -379,6 +426,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
     expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="create-openai-ws-mode"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('sends false explicitly for normal OpenAI account creation by default', async () => {
