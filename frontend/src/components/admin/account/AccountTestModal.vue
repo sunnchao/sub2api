@@ -471,7 +471,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -536,6 +536,8 @@ const selectedModelId = ref('')
 const testPrompt = ref('')
 const loadingModels = ref(false)
 let abortController: AbortController | null = null
+let activeSingleRunSeq = 0
+let loadModelsSeq = 0
 const generatedImages = ref<PreviewMedia[]>([])
 const generatedAudios = ref<PreviewMedia[]>([])
 const generatedVideos = ref<PreviewMedia[]>([])
@@ -861,24 +863,31 @@ const pickDefaultModelForMode = () => {
 }
 
 watch(
-  () => props.show,
-  async (newVal) => {
-    if (newVal && props.account) {
+  [() => props.show, () => props.account?.id],
+  async ([newShow, newAccountId]) => {
+    abortStream()
+    batchPanelRef.value?.stopTest()
+    loadModelsSeq++
+    if (newShow && props.account && newAccountId) {
+      const targetAccountId = newAccountId
       activeTab.value = 'single'
       batchRunning.value = false
       batchPanelRef.value?.resetAll()
       testPrompt.value = ''
       testMode.value = 'default'
       grokTestMode.value = 'text'
+      availableModels.value = []
+      selectedModelId.value = ''
       resetState()
-      await loadAvailableModels()
-      if (isGrokAccount.value) {
+      await loadAvailableModels(targetAccountId)
+      if (props.show && props.account?.id === targetAccountId && isGrokAccount.value) {
         pickDefaultModelForMode()
         applyDefaultPromptForMode()
       }
     } else {
-      abortStream()
-      batchPanelRef.value?.stopTest()
+      loadingModels.value = false
+      availableModels.value = []
+      selectedModelId.value = ''
     }
   }
 )
@@ -891,16 +900,27 @@ watch(grokTestMode, () => {
   applyDefaultPromptForMode()
 })
 
-const loadAvailableModels = async () => {
-  if (!props.account) return
+const loadAvailableModels = async (expectedAccountId?: number) => {
+  const targetAccount = props.account
+  if (!targetAccount) return
+  const requestAccountId = expectedAccountId ?? targetAccount.id
+  const reqSeq = ++loadModelsSeq
 
   loadingModels.value = true
   selectedModelId.value = '' // Reset selection before loading
   try {
-    const models = await adminAPI.accounts.getAvailableModels(props.account.id)
-    availableModels.value = props.account.platform === 'gemini' || props.account.platform === 'antigravity'
-      ? sortTestModels(models)
-      : models
+    const models = await adminAPI.accounts.getAvailableModels(requestAccountId)
+    if (
+      reqSeq !== loadModelsSeq ||
+      !props.show ||
+      props.account?.id !== requestAccountId
+    ) {
+      return
+    }
+    availableModels.value =
+      props.account.platform === 'gemini' || props.account.platform === 'antigravity'
+        ? sortTestModels(models)
+        : models
     // Default selection by platform
     if (availableModels.value.length > 0) {
       if (props.account.platform === 'gemini') {
@@ -912,12 +932,21 @@ const loadAvailableModels = async () => {
       }
     }
   } catch (error) {
+    if (
+      reqSeq !== loadModelsSeq ||
+      !props.show ||
+      props.account?.id !== requestAccountId
+    ) {
+      return
+    }
     console.error('Failed to load available models:', error)
     // Fallback to empty list
     availableModels.value = []
     selectedModelId.value = ''
   } finally {
-    loadingModels.value = false
+    if (reqSeq === loadModelsSeq) {
+      loadingModels.value = false
+    }
   }
 }
 
@@ -943,6 +972,7 @@ const handleClose = () => {
 }
 
 const stopSingleTest = () => {
+  activeSingleRunSeq++
   if (abortController) {
     abortController.abort()
     abortController = null
@@ -957,14 +987,18 @@ const stopSingleTest = () => {
 }
 
 const handleBatchModelsUpdated = (payload: {
+  accountId: number
   availableModels?: ClaudeModel[]
   explicitModels: string[]
   explicitTotalCount: number
   explicitSource: string
 }) => {
-  if (Array.isArray(payload.availableModels)) {
+  if (
+    props.account?.id === payload.accountId &&
+    Array.isArray(payload.availableModels)
+  ) {
     availableModels.value =
-      props.account?.platform === 'gemini' || props.account?.platform === 'antigravity'
+      props.account.platform === 'gemini' || props.account.platform === 'antigravity'
         ? sortTestModels(payload.availableModels)
         : payload.availableModels
     if (
@@ -974,17 +1008,21 @@ const handleBatchModelsUpdated = (payload: {
       selectedModelId.value = availableModels.value[0]?.id || ''
     }
   }
-  if (props.account) {
-    emit('models-updated', props.account.id)
-  }
+  emit('models-updated', payload.accountId)
 }
 
 const abortStream = () => {
+  activeSingleRunSeq++
   if (abortController) {
     abortController.abort()
     abortController = null
   }
 }
+
+onBeforeUnmount(() => {
+  abortStream()
+  batchPanelRef.value?.stopTest()
+})
 
 const addLine = (text: string, className: string = 'text-gray-300') => {
   outputLines.value.push({ text, class: className })
@@ -1014,7 +1052,10 @@ const startTest = async () => {
 
   abortStream()
 
-  abortController = new AbortController()
+  const runSeq = ++activeSingleRunSeq
+  const localController = new AbortController()
+  abortController = localController
+  let sawTerminalEvent = false
 
   try {
     const requestBody: {
@@ -1054,10 +1095,33 @@ const startTest = async () => {
     singleHasFirstToken = false
 
     await streamAccountTest(props.account.id, requestBody, {
-      signal: abortController.signal,
-      onEvent: handleEvent
+      signal: localController.signal,
+      onEvent: (event: AccountTestSSEEvent) => {
+        if (runSeq !== activeSingleRunSeq) return
+        if (event.type === 'test_complete' || event.type === 'error') {
+          sawTerminalEvent = true
+        }
+        handleEvent(event)
+      }
     })
+
+    if (runSeq === activeSingleRunSeq && !sawTerminalEvent && status.value === 'connecting') {
+      if (streamingContent.value) {
+        addLine(streamingContent.value, 'text-green-300')
+        streamingContent.value = ''
+      }
+      status.value = 'error'
+      if (singleStartAt > 0 && singleLatencyMs.value === null) {
+        singleLatencyMs.value = Math.max(0, Date.now() - singleStartAt)
+      }
+      const msg = t('admin.accounts.batchTest.streamInterrupted')
+      errorMessage.value = msg
+      addLine(t('admin.accounts.errorPrefix', { message: msg }), 'text-red-400')
+    }
   } catch (error: unknown) {
+    if (runSeq !== activeSingleRunSeq) {
+      return
+    }
     if (error instanceof DOMException && error.name === 'AbortError') {
       if (status.value === 'connecting') {
         status.value = 'stopped'
@@ -1072,7 +1136,9 @@ const startTest = async () => {
     errorMessage.value = msg
     addLine(t('admin.accounts.errorPrefix', { message: msg }), 'text-red-400')
   } finally {
-    abortController = null
+    if (abortController === localController) {
+      abortController = null
+    }
   }
 }
 
@@ -1169,6 +1235,9 @@ const handleEvent = (event: AccountTestSSEEvent) => {
     case 'test_complete':
       if (typeof event.ttft_ms === 'number') {
         singleTTFTMs.value = event.ttft_ms
+      } else if (typeof event.latency_ms === 'number') {
+        // Server reported latency without streaming TTFT (e.g., Compact or buffered probes).
+        singleTTFTMs.value = null
       }
       if (typeof event.latency_ms === 'number') {
         singleLatencyMs.value = event.latency_ms
@@ -1191,6 +1260,8 @@ const handleEvent = (event: AccountTestSSEEvent) => {
     case 'error':
       if (typeof event.ttft_ms === 'number') {
         singleTTFTMs.value = event.ttft_ms
+      } else if (typeof event.latency_ms === 'number') {
+        singleTTFTMs.value = null
       }
       if (typeof event.latency_ms === 'number') {
         singleLatencyMs.value = event.latency_ms

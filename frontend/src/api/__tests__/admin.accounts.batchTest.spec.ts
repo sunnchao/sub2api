@@ -104,4 +104,60 @@ describe('admin accounts SSE streaming helpers', () => {
     expect((global.fetch as any).mock.calls[1][1].headers.Authorization).toBe('Bearer fresh-token')
     expect(events).toEqual([{ type: 'test_complete', success: true, latency_ms: 25 }])
   })
+
+  it('cancels initial 401 body and preserves AbortError when retried fetch is aborted (P1-3)', async () => {
+    refreshAuthTokensMock.mockResolvedValue({
+      access_token: 'fresh-token',
+      refresh_token: 'new-refresh',
+      expires_in: 3600,
+      token_type: 'Bearer'
+    })
+
+    const cancelMock = vi.fn().mockResolvedValue(undefined)
+    const first401 = {
+      ok: false,
+      status: 401,
+      text: vi.fn().mockResolvedValue('{"message":"token expired","reason":"UNAUTHORIZED"}'),
+      body: {
+        cancel: cancelMock,
+        getReader: vi.fn()
+      }
+    } as unknown as Response
+
+    const controller = new AbortController()
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce(first401)
+      .mockImplementationOnce((_url: string, init: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'))
+          })
+          controller.abort()
+        })
+      }) as any
+
+    await expect(
+      streamAccountBatchTest(
+        10,
+        { model_ids: ['gpt-5'] },
+        { signal: controller.signal, onEvent: vi.fn() }
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' })
+
+    expect(cancelMock).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('surfaces malformed SSE JSON instead of silently swallowing it (P1-3)', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    global.fetch = vi.fn().mockResolvedValue(
+      createChunkedResponse(['data: {broken-json\n'])
+    ) as any
+
+    await expect(
+      streamAccountBatchTest(10, { model_ids: ['gpt-5'] }, { onEvent: vi.fn() })
+    ).rejects.toThrow(/Malformed SSE event payload/)
+
+    consoleError.mockRestore()
+  })
 })

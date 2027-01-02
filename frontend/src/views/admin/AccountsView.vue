@@ -1941,6 +1941,7 @@ const cols = computed(() =>
 )
 
 const accountDetailLoading = new Set<number>()
+const pendingAccountDetailReloads = new Set<number>()
 const loadAccountDetails = async (account: Pick<AccountListItem, 'id'>): Promise<Account | null> => {
   if (accountDetailLoading.has(account.id)) return null
   accountDetailLoading.add(account.id)
@@ -1952,6 +1953,9 @@ const loadAccountDetails = async (account: Pick<AccountListItem, 'id'>): Promise
     return null
   } finally {
     accountDetailLoading.delete(account.id)
+    if (pendingAccountDetailReloads.delete(account.id)) {
+      void handleTestModelsUpdated(account.id)
+    }
   }
 }
 
@@ -2477,6 +2481,10 @@ const handleTest = async (a: AccountListItem) => {
   showTest.value = true
 }
 const handleTestModelsUpdated = async (accountId: number) => {
+  if (accountDetailLoading.has(accountId)) {
+    pendingAccountDetailReloads.add(accountId)
+    return
+  }
   const refreshed = await loadAccountDetails({ id: accountId })
   if (!refreshed) return
   if (testingAcc.value?.id === accountId) {

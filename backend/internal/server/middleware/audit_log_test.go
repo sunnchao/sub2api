@@ -239,7 +239,16 @@ func TestAccountBatchTestAndRemoveModelsAuditOverrides(t *testing.T) {
 	})
 	router.Use(gin.HandlerFunc(NewAuditLogMiddleware(auditService)))
 	router.POST("/api/v1/admin/accounts/:id/test/batch", func(c *gin.Context) {
-		SetAuditExtra(c, map[string]any{"requested_count": 3, "matched_count": 2})
+		SetAuditExtra(c, map[string]any{
+			"requested_count":      5,
+			"matched_count":        2,
+			"failed_count":         1,
+			"skipped_count":        1,
+			"canceled_count":       1,
+			"mutate_account_state": false,
+			"latency_ms":           int64(310),
+			"prompt":               "secret-prompt-must-not-appear",
+		})
 		c.Status(http.StatusOK)
 	})
 	router.POST("/api/v1/admin/accounts/:id/models/remove", func(c *gin.Context) {
@@ -251,7 +260,7 @@ func TestAccountBatchTestAndRemoveModelsAuditOverrides(t *testing.T) {
 		path string
 		body string
 	}{
-		{"/api/v1/admin/accounts/42/test/batch", `{"model_ids":["a","b","c"]}`},
+		{"/api/v1/admin/accounts/42/test/batch", `{"model_ids":["a","b","secret-model"],"prompt":"secret-prompt-must-not-appear"}`},
 		{"/api/v1/admin/accounts/42/models/remove", `{"model_ids":["a"]}`},
 	} {
 		req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
@@ -271,8 +280,19 @@ func TestAccountBatchTestAndRemoveModelsAuditOverrides(t *testing.T) {
 	for _, entry := range logs {
 		byAction[entry.Action] = entry
 	}
-	require.Contains(t, byAction, "admin.accounts.test.batch")
-	require.Equal(t, 3, byAction["admin.accounts.test.batch"].Extra["requested_count"])
+	batchLog := byAction["admin.accounts.test.batch"]
+	require.NotNil(t, batchLog)
+	require.Equal(t, "<credential-bearing body omitted>", batchLog.RequestBody)
+	require.NotContains(t, batchLog.RequestBody, "secret-prompt-must-not-appear")
+	require.NotContains(t, batchLog.RequestBody, "secret-model")
+	require.NotContains(t, batchLog.Extra, "prompt")
+	require.EqualValues(t, 5, batchLog.Extra["requested_count"])
+	require.EqualValues(t, 2, batchLog.Extra["matched_count"])
+	require.EqualValues(t, 1, batchLog.Extra["failed_count"])
+	require.EqualValues(t, 1, batchLog.Extra["skipped_count"])
+	require.EqualValues(t, 1, batchLog.Extra["canceled_count"])
+	require.Equal(t, false, batchLog.Extra["mutate_account_state"])
+	require.EqualValues(t, 310, batchLog.Extra["latency_ms"])
 	require.Contains(t, byAction, "admin.accounts.models.remove")
 	require.Equal(t, 1, byAction["admin.accounts.models.remove"].Extra["matched_count"])
 }

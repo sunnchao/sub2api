@@ -1386,7 +1386,8 @@ func (h *AccountHandler) BatchTest(c *gin.Context) {
 
 	normalized := service.NormalizeBatchTestModelIDs(req.ModelIDs)
 	servermiddleware.SetAuditExtra(c, map[string]any{
-		"requested_count": len(normalized),
+		"requested_count":      len(normalized),
+		"mutate_account_state": req.MutateAccountState,
 	})
 
 	summary, err := h.accountTestService.BatchTestAccountConnections(c, accountID, service.BatchTestAccountInput{
@@ -1406,9 +1407,13 @@ func (h *AccountHandler) BatchTest(c *gin.Context) {
 
 	if summary != nil {
 		servermiddleware.SetAuditExtra(c, map[string]any{
-			"requested_count": summary.Total,
-			"matched_count":   summary.Succeeded,
-			"latency_ms":      summary.DurationMs,
+			"requested_count":      summary.Total,
+			"matched_count":        summary.Succeeded,
+			"failed_count":         summary.Failed,
+			"skipped_count":        summary.Skipped,
+			"canceled_count":       summary.Canceled,
+			"mutate_account_state": summary.MutateAccountState,
+			"latency_ms":           summary.DurationMs,
 		})
 	}
 }
@@ -1461,6 +1466,7 @@ func (h *AccountHandler) RemoveModels(c *gin.Context) {
 		"explicit_source":      result.ExplicitSource,
 		"explicit_models":      result.ExplicitModels,
 		"explicit_total_count": result.ExplicitTotalCount,
+		"wildcard_models":      result.WildcardModels,
 		"available_models":     availableModels,
 	})
 }

@@ -36,6 +36,7 @@ type batchTestAccountRepo struct {
 	clearRateLimitCalls   int
 	updateCalls           int
 	updateCredCalls       int
+	removeExplicitCalls   int
 	lastUpdatedCreds      map[string]any
 	lastUpdatedExtra      map[string]any
 }
@@ -78,6 +79,39 @@ func (r *batchTestAccountRepo) UpdateCredentials(_ context.Context, id int64, cr
 		acc.modelMappingCache = nil
 	}
 	return nil
+}
+
+func (r *batchTestAccountRepo) RemoveAccountExplicitModels(_ context.Context, accountID int64, modelIDs []string) (*RemoveAccountExplicitModelsResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	acc, ok := r.accounts[accountID]
+	if !ok || acc == nil {
+		return nil, ErrAccountNotFound
+	}
+	plan, err := ApplyExplicitModelRemoval(acc.Platform, acc.Credentials, acc.Extra, modelIDs)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Changed {
+		r.removeExplicitCalls++
+		switch plan.TargetColumn {
+		case "credentials":
+			if acc.Credentials == nil {
+				acc.Credentials = make(map[string]any)
+			}
+			acc.Credentials[plan.TargetField] = deepCopyAnyValue(plan.NextValue)
+			acc.preparedMapping = nil
+			acc.modelMappingCache = nil
+			r.lastUpdatedCreds = deepCopyAnyMap(acc.Credentials)
+		case "extra":
+			if acc.Extra == nil {
+				acc.Extra = make(map[string]any)
+			}
+			acc.Extra[plan.TargetField] = deepCopyAnyValue(plan.NextValue)
+			r.lastUpdatedExtra = deepCopyAnyMap(acc.Extra)
+		}
+	}
+	return plan.Result, nil
 }
 
 func (r *batchTestAccountRepo) UpdateExtra(_ context.Context, id int64, updates map[string]any) error {
@@ -755,8 +789,10 @@ func TestAccountTestService_RemoveAccountModels_AtomicAndGuards(t *testing.T) {
 	require.Equal(t, 2, res.RemainingCount)
 	require.Equal(t, "model_mapping", res.ExplicitSource)
 	require.Equal(t, []string{"claude-sonnet-4-6"}, res.ExplicitModels)
+	require.Equal(t, []string{"claude-*"}, res.WildcardModels)
 	require.Len(t, res.SkippedModels, 2)
-	require.Equal(t, 1, repo.updateCredCalls)
+	require.Equal(t, 1, repo.removeExplicitCalls)
+	require.Equal(t, 0, repo.updateCredCalls, "atomic removal must not call full UpdateCredentials")
 	require.Equal(t, "sk-secret-untouched", repo.lastUpdatedCreds["api_key"])
 	require.Equal(t, "https://relay.example.com", repo.lastUpdatedCreds["base_url"])
 	updatedMapping := repo.lastUpdatedCreds["model_mapping"].(map[string]any)
@@ -779,11 +815,11 @@ func TestAccountTestService_RemoveAccountModels_AtomicAndGuards(t *testing.T) {
 		},
 	}
 	repo.accounts[402] = exactOnly
-	beforeCredCalls := repo.updateCredCalls
+	beforeRemoveCalls := repo.removeExplicitCalls
 	_, err = svc.RemoveAccountModels(context.Background(), 402, []string{"gpt-5", "gpt-5-pro"})
 	require.Error(t, err)
 	require.Equal(t, "ACCOUNT_MODEL_MAPPING_CANNOT_BE_EMPTY", infraerrors.Reason(err))
-	require.Equal(t, beforeCredCalls, repo.updateCredCalls, "blocked removal must not write to repository")
+	require.Equal(t, beforeRemoveCalls, repo.removeExplicitCalls, "blocked removal must not write to repository")
 
 	// 3. TypeSafe extra.allowed_models path + empty guard
 	typeSafeAcc := &Account{
@@ -805,7 +841,8 @@ func TestAccountTestService_RemoveAccountModels_AtomicAndGuards(t *testing.T) {
 	require.Equal(t, "allowed_models", resTS.ExplicitSource)
 	require.Equal(t, 1, resTS.RemainingCount)
 	require.Equal(t, []string{"jev-1.16.0"}, resTS.ExplicitModels)
-	require.Equal(t, 1, repo.updateExtraCalls)
+	require.Equal(t, 2, repo.removeExplicitCalls)
+	require.Equal(t, 0, repo.updateExtraCalls, "atomic removal must use RemoveAccountExplicitModels")
 
 	// Trying to remove last allowed model is blocked
 	_, err = svc.RemoveAccountModels(context.Background(), 403, []string{"jev-1.16.0"})

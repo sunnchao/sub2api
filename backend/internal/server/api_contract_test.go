@@ -2169,6 +2169,10 @@ func (s *stubAccountRepo) RevertProxyFallback(ctx context.Context, accountID int
 	return nil
 }
 
+func (s *stubAccountRepo) RemoveAccountExplicitModels(ctx context.Context, accountID int64, modelIDs []string) (*service.RemoveAccountExplicitModelsResult, error) {
+	return nil, errors.New("not implemented")
+}
+
 type stubProxyRepo struct{}
 
 func (stubProxyRepo) Create(ctx context.Context, proxy *service.Proxy) error {

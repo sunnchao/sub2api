@@ -244,6 +244,10 @@ func (m *mockAccountRepoForPlatform) ListShadowsByParent(ctx context.Context, pa
 	return nil, nil
 }
 
+func (m *mockAccountRepoForPlatform) RemoveAccountExplicitModels(ctx context.Context, accountID int64, modelIDs []string) (*RemoveAccountExplicitModelsResult, error) {
+	return nil, nil
+}
+
 // Verify interface implementation
 var _ AccountRepository = (*mockAccountRepoForPlatform)(nil)
 

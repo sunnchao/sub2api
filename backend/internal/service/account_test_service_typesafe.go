@@ -40,7 +40,16 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 		state = typeSafeTestDefaultState
 	}
 	requestedModel := strings.TrimSpace(modelID)
-	model := resolveTypeSafeTestModel(account, requestedModel)
+	var model string
+	if isAccountTestBatch(ctx) && requestedModel != "" {
+		resolved, ok := resolveTypeSafeBatchTestModel(account, requestedModel)
+		if !ok {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Model %q is not configured for this TypeSafe account", requestedModel))
+		}
+		model = resolved
+	} else {
+		model = resolveTypeSafeTestModel(account, requestedModel)
+	}
 	payload, err := json.Marshal(map[string]any{
 		"model": model,
 		"state": state,
@@ -91,9 +100,38 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid System One response: %s", err.Error()))
 	}
-	s.sendEvent(c, TestEvent{Type: "content", Text: truncateString(string(decoded.Body), typeSafeTestMaxPreviewBytes)})
+	s.sendEvent(c, TestEvent{Type: "content", Text: truncateString(string(decoded.Body), typeSafeTestMaxPreviewBytes), SkipTTFT: true})
 	s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 	return nil
+}
+
+// resolveTypeSafeBatchTestModel strictly resolves an explicit model ID for
+// batch testing without silently falling back to jev-latest for unknown IDs.
+func resolveTypeSafeBatchTestModel(account *Account, requestedModel string) (string, bool) {
+	if account == nil || strings.TrimSpace(requestedModel) == "" {
+		return "", false
+	}
+	requestedModel = strings.TrimSpace(requestedModel)
+	mapping := account.GetModelMapping()
+	if len(mapping) > 0 {
+		if mapped, matched := account.ResolveMappedModel(requestedModel); matched && strings.TrimSpace(mapped) != "" {
+			return strings.TrimSpace(mapped), true
+		}
+		return "", false
+	}
+	allowed := account.GetConfiguredAllowedModels()
+	if len(allowed) > 0 {
+		for _, item := range allowed {
+			if strings.TrimSpace(item) == requestedModel {
+				return requestedModel, true
+			}
+		}
+		return "", false
+	}
+	if requestedModel == typesafe.JevLatestModel {
+		return typesafe.JevLatestModel, true
+	}
+	return "", false
 }
 
 // resolveTypeSafeTestModel picks the outbound System One model for connection

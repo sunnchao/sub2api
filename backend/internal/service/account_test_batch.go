@@ -13,6 +13,7 @@ import (
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
 	"github.com/gin-gonic/gin"
 )
@@ -37,10 +38,17 @@ const (
 )
 
 type accountTestReadOnlyContextKey struct{}
+type accountTestBatchContextKey struct{}
+type batchPrewarmedTokenContextKey struct{}
+
+type batchPrewarmedToken struct {
+	accountID int64
+	token     string
+}
 
 // withAccountTestReadOnly marks a test context as read-only diagnostic mode so
 // platform probes skip mutating account status, rate limits, temp-unschedulable
-// state, or extra snapshots.
+// state, Agent Identity task registration, or extra snapshots.
 func withAccountTestReadOnly(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -54,6 +62,46 @@ func isAccountTestReadOnly(ctx context.Context) bool {
 	}
 	readOnly, _ := ctx.Value(accountTestReadOnlyContextKey{}).(bool)
 	return readOnly
+}
+
+func withAccountTestBatch(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, accountTestBatchContextKey{}, true)
+}
+
+func isAccountTestBatch(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	isBatch, _ := ctx.Value(accountTestBatchContextKey{}).(bool)
+	return isBatch
+}
+
+func withBatchPrewarmedToken(ctx context.Context, accountID int64, token string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmed := strings.TrimSpace(token)
+	if accountID <= 0 || trimmed == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, batchPrewarmedTokenContextKey{}, batchPrewarmedToken{
+		accountID: accountID,
+		token:     trimmed,
+	})
+}
+
+func batchPrewarmedTokenFromContext(ctx context.Context, accountID int64) (string, bool) {
+	if ctx == nil || accountID <= 0 {
+		return "", false
+	}
+	entry, ok := ctx.Value(batchPrewarmedTokenContextKey{}).(batchPrewarmedToken)
+	if !ok || entry.accountID != accountID || strings.TrimSpace(entry.token) == "" {
+		return "", false
+	}
+	return entry.token, true
 }
 
 // accountTestEmitter decouples TestEvent emission from *gin.Context so single
@@ -110,12 +158,12 @@ func (st *accountTestRunState) emit(event TestEvent) {
 	st.mu.Lock()
 	switch event.Type {
 	case "content":
-		if event.Text != "" && !st.hasFirstToken {
+		if !event.SkipTTFT && event.Text != "" && !st.hasFirstToken {
 			st.hasFirstToken = true
 			st.firstTokenAt = now
 		}
 	case "image", "audio", "video":
-		if !st.hasFirstToken {
+		if !event.SkipTTFT && !st.hasFirstToken {
 			st.hasFirstToken = true
 			st.firstTokenAt = now
 		}
@@ -143,9 +191,9 @@ func (st *accountTestRunState) emit(event TestEvent) {
 	}
 }
 
-func (st *accountTestRunState) metrics() (ttftMs int64, latencyMs int64, hasFirstToken bool) {
+func (st *accountTestRunState) metrics() (ttftMs *int64, latencyMs int64, hasFirstToken bool) {
 	if st == nil {
-		return 0, 0, false
+		return nil, 0, false
 	}
 	now := time.Now()
 	st.mu.Lock()
@@ -155,10 +203,11 @@ func (st *accountTestRunState) metrics() (ttftMs int64, latencyMs int64, hasFirs
 		latencyMs = 0
 	}
 	if st.hasFirstToken {
-		ttftMs = st.firstTokenAt.Sub(st.startedAt).Milliseconds()
-		if ttftMs < 0 {
-			ttftMs = 0
+		ttft := st.firstTokenAt.Sub(st.startedAt).Milliseconds()
+		if ttft < 0 {
+			ttft = 0
 		}
+		ttftMs = &ttft
 	}
 	return ttftMs, latencyMs, st.hasFirstToken
 }
@@ -231,8 +280,9 @@ type batchModelCompleteSSEEvent struct {
 	Success       bool   `json:"success"`
 	Error         string `json:"error,omitempty"`
 	ErrorCode     string `json:"error_code,omitempty"`
+	AccountLevel  bool   `json:"account_level,omitempty"`
 	TextPreview   string `json:"text_preview,omitempty"`
-	TTFTMs        int64  `json:"ttft_ms"`
+	TTFTMs        *int64 `json:"ttft_ms,omitempty"`
 	LatencyMs     int64  `json:"latency_ms"`
 }
 
@@ -330,6 +380,25 @@ func classifyBatchModelJob(account *Account, index int, modelID, mode string) ba
 		return job
 	}
 
+	if account != nil && account.IsTypeSafe() {
+		resolved, ok := resolveTypeSafeBatchTestModel(account, modelID)
+		if !ok {
+			job.skipCode = "unsupported_model"
+			if len(account.GetModelMapping()) > 0 {
+				job.skipReason = fmt.Sprintf("Model %q is not configured in this TypeSafe account's model_mapping", modelID)
+			} else if len(account.GetConfiguredAllowedModels()) > 0 {
+				job.skipReason = fmt.Sprintf("Model %q is not in this TypeSafe account's allowed_models", modelID)
+			} else {
+				job.skipReason = fmt.Sprintf("Model %q is not supported by this TypeSafe account (default supported model is %s)", modelID, typesafe.JevLatestModel)
+			}
+			return job
+		}
+		if resolved != "" && resolved != modelID {
+			job.resolvedModel = resolved
+		}
+		return job
+	}
+
 	if account != nil {
 		if mapped := resolvePreviewMappedModel(account, modelID); mapped != "" && mapped != modelID {
 			job.resolvedModel = mapped
@@ -363,8 +432,12 @@ func isHeavyMediaBatchModel(account *Account, modelID string) bool {
 	return false
 }
 
-func resolveEffectiveBatchConcurrency(account *Account, requested int, runnable []batchModelJob) int {
+func resolveEffectiveBatchConcurrency(account *Account, requested int, runnable []batchModelJob, mutateAccountState bool) int {
 	if len(runnable) == 0 {
+		return 1
+	}
+	if mutateAccountState {
+		// Never run concurrent probes when caller explicitly requested state mutation.
 		return 1
 	}
 	effective := requested
@@ -411,7 +484,8 @@ func resolveEffectiveBatchConcurrency(account *Account, requested int, runnable 
 }
 
 // cloneAccountForBatchTest creates an isolated deep copy of an Account so
-// concurrent batch workers never share Credentials/Extra maps or pointer fields.
+// concurrent batch workers never share Credentials/Extra maps, nested slices,
+// Proxy pointers, or probe-irrelevant relation pointers.
 func cloneAccountForBatchTest(src *Account) *Account {
 	if src == nil {
 		return nil
@@ -436,17 +510,16 @@ func cloneAccountForBatchTest(src *Account) *Account {
 	cp.ParentAccountID = batchCloneInt64Ptr(src.ParentAccountID)
 	if src.Proxy != nil {
 		proxyCopy := *src.Proxy
+		proxyCopy.ExpiresAt = batchCloneTimePtr(src.Proxy.ExpiresAt)
+		proxyCopy.BackupProxyID = batchCloneInt64Ptr(src.Proxy.BackupProxyID)
 		cp.Proxy = &proxyCopy
 	}
 	if src.GroupIDs != nil {
 		cp.GroupIDs = append([]int64(nil), src.GroupIDs...)
 	}
-	if src.AccountGroups != nil {
-		cp.AccountGroups = append([]AccountGroup(nil), src.AccountGroups...)
-	}
-	if src.Groups != nil {
-		cp.Groups = append([]*Group(nil), src.Groups...)
-	}
+	// Clear probe-irrelevant relation slices so workers never share mutable *Group pointers.
+	cp.AccountGroups = nil
+	cp.Groups = nil
 	cp.preparedMapping = nil
 	cp.modelMappingCache = nil
 	cp.headerOverrideCache = nil
@@ -474,16 +547,65 @@ func deepCopyAnyValue(v any) any {
 			cp[k] = val
 		}
 		return cp
+	case map[string]int:
+		cp := make(map[string]int, len(typed))
+		for k, val := range typed {
+			cp[k] = val
+		}
+		return cp
+	case map[string]int64:
+		cp := make(map[string]int64, len(typed))
+		for k, val := range typed {
+			cp[k] = val
+		}
+		return cp
+	case map[string]float64:
+		cp := make(map[string]float64, len(typed))
+		for k, val := range typed {
+			cp[k] = val
+		}
+		return cp
+	case map[string]bool:
+		cp := make(map[string]bool, len(typed))
+		for k, val := range typed {
+			cp[k] = val
+		}
+		return cp
 	case []any:
 		cp := make([]any, len(typed))
 		for i, item := range typed {
 			cp[i] = deepCopyAnyValue(item)
 		}
 		return cp
+	case []map[string]any:
+		cp := make([]map[string]any, len(typed))
+		for i, item := range typed {
+			cp[i] = deepCopyAnyMap(item)
+		}
+		return cp
+	case []map[string]string:
+		cp := make([]map[string]string, len(typed))
+		for i, item := range typed {
+			if item == nil {
+				continue
+			}
+			m := make(map[string]string, len(item))
+			for k, val := range item {
+				m[k] = val
+			}
+			cp[i] = m
+		}
+		return cp
 	case []string:
 		return append([]string(nil), typed...)
+	case []int:
+		return append([]int(nil), typed...)
 	case []int64:
 		return append([]int64(nil), typed...)
+	case []float64:
+		return append([]float64(nil), typed...)
+	case []byte:
+		return append([]byte(nil), typed...)
 	default:
 		return v
 	}
@@ -530,12 +652,31 @@ func batchCloneTimePtr(p *time.Time) *time.Time {
 }
 
 // prewarmBatchAccountCredentials warms/refreshes OAuth or service-account tokens
-// once before spawning concurrent workers to avoid concurrent refresh races
-// (e.g. Grok LockHeld errors) and reloads the latest account snapshot if needed.
-func (s *AccountTestService) prewarmBatchAccountCredentials(ctx context.Context, account *Account, readOnly bool) *Account {
+// once before spawning concurrent workers so:
+//   - concurrent workers reuse the prewarmed token instead of duplicating refreshes
+//     (e.g. Grok LockHeld races or repeated Vertex JWT exchanges);
+//   - account-level credential failures short-circuit the batch instead of fanning
+//     out N redundant refresh attempts;
+//   - Gemini OAuth read-only auto-detected project_id/tier_id is kept in memory on
+//     the returned snapshot without persisting to DB.
+func (s *AccountTestService) prewarmBatchAccountCredentials(
+	ctx context.Context,
+	account *Account,
+	readOnly bool,
+) (warmedAccount *Account, prewarmedToken string, prewarmErr error) {
+	warmedAccount = account
 	if s == nil || account == nil || account.IsSyntheticUITest() {
-		return account
+		return account, "", nil
 	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			warmedAccount = account
+			prewarmedToken = ""
+			prewarmErr = fmt.Errorf("credential prewarm panic: %v", r)
+		}
+	}()
+
 	prewarmCtx, cancel := context.WithTimeout(ctx, batchTestPrewarmTimeout)
 	defer cancel()
 	if readOnly {
@@ -547,26 +688,78 @@ func (s *AccountTestService) prewarmBatchAccountCredentials(ctx context.Context,
 
 	switch {
 	case probeAccount.Platform == PlatformGrok && probeAccount.Type == AccountTypeOAuth && s.grokTokenProvider != nil:
-		_, _ = s.grokTokenProvider.GetAccessTokenForManualTest(prewarmCtx, probeAccount)
+		token, err := s.grokTokenProvider.GetAccessTokenForManualTest(prewarmCtx, probeAccount)
+		if err != nil {
+			return account, "", fmt.Errorf("failed to get grok access token: %w", err)
+		}
+		prewarmedToken = token
 		refreshedOAuth = true
+
 	case probeAccount.IsGemini() && (probeAccount.Type == AccountTypeOAuth || probeAccount.Type == AccountTypeServiceAccount) && s.geminiTokenProvider != nil:
-		_, _ = s.geminiTokenProvider.GetAccessToken(prewarmCtx, probeAccount)
-		refreshedOAuth = true
+		token, err := s.geminiTokenProvider.GetAccessToken(prewarmCtx, probeAccount)
+		if err != nil {
+			return account, "", fmt.Errorf("failed to get gemini access token: %w", err)
+		}
+		prewarmedToken = token
+		refreshedOAuth = probeAccount.Type == AccountTypeOAuth
+
 	case probeAccount.Platform == PlatformAntigravity && probeAccount.Type == AccountTypeOAuth && s.antigravityGatewayService != nil:
 		if tp := s.antigravityGatewayService.GetTokenProvider(); tp != nil {
-			_, _ = tp.GetAccessToken(prewarmCtx, probeAccount)
+			token, err := tp.GetAccessToken(prewarmCtx, probeAccount)
+			if err != nil {
+				return account, "", fmt.Errorf("failed to get antigravity access token: %w", err)
+			}
+			prewarmedToken = token
 			refreshedOAuth = true
 		}
+
 	case probeAccount.Platform == PlatformAnthropic && probeAccount.Type == AccountTypeServiceAccount && s.claudeTokenProvider != nil:
-		_, _ = s.claudeTokenProvider.GetAccessToken(prewarmCtx, probeAccount)
+		token, err := s.claudeTokenProvider.GetAccessToken(prewarmCtx, probeAccount)
+		if err != nil {
+			return account, "", fmt.Errorf("failed to get service account access token: %w", err)
+		}
+		prewarmedToken = token
+
+	case probeAccount.IsOpenAI() && probeAccount.IsOAuth():
+		credAccount := probeAccount
+		if probeAccount.IsCredentialShadow() && s.accountRepo != nil {
+			resolved, err := resolveCredentialAccount(prewarmCtx, s.accountRepo, probeAccount)
+			if err != nil {
+				return account, "", err
+			}
+			credAccount = resolved
+		}
+		if credAccount != nil && credAccount.IsOpenAIAgentIdentity() {
+			if err := ensureAgentIdentityTaskForAccount(prewarmCtx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credAccount, ""); err != nil {
+				return account, "", err
+			}
+		}
 	}
 
 	if refreshedOAuth && s.accountRepo != nil {
 		if latest, err := s.accountRepo.GetByID(prewarmCtx, account.ID); err == nil && latest != nil {
-			return latest
+			warmedAccount = cloneAccountForBatchTest(latest)
+		}
+	} else {
+		warmedAccount = cloneAccountForBatchTest(account)
+	}
+
+	// Preserve read-only in-memory Gemini project_id / tier_id discovery on the
+	// batch base snapshot when DB persistence was skipped in read-only mode.
+	if probeAccount.IsGemini() && probeAccount.Type == AccountTypeOAuth {
+		detectedProjectID := strings.TrimSpace(probeAccount.GetCredential("project_id"))
+		if detectedProjectID != "" && strings.TrimSpace(warmedAccount.GetCredential("project_id")) == "" {
+			if warmedAccount.Credentials == nil {
+				warmedAccount.Credentials = make(map[string]any)
+			}
+			warmedAccount.Credentials["project_id"] = detectedProjectID
+			if tierID := strings.TrimSpace(probeAccount.GetCredential("tier_id")); tierID != "" {
+				warmedAccount.Credentials["tier_id"] = tierID
+			}
 		}
 	}
-	return account
+
+	return warmedAccount, prewarmedToken, nil
 }
 
 // BatchTestAccountConnections runs a bounded-concurrency, multiplexed SSE batch
@@ -607,9 +800,12 @@ func (s *AccountTestService) BatchTestAccountConnections(
 		}
 	}
 
-	effectiveConcurrency := resolveEffectiveBatchConcurrency(account, input.Concurrency, runnable)
+	effectiveConcurrency := resolveEffectiveBatchConcurrency(account, input.Concurrency, runnable, input.MutateAccountState)
 	batchStartedAt := time.Now()
 	readOnly := !input.MutateAccountState
+
+	batchCtx, batchCancel := context.WithCancel(reqCtx)
+	defer batchCancel()
 
 	// Commit SSE headers only after request validation and account lookup succeed.
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
@@ -623,7 +819,20 @@ func (s *AccountTestService) BatchTestAccountConnections(
 		keepaliveInterval = DefaultBatchKeepaliveInterval
 	}
 
+	flushWriter := func() error {
+		if rc := http.NewResponseController(c.Writer); rc != nil {
+			if flushErr := rc.Flush(); flushErr != nil && !errors.Is(flushErr, http.ErrNotSupported) {
+				return flushErr
+			}
+			return nil
+		}
+		c.Writer.Flush()
+		return nil
+	}
+
 	// Single writer goroutine owns c.Writer exclusively and emits keepalive comments.
+	// Any write/flush error or panic cancels batchCtx immediately so in-flight and
+	// queued worker probes stop without executing remaining models.
 	eventCh := make(chan any, max(32, len(models)*4))
 	writerDone := make(chan struct{})
 	var writerWg sync.WaitGroup
@@ -631,8 +840,24 @@ func (s *AccountTestService) BatchTestAccountConnections(
 	go func() {
 		defer writerWg.Done()
 		defer close(writerDone)
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("batch SSE writer recovered from panic: %v", r)
+				batchCancel()
+				for range eventCh {
+				}
+			}
+		}()
+
 		ticker := time.NewTicker(keepaliveInterval)
 		defer ticker.Stop()
+
+		abortWriter := func() {
+			batchCancel()
+			for range eventCh {
+			}
+		}
+
 		for {
 			select {
 			case ev, ok := <-eventCh:
@@ -644,21 +869,32 @@ func (s *AccountTestService) BatchTestAccountConnections(
 					continue
 				}
 				if _, writeErr := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); writeErr != nil {
-					// Drain remaining queued events without writing after client disconnects.
-					for range eventCh {
-					}
+					abortWriter()
 					return
 				}
-				c.Writer.Flush()
+				if flushErr := flushWriter(); flushErr != nil {
+					abortWriter()
+					return
+				}
 			case <-ticker.C:
 				if _, writeErr := fmt.Fprint(c.Writer, ": keepalive\n\n"); writeErr != nil {
-					for range eventCh {
-					}
+					abortWriter()
 					return
 				}
-				c.Writer.Flush()
+				if flushErr := flushWriter(); flushErr != nil {
+					abortWriter()
+					return
+				}
 			}
 		}
+	}()
+
+	var workersWg sync.WaitGroup
+	defer func() {
+		batchCancel()
+		workersWg.Wait()
+		close(eventCh)
+		writerWg.Wait()
 	}()
 
 	emitEvent := func(ev any) {
@@ -692,88 +928,137 @@ func (s *AccountTestService) BatchTestAccountConnections(
 			Success:       false,
 			Error:         job.skipReason,
 			ErrorCode:     job.skipCode,
-			TTFTMs:        0,
 			LatencyMs:     0,
 		})
 	}
 
 	if len(runnable) > 0 {
-		if reqCtx.Err() == nil {
-			account = s.prewarmBatchAccountCredentials(reqCtx, account, readOnly)
+		prewarmStartedAt := time.Now()
+		var prewarmedToken string
+		var prewarmErr error
+		if batchCtx.Err() == nil {
+			account, prewarmedToken, prewarmErr = s.prewarmBatchAccountCredentials(batchCtx, account, readOnly)
+		}
+		prewarmDurationMs := time.Since(prewarmStartedAt).Milliseconds()
+		if prewarmDurationMs < 0 {
+			prewarmDurationMs = 0
 		}
 
-		effectiveMode := input.Mode
-		if account.Platform == PlatformGrok {
-			effectiveMode = AccountTestModeGrokText
-		}
-
-		jobCh := make(chan batchModelJob, len(runnable))
-		for _, job := range runnable {
-			jobCh <- job
-		}
-		close(jobCh)
-
-		var countsMu sync.Mutex
-		var workersWg sync.WaitGroup
-		for w := 0; w < effectiveConcurrency; w++ {
-			workersWg.Add(1)
-			go func() {
-				defer workersWg.Done()
-				for job := range jobCh {
-					if reqCtx.Err() != nil {
-						countsMu.Lock()
-						summary.Canceled++
-						countsMu.Unlock()
-						emitEvent(batchModelCompleteSSEEvent{
-							Type:          "model_complete",
-							ModelID:       job.modelID,
-							ResolvedModel: job.resolvedModel,
-							Index:         job.index,
-							Status:        BatchModelStatusCanceled,
-							Success:       false,
-							Error:         "Test canceled",
-							ErrorCode:     "canceled",
-							TTFTMs:        0,
-							LatencyMs:     0,
-						})
-						continue
-					}
-
-					emitEvent(batchModelStartSSEEvent{
-						Type:          "model_start",
+		if prewarmErr != nil {
+			if batchCtx.Err() != nil {
+				for _, job := range runnable {
+					summary.Canceled++
+					emitEvent(batchModelCompleteSSEEvent{
+						Type:          "model_complete",
 						ModelID:       job.modelID,
 						ResolvedModel: job.resolvedModel,
 						Index:         job.index,
+						Status:        BatchModelStatusCanceled,
+						Success:       false,
+						Error:         "Test canceled",
+						ErrorCode:     "canceled",
+						LatencyMs:     prewarmDurationMs,
 					})
-
-					resultEvent := s.runSingleBatchModelTest(
-						reqCtx,
-						cloneAccountForBatchTest(account),
-						job,
-						input.Prompt,
-						effectiveMode,
-						perModelTimeout,
-						readOnly,
-					)
-
-					countsMu.Lock()
-					switch resultEvent.Status {
-					case BatchModelStatusSuccess:
-						summary.Succeeded++
-					case BatchModelStatusCanceled:
-						summary.Canceled++
-					case BatchModelStatusSkipped:
-						summary.Skipped++
-					default:
-						summary.Failed++
-					}
-					countsMu.Unlock()
-
-					emitEvent(resultEvent)
 				}
-			}()
+			} else {
+				errCode := "account_credential_error"
+				if errors.Is(prewarmErr, errAgentIdentityReadOnlyTaskUnavailable) {
+					errCode = "agent_identity_task_missing"
+				}
+				errMsg := truncateString(logredact.RedactText(prewarmErr.Error(), "api_key", "authorization"), 2048)
+				for _, job := range runnable {
+					summary.Failed++
+					emitEvent(batchModelCompleteSSEEvent{
+						Type:          "model_complete",
+						ModelID:       job.modelID,
+						ResolvedModel: job.resolvedModel,
+						Index:         job.index,
+						Status:        BatchModelStatusError,
+						Success:       false,
+						Error:         errMsg,
+						ErrorCode:     errCode,
+						AccountLevel:  true,
+						LatencyMs:     prewarmDurationMs,
+					})
+				}
+			}
+		} else {
+			workerBaseCtx := withAccountTestBatch(batchCtx)
+			if prewarmedToken != "" {
+				workerBaseCtx = withBatchPrewarmedToken(workerBaseCtx, account.ID, prewarmedToken)
+			}
+
+			effectiveMode := input.Mode
+			if account.Platform == PlatformGrok {
+				effectiveMode = AccountTestModeGrokText
+			}
+
+			jobCh := make(chan batchModelJob, len(runnable))
+			for _, job := range runnable {
+				jobCh <- job
+			}
+			close(jobCh)
+
+			var countsMu sync.Mutex
+			for w := 0; w < effectiveConcurrency; w++ {
+				workersWg.Add(1)
+				go func() {
+					defer workersWg.Done()
+					for job := range jobCh {
+						if batchCtx.Err() != nil {
+							countsMu.Lock()
+							summary.Canceled++
+							countsMu.Unlock()
+							emitEvent(batchModelCompleteSSEEvent{
+								Type:          "model_complete",
+								ModelID:       job.modelID,
+								ResolvedModel: job.resolvedModel,
+								Index:         job.index,
+								Status:        BatchModelStatusCanceled,
+								Success:       false,
+								Error:         "Test canceled",
+								ErrorCode:     "canceled",
+								LatencyMs:     0,
+							})
+							continue
+						}
+
+						emitEvent(batchModelStartSSEEvent{
+							Type:          "model_start",
+							ModelID:       job.modelID,
+							ResolvedModel: job.resolvedModel,
+							Index:         job.index,
+						})
+
+						resultEvent := s.runSingleBatchModelTestSafe(
+							workerBaseCtx,
+							cloneAccountForBatchTest(account),
+							job,
+							input.Prompt,
+							effectiveMode,
+							perModelTimeout,
+							readOnly,
+						)
+
+						countsMu.Lock()
+						switch resultEvent.Status {
+						case BatchModelStatusSuccess:
+							summary.Succeeded++
+						case BatchModelStatusCanceled:
+							summary.Canceled++
+						case BatchModelStatusSkipped:
+							summary.Skipped++
+						default:
+							summary.Failed++
+						}
+						countsMu.Unlock()
+
+						emitEvent(resultEvent)
+					}
+				}()
+			}
+			workersWg.Wait()
 		}
-		workersWg.Wait()
 	}
 
 	summary.DurationMs = time.Since(batchStartedAt).Milliseconds()
@@ -791,9 +1076,40 @@ func (s *AccountTestService) BatchTestAccountConnections(
 		DurationMs: summary.DurationMs,
 	})
 
-	close(eventCh)
-	writerWg.Wait()
 	return summary, nil
+}
+
+func (s *AccountTestService) runSingleBatchModelTestSafe(
+	batchCtx context.Context,
+	accountSnapshot *Account,
+	job batchModelJob,
+	prompt string,
+	mode string,
+	perModelTimeout time.Duration,
+	readOnly bool,
+) (result batchModelCompleteSSEEvent) {
+	startedAt := time.Now()
+	defer func() {
+		if r := recover(); r != nil {
+			latency := time.Since(startedAt).Milliseconds()
+			if latency < 0 {
+				latency = 0
+			}
+			result = batchModelCompleteSSEEvent{
+				Type:          "model_complete",
+				ModelID:       job.modelID,
+				ResolvedModel: job.resolvedModel,
+				Index:         job.index,
+				Status:        BatchModelStatusError,
+				Success:       false,
+				Error:         truncateString(fmt.Sprintf("Internal error during model test: %v", r), 2048),
+				ErrorCode:     "internal_panic",
+				AccountLevel:  true,
+				LatencyMs:     latency,
+			}
+		}
+	}()
+	return s.runSingleBatchModelTest(batchCtx, accountSnapshot, job, prompt, mode, perModelTimeout, readOnly)
 }
 
 func (s *AccountTestService) runSingleBatchModelTest(
@@ -810,6 +1126,7 @@ func (s *AccountTestService) runSingleBatchModelTest(
 	if readOnly {
 		modelCtx = withAccountTestReadOnly(modelCtx)
 	}
+	modelCtx = withAccountTestBatch(modelCtx)
 
 	var (
 		captureMu       sync.Mutex
@@ -821,6 +1138,8 @@ func (s *AccountTestService) runSingleBatchModelTest(
 		videoCount      int
 		succeeded       bool
 		lastError       string
+		lastErrorCode   string
+		accountLevel    bool
 	)
 
 	captureEmitter := accountTestEmitterFunc(func(ev TestEvent) {
@@ -849,10 +1168,22 @@ func (s *AccountTestService) runSingleBatchModelTest(
 				succeeded = true
 			} else if ev.Error != "" {
 				lastError = ev.Error
+				if ev.Code != "" {
+					lastErrorCode = ev.Code
+				}
+				if ev.AccountLevel {
+					accountLevel = true
+				}
 			}
 		case "error":
 			if ev.Error != "" {
 				lastError = ev.Error
+			}
+			if ev.Code != "" {
+				lastErrorCode = ev.Code
+			}
+			if ev.AccountLevel {
+				accountLevel = true
 			}
 		}
 	})
@@ -882,6 +1213,8 @@ func (s *AccountTestService) runSingleBatchModelTest(
 		}
 	}
 	errText := lastError
+	errCode := lastErrorCode
+	isAccountLevel := accountLevel
 	isSuccess := succeeded && testErr == nil && errText == ""
 	captureMu.Unlock()
 
@@ -950,6 +1283,8 @@ func (s *AccountTestService) runSingleBatchModelTest(
 		Status:        BatchModelStatusError,
 		Success:       false,
 		Error:         errText,
+		ErrorCode:     errCode,
+		AccountLevel:  isAccountLevel,
 		TTFTMs:        ttftMs,
 		LatencyMs:     latencyMs,
 	}

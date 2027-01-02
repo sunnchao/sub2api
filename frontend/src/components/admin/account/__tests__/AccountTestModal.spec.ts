@@ -529,4 +529,383 @@ describe('AccountTestModal', () => {
     expect(capturedSignal?.aborted).toBe(true)
     expect(wrapper.text()).toContain('admin.accounts.testStopped')
   })
+
+  it('P0-2: 超过 50 个模型会被前端拦截且不发请求，网络/401/400 请求失败不会把未测模型纳入可移除集合', async () => {
+    const manyModels = Array.from({ length: 51 }, (_, i) => ({
+      id: `m-${i + 1}`,
+      display_name: `Model ${i + 1}`
+    }))
+    getAvailableModels.mockResolvedValue(manyModels)
+    global.fetch = vi.fn() as any
+
+    const wrapper51 = mountModal({
+      id: 201,
+      name: 'Too Many Models',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper51.setProps({ show: true })
+    await flushPromises()
+    await wrapper51.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper51.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(wrapper51.text()).toContain('admin.accounts.batchTest.maxModelsExceeded')
+    wrapper51.unmount()
+
+    // Explicit mapping { a, b }, select only a, fetch fails with network error / 401
+    getAvailableModels.mockResolvedValue([
+      { id: 'model-a', display_name: 'Model A' },
+      { id: 'model-b', display_name: 'Model B' }
+    ])
+    global.fetch = vi.fn().mockRejectedValue(new Error('network down')) as any
+
+    const wrapper = mountModal({
+      id: 202,
+      name: 'Mapped Account',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'model-a': 'model-a',
+          'model-b': 'model-b'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+
+    // Select only model-a
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    await checkboxes[0].setValue(true)
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.statusUnverified')
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=0')
+    expect(removeBtn.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('P0-2: 服务端返回的账号级错误（account_level: true）不可进入可移除失败模型集合', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'gpt-5', display_name: 'GPT-5' },
+      { id: 'gpt-5.1', display_name: 'GPT-5.1' }
+    ])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":2,"concurrency":2,"models":["gpt-5","gpt-5.1"]}\n',
+        'data: {"type":"model_complete","model_id":"gpt-5","index":0,"status":"error","success":false,"error":"token refresh failed","error_code":"account_credential_error","account_level":true,"latency_ms":15}\n',
+        'data: {"type":"model_complete","model_id":"gpt-5.1","index":1,"status":"success","success":true,"latency_ms":50}\n',
+        'data: {"type":"batch_complete","total":2,"succeeded":1,"failed":1,"skipped":0,"canceled":0,"duration_ms":60}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 203,
+      name: 'Account Level Error',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'gpt-5': 'gpt-5',
+          'gpt-5.1': 'gpt-5.1'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=0')
+    expect(removeBtn.attributes('disabled')).toBeDefined()
+    // P2-5: missing ttft_ms displays em dash in the TTFT column instead of 0ms
+    const tableRows = wrapper.findAll('tbody tr')
+    expect(tableRows.length).toBe(2)
+    expect(tableRows[0].findAll('td')[2].text().trim()).toBe('—')
+    expect(tableRows[1].findAll('td')[2].text().trim()).toBe('—')
+    wrapper.unmount()
+  })
+
+  it('P1-1: 批量测试停止 A 后立即启动 B，延迟到达的 A AbortError 不会破坏 B 的运行态与可停止性', async () => {
+    getAvailableModels.mockResolvedValue([{ id: 'gpt-5', display_name: 'GPT-5' }])
+
+    let rejectRunA!: (err: unknown) => void
+    let signalRunB: AbortSignal | undefined
+    let callNum = 0
+    global.fetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      callNum++
+      if (callNum === 1) {
+        return new Promise((_resolve, reject) => {
+          rejectRunA = reject
+        })
+      }
+      signalRunB = init.signal ?? undefined
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    }) as any
+
+    const wrapper = mountModal({
+      id: 204,
+      name: 'Restart Race',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+
+    // Start run A
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    // Stop run A (without resolving run A yet)
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.stopTest'))!.trigger('click')
+    await flushPromises()
+    // Immediately start run B
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+
+    // Now run A settles late with AbortError
+    rejectRunA(new DOMException('Aborted', 'AbortError'))
+    await flushPromises()
+
+    // Run B must STILL be running with an active Stop button
+    const stopBtnForB = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.stopTest'))
+    expect(stopBtnForB).toBeTruthy()
+    expect(signalRunB?.aborted).toBe(false)
+
+    // Clicking Stop now must abort run B!
+    await stopBtnForB!.trigger('click')
+    await flushPromises()
+    expect(signalRunB?.aborted).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('P1-2: 跨账号快速切换且 A 的模型晚于 B 返回时，不会覆盖 B 的可选模型列表', async () => {
+    let resolveAccountA!: (models: any[]) => void
+    getAvailableModels.mockImplementation((id: number) => {
+      if (id === 301) {
+        return new Promise((resolve) => {
+          resolveAccountA = resolve
+        })
+      }
+      return Promise.resolve([{ id: 'account-b-only-model', display_name: 'Account B Model' }])
+    })
+
+    const accountA = { id: 301, name: 'Account A', platform: 'openai', type: 'apikey', status: 'active' }
+    const accountB = { id: 302, name: 'Account B', platform: 'openai', type: 'apikey', status: 'active' }
+
+    const wrapper = mountModal(accountA)
+    await wrapper.setProps({ show: true, account: accountA as any })
+    // Switch directly to account B while account A's getAvailableModels is still pending
+    await wrapper.setProps({ show: true, account: accountB as any })
+    await flushPromises()
+
+    // Switch to batch tab to inspect rendered model list
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('account-b-only-model')
+
+    // Now resolve Account A's stale request late
+    resolveAccountA([{ id: 'stale-account-a-model', display_name: 'Stale Account A Model' }])
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('account-b-only-model')
+    expect(wrapper.text()).not.toContain('stale-account-a-model')
+    wrapper.unmount()
+  })
+
+  it('P1-3: 批量与单模型 SSE 缺失终态事件提前 EOF 时正确收敛状态，且未完成批测行不可移除', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'gpt-5', display_name: 'GPT-5' },
+      { id: 'gpt-5.1', display_name: 'GPT-5.1' }
+    ])
+
+    // 1. Batch SSE ends right after batch_start (no batch_complete)
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":2,"concurrency":2,"models":["gpt-5","gpt-5.1"]}\n',
+        'data: {"type":"model_start","model_id":"gpt-5","index":0}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 401,
+      name: 'Premature EOF',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: { 'gpt-5': 'gpt-5', 'gpt-5.1': 'gpt-5.1' }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.streamInterrupted')
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.statusUnverified')
+    expect(wrapper.text()).not.toContain('admin.accounts.batchTest.statusPending')
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=0')
+    expect(removeBtn.attributes('disabled')).toBeDefined()
+
+    // 2. Single-model SSE ends right after test_start (no test_complete/error)
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse(['data: {"type":"test_start","model":"gpt-5"}\n'])
+    ) as any
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.singleModelTestTab'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.startTest'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.streamInterrupted')
+    expect(wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.stopTest'))).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('P2-4: 移除确认框在存在匹配通配符规则时展示提示，且移除成功后清理 customModels', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+      { id: 'claude-*', display_name: 'claude-*' }
+    ])
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":1,"concurrency":1,"models":["claude-bad-custom"]}\n',
+        'data: {"type":"model_complete","model_id":"claude-bad-custom","index":0,"status":"error","success":false,"error":"404","latency_ms":90}\n',
+        'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":95}\n'
+      ])
+    ) as any
+    removeAccountModelsMock.mockResolvedValue({
+      removed_models: ['claude-bad-custom'],
+      remaining_count: 2,
+      skipped_models: [],
+      explicit_source: 'model_mapping',
+      explicit_models: ['claude-sonnet-4-6'],
+      explicit_total_count: 2,
+      wildcard_models: ['claude-*'],
+      available_models: [
+        { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+        { id: 'claude-*', display_name: 'claude-*' }
+      ]
+    })
+
+    const wrapper = mountModal({
+      id: 402,
+      name: 'Wildcard Hint Account',
+      platform: 'anthropic',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'claude-sonnet-4-6': 'claude-sonnet-4-6',
+          'claude-bad-custom': 'claude-bad-custom',
+          'claude-*': 'claude-sonnet-4-6'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+
+    // Add claude-bad-custom via custom input (which also auto-selects it)
+    const inputs = wrapper.findAll('input[type="text"]')
+    const customInput = inputs[1]
+    await customInput.setValue('claude-bad-custom')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.addCustomModels'))!.trigger('click')
+    await flushPromises()
+
+    // Run batch test on selected model
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    // Open confirm remove modal -> must show wildcard match notice for claude-*
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.removeWildcardStillMatchesHint')
+    expect(wrapper.text()).toContain('claude-*')
+
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!.trigger('click')
+    await flushPromises()
+
+    // claude-bad-custom must be purged from customModels as well
+    expect(wrapper.text()).not.toContain('claude-bad-custom')
+    wrapper.unmount()
+  })
+
+  it('P1-1: 单模型测试停止 A 后立即启动 B，延迟到达的 A AbortError 不会清空 B 的控制器或中断状态', async () => {
+    getAvailableModels.mockResolvedValue([{ id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' }])
+
+    let rejectRunA!: (err: unknown) => void
+    let signalRunB: AbortSignal | undefined
+    let callNum = 0
+    global.fetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      callNum++
+      if (callNum === 1) {
+        return new Promise((_resolve, reject) => {
+          rejectRunA = reject
+        })
+      }
+      signalRunB = init.signal ?? undefined
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    }) as any
+
+    const wrapper = mountModal({
+      id: 403,
+      name: 'Single Restart Race',
+      platform: 'anthropic',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.startTest'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.stopTest'))!.trigger('click')
+    await flushPromises()
+    // Retry immediately -> starts Run B
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.retry'))!.trigger('click')
+    await flushPromises()
+
+    // Now Run A rejects late with AbortError
+    rejectRunA(new DOMException('Aborted', 'AbortError'))
+    await flushPromises()
+
+    const stopBtnB = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.stopTest'))
+    expect(stopBtnB).toBeTruthy()
+    expect(signalRunB?.aborted).toBe(false)
+
+    await stopBtnB!.trigger('click')
+    await flushPromises()
+    expect(signalRunB?.aborted).toBe(true)
+    wrapper.unmount()
+  })
 })

@@ -1,0 +1,196 @@
+//go:build unit
+
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"testing"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	dbent "github.com/Wei-Shaw/sub2api/ent"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/stretchr/testify/require"
+
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+)
+
+func TestRemoveAccountExplicitModels_LocksRowPatchesOnlyModelMappingAndPreservesBillingProbe(t *testing.T) {
+	t.Parallel()
+
+	var queries []string
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(grokCatalogQueryCapture{queries: &queries}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { _ = client.Close() })
+	cache := &grokCatalogCacheSpy{}
+	repo := newAccountRepositoryWithSQL(client, db, cache)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(`(?s)SELECT platform, COALESCE\(credentials, '\{\}'::jsonb\), COALESCE\(extra, '\{\}'::jsonb\).*FROM accounts.*WHERE id = \$1 AND deleted_at IS NULL.*FOR UPDATE`).
+		WithArgs(int64(77)).
+		WillReturnRows(sqlmock.NewRows([]string{"platform", "credentials", "extra"}).
+			AddRow(
+				service.PlatformAnthropic,
+				[]byte(`{"api_key":"sk-rotated-live","refresh_token":"rt-rotated-live","access_token":"at-rotated-live","model_mapping":{"claude-sonnet-4-6":"claude-sonnet-4-6","claude-bad":"claude-bad","claude-*":"claude-sonnet-4-6"}}`),
+				[]byte(`{"upstream_billing_probe":{"status":"ok","rate":1.25}}`),
+			))
+
+	mock.ExpectExec(`(?s)UPDATE accounts\s+SET credentials = jsonb_set\(COALESCE\(credentials, '\{\}'::jsonb\), '\{model_mapping\}', \$1::jsonb, true\),\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND deleted_at IS NULL`).
+		WithArgs(sqlmock.AnyArg(), int64(77)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
+		WithArgs(service.SchedulerOutboxEventAccountChanged, int64(77), nil, nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	// Post-commit single-account cache sync
+	mock.ExpectQuery(`(?s)SELECT .* FROM "accounts" WHERE .*`).
+		WithArgs(int64(77)).
+		WillReturnRows(updatedAccountRows(77, `{"upstream_billing_probe":{"status":"ok","rate":1.25}}`))
+	mock.ExpectQuery(`(?s)account_groups`).
+		WillReturnRows(sqlmock.NewRows([]string{"account_id", "group_id", "priority", "created_at"}))
+
+	res, err := repo.RemoveAccountExplicitModels(context.Background(), 77, []string{"claude-bad", "claude-*", "missing"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"claude-bad"}, res.RemovedModels)
+	require.Equal(t, 2, res.RemainingCount)
+	require.Equal(t, 2, res.ExplicitTotalCount)
+	require.Equal(t, "model_mapping", res.ExplicitSource)
+	require.Equal(t, []string{"claude-sonnet-4-6"}, res.ExplicitModels)
+	require.Equal(t, []string{"claude-*"}, res.WildcardModels)
+	require.Len(t, res.SkippedModels, 2)
+	require.Equal(t, 1, cache.setAccounts)
+	require.NotNil(t, cache.lastAccount)
+	require.NotNil(t, cache.lastAccount.Extra["upstream_billing_probe"], "upstream_billing_probe must remain untouched")
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	// Verify UPDATE SQL strictly used jsonb_set on {model_mapping} and never touched extra or secrets.
+	var updateSQL string
+	for _, q := range queries {
+		if regexp.MustCompile(`(?i)^\s*UPDATE\s+accounts`).MatchString(q) {
+			updateSQL = q
+			break
+		}
+	}
+	require.NotEmpty(t, updateSQL)
+	require.Contains(t, updateSQL, "jsonb_set(COALESCE(credentials, '{}'::jsonb), '{model_mapping}'")
+	require.NotContains(t, updateSQL, "upstream_billing_probe")
+	require.NotContains(t, updateSQL, "extra =")
+}
+
+func TestRemoveAccountExplicitModels_AllowedModelsDeduplicatesAndPatchesOnlyAllowedModels(t *testing.T) {
+	t.Parallel()
+
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { _ = client.Close() })
+	repo := newAccountRepositoryWithSQL(client, db, nil)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(`(?s)SELECT platform, COALESCE\(credentials, '\{\}'::jsonb\), COALESCE\(extra, '\{\}'::jsonb\).*FOR UPDATE`).
+		WithArgs(int64(88)).
+		WillReturnRows(sqlmock.NewRows([]string{"platform", "credentials", "extra"}).
+			AddRow(
+				service.PlatformTypeSafe,
+				[]byte(`{"api_key":"ts-live-key"}`),
+				[]byte(`{"allowed_models":["jev-a","jev-a","jev-b"],"upstream_billing_probe":{"status":"ok"}}`),
+			))
+
+	expectedPayload, err := json.Marshal([]any{"jev-b"})
+	require.NoError(t, err)
+	mock.ExpectExec(`(?s)UPDATE accounts\s+SET extra = jsonb_set\(COALESCE\(extra, '\{\}'::jsonb\), '\{allowed_models\}', \$1::jsonb, true\),\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND deleted_at IS NULL`).
+		WithArgs(string(expectedPayload), int64(88)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
+		WithArgs(service.SchedulerOutboxEventAccountChanged, int64(88), nil, nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	res, err := repo.RemoveAccountExplicitModels(context.Background(), 88, []string{"jev-a"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"jev-a"}, res.RemovedModels)
+	require.Equal(t, 1, res.RemainingCount)
+	require.Equal(t, 1, res.ExplicitTotalCount)
+	require.Equal(t, "allowed_models", res.ExplicitSource)
+	require.Equal(t, []string{"jev-b"}, res.ExplicitModels)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRemoveAccountExplicitModels_RejectsMalformedStructuresAndEmptyMappingWithoutWriting(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		platform   string
+		credsJSON  string
+		extraJSON  string
+		modelIDs   []string
+		wantReason string
+	}{
+		{
+			name:       "non-string model_mapping value",
+			platform:   service.PlatformOpenAI,
+			credsJSON:  `{"api_key":"sk","model_mapping":{"gpt-5":"gpt-5","bad":123}}`,
+			extraJSON:  `{}`,
+			modelIDs:   []string{"gpt-5"},
+			wantReason: "ACCOUNT_INVALID_MODEL_MAPPING",
+		},
+		{
+			name:       "blank key in model_mapping",
+			platform:   service.PlatformOpenAI,
+			credsJSON:  `{"api_key":"sk","model_mapping":{" ":"gpt-5","gpt-5":"gpt-5"}}`,
+			extraJSON:  `{}`,
+			modelIDs:   []string{"gpt-5"},
+			wantReason: "ACCOUNT_INVALID_MODEL_MAPPING",
+		},
+		{
+			name:       "non-string allowed_models entry",
+			platform:   service.PlatformTypeSafe,
+			credsJSON:  `{"api_key":"sk"}`,
+			extraJSON:  `{"allowed_models":["jev-a",42]}`,
+			modelIDs:   []string{"jev-a"},
+			wantReason: "ACCOUNT_INVALID_ALLOWED_MODELS",
+		},
+		{
+			name:       "removing all explicit entries blocked",
+			platform:   service.PlatformOpenAI,
+			credsJSON:  `{"api_key":"sk","model_mapping":{"gpt-5":"gpt-5"}}`,
+			extraJSON:  `{}`,
+			modelIDs:   []string{"gpt-5"},
+			wantReason: "ACCOUNT_MODEL_MAPPING_CANNOT_BE_EMPTY",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+			t.Cleanup(func() { _ = client.Close() })
+			repo := newAccountRepositoryWithSQL(client, db, nil)
+
+			mock.ExpectBegin()
+			mock.ExpectQuery(`(?s)SELECT platform, COALESCE\(credentials, '\{\}'::jsonb\), COALESCE\(extra, '\{\}'::jsonb\).*FOR UPDATE`).
+				WithArgs(int64(99)).
+				WillReturnRows(sqlmock.NewRows([]string{"platform", "credentials", "extra"}).
+					AddRow(tc.platform, []byte(tc.credsJSON), []byte(tc.extraJSON)))
+			mock.ExpectRollback()
+
+			_, err = repo.RemoveAccountExplicitModels(context.Background(), 99, tc.modelIDs)
+			require.Error(t, err)
+			require.Equal(t, tc.wantReason, infraerrors.Reason(err))
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}

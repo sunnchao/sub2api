@@ -111,7 +111,7 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 	projectID := strings.TrimSpace(account.GetCredential("project_id"))
 	autoDetectProjectID := account.GetCredential("auto_detect_project_id") == "true"
 
-	if !isAccountTestReadOnly(ctx) && projectID == "" && autoDetectProjectID {
+	if projectID == "" && autoDetectProjectID {
 		if p.geminiOAuthService == nil {
 			return accessToken, nil
 		}
@@ -138,7 +138,9 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 			if tierID != "" {
 				account.Credentials["tier_id"] = tierID
 			}
-			_ = persistAccountCredentials(ctx, p.accountRepo, account, account.Credentials)
+			if !isAccountTestReadOnly(ctx) {
+				_ = persistAccountCredentials(ctx, p.accountRepo, account, account.Credentials)
+			}
 		}
 	}
 

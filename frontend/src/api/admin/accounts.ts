@@ -374,6 +374,7 @@ export interface BatchTestSSEEvent {
   success?: boolean
   error?: string
   error_code?: string
+  account_level?: boolean
   text_preview?: string
   ttft_ms?: number
   latency_ms?: number
@@ -396,6 +397,7 @@ export interface RemoveAccountModelsResult {
   explicit_source: 'model_mapping' | 'allowed_models' | string
   explicit_models: string[]
   explicit_total_count: number
+  wildcard_models?: string[]
   available_models?: ClaudeModel[]
 }
 
@@ -493,13 +495,28 @@ export async function streamAdminPostSSE<TEvent>(
   let response = await doFetch(initialToken)
 
   if (response.status === 401 && safeGetStorageItem('refresh_token')) {
+    let refreshedAccessToken: string | null = null
     try {
       const refreshed = await refreshAuthTokens({ failedAccessToken: initialToken })
       if (refreshed?.access_token) {
-        response = await doFetch(refreshed.access_token)
+        refreshedAccessToken = refreshed.access_token
       }
     } catch {
-      // Fall through to standard HTTP error handling below.
+      // Refresh failed; fall through to standard HTTP error handling for the 401 response.
+    }
+    if (refreshedAccessToken) {
+      try {
+        await response.body?.cancel?.()
+      } catch {
+        // Ignore body cancellation errors on already-closed or mocked streams.
+      }
+      if (options.signal?.aborted) {
+        throw new DOMException('The operation was aborted.', 'AbortError')
+      }
+      // Run the retry outside the refresh try/catch so AbortError or network
+      // errors from the retried fetch propagate intact instead of falling back
+      // to the stale 401 AdminStreamHttpError.
+      response = await doFetch(refreshedAccessToken)
     }
   }
 
@@ -516,13 +533,17 @@ export async function streamAdminPostSSE<TEvent>(
   let buffer = ''
 
   const processLine = (line: string) => {
+    let parsed: TEvent | null
     try {
-      const parsed = parseSSEDataLine<TEvent>(line)
-      if (parsed !== null) {
-        options.onEvent(parsed)
-      }
+      parsed = parseSSEDataLine<TEvent>(line)
     } catch (e) {
       console.error('Failed to parse SSE event:', e)
+      throw new Error(
+        `Malformed SSE event payload: ${e instanceof Error ? e.message : String(e)}`
+      )
+    }
+    if (parsed !== null) {
+      options.onEvent(parsed)
     }
   }
 

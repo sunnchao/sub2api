@@ -61,10 +61,12 @@ type TestEvent struct {
 	VideoURL  string `json:"video_url,omitempty"`
 	MimeType  string `json:"mime_type,omitempty"`
 	Data      any    `json:"data,omitempty"`
-	Success   bool   `json:"success,omitempty"`
-	Error     string `json:"error,omitempty"`
-	TTFTMs    *int64 `json:"ttft_ms,omitempty"`
-	LatencyMs *int64 `json:"latency_ms,omitempty"`
+	Success      bool   `json:"success,omitempty"`
+	Error        string `json:"error,omitempty"`
+	TTFTMs       *int64 `json:"ttft_ms,omitempty"`
+	LatencyMs    *int64 `json:"latency_ms,omitempty"`
+	SkipTTFT     bool   `json:"-"`
+	AccountLevel bool   `json:"-"`
 }
 
 // AccountTestOptions carries optional media for admin connectivity tests.
@@ -161,8 +163,6 @@ type AccountTestService struct {
 	grokWSDialer openAIWSClientDialer
 	// batchKeepaliveInterval overrides the SSE keepalive ticker in tests.
 	batchKeepaliveInterval time.Duration
-	// removeModelsLocks serializes per-account model removal updates in-process.
-	removeModelsLocks sync.Map
 }
 
 func (s *AccountTestService) SetSettingService(settingService *SettingService) {
@@ -759,12 +759,16 @@ func (s *AccountTestService) testClaudeVertexServiceAccountConnection(c *gin.Con
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to create Vertex request body: %s", err.Error()))
 	}
 
-	if s.claudeTokenProvider == nil {
-		return s.sendErrorAndEnd(c, "Claude token provider not configured")
-	}
-	accessToken, err := s.claudeTokenProvider.GetAccessToken(ctx, account)
-	if err != nil {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to get service account access token: %s", err.Error()))
+	accessToken, ok := batchPrewarmedTokenFromContext(ctx, account.ID)
+	if !ok {
+		if s.claudeTokenProvider == nil {
+			return s.sendErrorAndEnd(c, "Claude token provider not configured")
+		}
+		var tokenErr error
+		accessToken, tokenErr = s.claudeTokenProvider.GetAccessToken(ctx, account)
+		if tokenErr != nil {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Failed to get service account access token: %s", tokenErr.Error()))
+		}
 	}
 
 	fullURL, err := buildVertexAnthropicURL(account.VertexProjectID(), account.VertexLocation(testModelID), testModelID, true)
@@ -1043,6 +1047,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	if credentialAccount.IsOpenAIAgentIdentity() {
 		authHeaders, authErr := buildAgentIdentityAuthenticationHeaders(ctx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credentialAccount)
 		if authErr != nil {
+			if errors.Is(authErr, errAgentIdentityReadOnlyTaskUnavailable) {
+				return s.sendErrorAndEndWithCode(c, "agent_identity_task_missing", true, authErr.Error())
+			}
 			return s.sendErrorAndEnd(c, "Failed to build Agent Identity authentication")
 		}
 		for key, values := range authHeaders {
@@ -1098,6 +1105,14 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		body, _ := io.ReadAll(resp.Body)
 		body = redactAgentIdentitySensitiveBodyForAccount(ctx, s.accountRepo, credentialAccount, body)
 		if !agentIdentityTaskRecoveryWasTried(ctx) && credentialAccount.IsOpenAIAgentIdentity() && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, body) {
+			if isAccountTestReadOnly(ctx) {
+				return s.sendErrorAndEndWithCode(
+					c,
+					"agent_identity_task_invalid",
+					true,
+					"Agent Identity task_id is invalid or expired (skipped task re-registration in read-only test mode)",
+				)
+			}
 			expectedTaskID := credentialAccount.GetCredential("task_id")
 			if err := ensureAgentIdentityTaskForAccount(ctx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credentialAccount, expectedTaskID); err != nil {
 				return s.sendErrorAndEnd(c, fmt.Sprintf("Agent Identity task recovery failed: %s", err.Error()))
@@ -1232,6 +1247,9 @@ func resolveGrokVideoTestModel(account *Account, modelID string) string {
 func (s *AccountTestService) grokTestAccessToken(ctx context.Context, account *Account) (string, error) {
 	switch account.Type {
 	case AccountTypeOAuth:
+		if prewarmed, ok := batchPrewarmedTokenFromContext(ctx, account.ID); ok {
+			return prewarmed, nil
+		}
 		if s.grokTokenProvider == nil {
 			return "", fmt.Errorf("grok token provider not configured")
 		}
@@ -2385,6 +2403,9 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	if credentialAccount.IsOpenAIAgentIdentity() {
 		authHeaders, authErr := buildAgentIdentityAuthenticationHeaders(ctx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credentialAccount)
 		if authErr != nil {
+			if errors.Is(authErr, errAgentIdentityReadOnlyTaskUnavailable) {
+				return s.sendErrorAndEndWithCode(c, "agent_identity_task_missing", true, authErr.Error())
+			}
 			return s.sendErrorAndEnd(c, "Failed to build Agent Identity authentication")
 		}
 		for key, values := range authHeaders {
@@ -2436,6 +2457,14 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	body = redactAgentIdentitySensitiveBodyForAccount(ctx, s.accountRepo, credentialAccount, body)
 	if !agentIdentityTaskRecoveryWasTried(ctx) && credentialAccount.IsOpenAIAgentIdentity() && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, body) {
+		if isAccountTestReadOnly(ctx) {
+			return s.sendErrorAndEndWithCode(
+				c,
+				"agent_identity_task_invalid",
+				true,
+				"Agent Identity task_id is invalid or expired (skipped task re-registration in read-only test mode)",
+			)
+		}
 		expectedTaskID := credentialAccount.GetCredential("task_id")
 		if err := ensureAgentIdentityTaskForAccount(ctx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credentialAccount, expectedTaskID); err != nil {
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Agent Identity task recovery failed: %s", err.Error()))
@@ -2472,7 +2501,7 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 		return s.sendErrorAndEnd(c, "Upstream returned 2xx without a compaction output item (native remote compaction v2 unsupported on this chain)")
 	}
 
-	s.sendEvent(c, TestEvent{Type: "content", Text: "Compact probe succeeded (native remote compaction v2)"})
+	s.sendEvent(c, TestEvent{Type: "content", Text: "Compact probe succeeded (native remote compaction v2)", SkipTTFT: true})
 	s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 	return nil
 }
@@ -2631,15 +2660,16 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 		return s.sendErrorAndEnd(c, err.Error())
 	}
 
-	// 发送响应内容
+	// 发送响应内容（Antigravity 探针为整段缓冲返回，未观测真实流式首字，跳过 TTFT 记录）
 	if result.Text != "" {
-		s.sendEvent(c, TestEvent{Type: "content", Text: result.Text})
+		s.sendEvent(c, TestEvent{Type: "content", Text: result.Text, SkipTTFT: true})
 	}
 	for _, img := range result.Images {
 		s.sendEvent(c, TestEvent{
 			Type:     "image",
 			ImageURL: img.ImageURL,
 			MimeType: img.MimeType,
+			SkipTTFT: true,
 		})
 	}
 
@@ -2689,14 +2719,17 @@ func (s *AccountTestService) buildGeminiAPIKeyRequest(ctx context.Context, accou
 
 // buildGeminiOAuthRequest builds request for Gemini OAuth accounts
 func (s *AccountTestService) buildGeminiOAuthRequest(ctx context.Context, account *Account, modelID string, payload []byte) (*http.Request, error) {
-	if s.geminiTokenProvider == nil {
-		return nil, fmt.Errorf("gemini token provider not configured")
-	}
-
-	// Get access token (auto-refreshes if needed)
-	accessToken, err := s.geminiTokenProvider.GetAccessToken(ctx, account)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get access token: %w", err)
+	accessToken, ok := batchPrewarmedTokenFromContext(ctx, account.ID)
+	if !ok {
+		if s.geminiTokenProvider == nil {
+			return nil, fmt.Errorf("gemini token provider not configured")
+		}
+		var err error
+		// Get access token (auto-refreshes if needed)
+		accessToken, err = s.geminiTokenProvider.GetAccessToken(ctx, account)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get access token: %w", err)
+		}
 	}
 
 	projectID := strings.TrimSpace(account.GetCredential("project_id"))
@@ -2738,6 +2771,10 @@ func (s *AccountTestService) buildGeminiServiceAccountRequest(ctx context.Contex
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if prewarmed, ok := batchPrewarmedTokenFromContext(ctx, account.ID); ok {
+		req.Header.Set("Authorization", "Bearer "+prewarmed)
+		return req, nil
+	}
 	if err := setVertexGeminiAuth(ctx, req, account, s.geminiTokenProvider); err != nil {
 		return nil, fmt.Errorf("failed to authenticate vertex request: %w", err)
 	}
@@ -2832,80 +2869,97 @@ func createGeminiTestPayload(modelID string, prompt string) []byte {
 // processGeminiStream processes SSE stream from Gemini API
 func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
+	seenContent := false
+	seenFinish := false
+	var rawNonSSE strings.Builder
 
 	for {
 		line, err := reader.ReadString('\n')
-		if err != nil {
-			if err == io.EOF {
-				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-				return nil
-			}
+		isEOF := errors.Is(err, io.EOF)
+		if err != nil && !isEOF {
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Stream read error: %s", err.Error()))
 		}
 
-		line = strings.TrimSpace(line)
-		if line == "" || !strings.HasPrefix(line, "data:") {
-			continue
-		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && strings.HasPrefix(trimmed, "data:") {
+			jsonStr := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+			if jsonStr == "[DONE]" {
+				if !seenContent && !seenFinish {
+					return s.sendErrorAndEnd(c, "Gemini stream finished without valid response output")
+				}
+				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+				return nil
+			}
 
-		jsonStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if jsonStr == "[DONE]" {
-			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-			return nil
-		}
-
-		var data map[string]any
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		// Support two Gemini response formats:
-		// - AI Studio: {"candidates": [...]}
-		// - Gemini CLI: {"response": {"candidates": [...]}}
-		if resp, ok := data["response"].(map[string]any); ok && resp != nil {
-			data = resp
-		}
-		if candidates, ok := data["candidates"].([]any); ok && len(candidates) > 0 {
-			if candidate, ok := candidates[0].(map[string]any); ok {
-				// Extract content first (before checking completion)
-				if content, ok := candidate["content"].(map[string]any); ok {
-					if parts, ok := content["parts"].([]any); ok {
-						for _, part := range parts {
-							if partMap, ok := part.(map[string]any); ok {
-								if text, ok := partMap["text"].(string); ok && text != "" {
-									s.sendEvent(c, TestEvent{Type: "content", Text: text})
-								}
-								if inlineData, ok := partMap["inlineData"].(map[string]any); ok {
-									mimeType, _ := inlineData["mimeType"].(string)
-									data, _ := inlineData["data"].(string)
-									if strings.HasPrefix(strings.ToLower(mimeType), "image/") && data != "" {
-										s.sendEvent(c, TestEvent{
-											Type:     "image",
-											ImageURL: fmt.Sprintf("data:%s;base64,%s", mimeType, data),
-											MimeType: mimeType,
-										})
+			var data map[string]any
+			if unmarshalErr := json.Unmarshal([]byte(jsonStr), &data); unmarshalErr == nil {
+				// Support two Gemini response formats:
+				// - AI Studio: {"candidates": [...]}
+				// - Gemini CLI: {"response": {"candidates": [...]}}
+				if resp, ok := data["response"].(map[string]any); ok && resp != nil {
+					data = resp
+				}
+				if candidates, ok := data["candidates"].([]any); ok && len(candidates) > 0 {
+					if candidate, ok := candidates[0].(map[string]any); ok {
+						// Extract content first (before checking completion)
+						if content, ok := candidate["content"].(map[string]any); ok {
+							if parts, ok := content["parts"].([]any); ok {
+								for _, part := range parts {
+									if partMap, ok := part.(map[string]any); ok {
+										if text, ok := partMap["text"].(string); ok && text != "" {
+											seenContent = true
+											s.sendEvent(c, TestEvent{Type: "content", Text: text})
+										}
+										if inlineData, ok := partMap["inlineData"].(map[string]any); ok {
+											mimeType, _ := inlineData["mimeType"].(string)
+											rawData, _ := inlineData["data"].(string)
+											if strings.HasPrefix(strings.ToLower(mimeType), "image/") && rawData != "" {
+												seenContent = true
+												s.sendEvent(c, TestEvent{
+													Type:     "image",
+													ImageURL: fmt.Sprintf("data:%s;base64,%s", mimeType, rawData),
+													MimeType: mimeType,
+												})
+											}
+										}
 									}
 								}
 							}
 						}
+
+						// Check for completion after extracting content
+						if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
+							seenFinish = true
+							s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+							return nil
+						}
 					}
 				}
 
-				// Check for completion after extracting content
-				if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
-					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-					return nil
+				// Handle errors
+				if errData, ok := data["error"].(map[string]any); ok {
+					errorMsg := "Unknown error"
+					if msg, ok := errData["message"].(string); ok && strings.TrimSpace(msg) != "" {
+						errorMsg = msg
+					}
+					return s.sendErrorAndEnd(c, errorMsg)
 				}
 			}
+		} else if trimmed != "" && rawNonSSE.Len() < 4096 {
+			rawNonSSE.WriteString(trimmed)
 		}
 
-		// Handle errors
-		if errData, ok := data["error"].(map[string]any); ok {
-			errorMsg := "Unknown error"
-			if msg, ok := errData["message"].(string); ok {
-				errorMsg = msg
+		if isEOF {
+			if seenFinish || seenContent {
+				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+				return nil
 			}
-			return s.sendErrorAndEnd(c, errorMsg)
+			if rawText := strings.TrimSpace(rawNonSSE.String()); rawText != "" {
+				if extracted := strings.TrimSpace(extractUpstreamErrorMessage([]byte(rawText))); extracted != "" {
+					return s.sendErrorAndEnd(c, extracted)
+				}
+			}
+			return s.sendErrorAndEnd(c, "Gemini stream ended without valid output or completion event")
 		}
 	}
 }
@@ -2960,53 +3014,69 @@ func createOpenAIChatCompletionsTestPayload(modelID string, prompt string) map[s
 // processClaudeStream processes the SSE stream from Claude API
 func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
+	seenContent := false
+	seenMessageStop := false
+	var rawNonSSE strings.Builder
 
 	for {
 		line, err := reader.ReadString('\n')
-		if err != nil {
-			if err == io.EOF {
-				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-				return nil
-			}
+		isEOF := errors.Is(err, io.EOF)
+		if err != nil && !isEOF {
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Stream read error: %s", err.Error()))
 		}
 
-		line = strings.TrimSpace(line)
-		if line == "" || !sseDataPrefix.MatchString(line) {
-			continue
-		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && sseDataPrefix.MatchString(trimmed) {
+			jsonStr := sseDataPrefix.ReplaceAllString(trimmed, "")
+			if jsonStr == "[DONE]" {
+				if !seenContent && !seenMessageStop {
+					return s.sendErrorAndEnd(c, "Anthropic stream finished without valid response output")
+				}
+				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+				return nil
+			}
 
-		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
-		if jsonStr == "[DONE]" {
-			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-			return nil
-		}
+			var data map[string]any
+			if unmarshalErr := json.Unmarshal([]byte(jsonStr), &data); unmarshalErr == nil {
+				eventType, _ := data["type"].(string)
 
-		var data map[string]any
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		eventType, _ := data["type"].(string)
-
-		switch eventType {
-		case "content_block_delta":
-			if delta, ok := data["delta"].(map[string]any); ok {
-				if text, ok := delta["text"].(string); ok {
-					s.sendEvent(c, TestEvent{Type: "content", Text: text})
+				switch eventType {
+				case "content_block_delta":
+					if delta, ok := data["delta"].(map[string]any); ok {
+						if text, ok := delta["text"].(string); ok && text != "" {
+							seenContent = true
+							s.sendEvent(c, TestEvent{Type: "content", Text: text})
+						}
+					}
+				case "message_stop":
+					seenMessageStop = true
+					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+					return nil
+				case "error":
+					errorMsg := "Unknown error"
+					if errData, ok := data["error"].(map[string]any); ok {
+						if msg, ok := errData["message"].(string); ok && strings.TrimSpace(msg) != "" {
+							errorMsg = msg
+						}
+					}
+					return s.sendErrorAndEnd(c, errorMsg)
 				}
 			}
-		case "message_stop":
-			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
-			return nil
-		case "error":
-			errorMsg := "Unknown error"
-			if errData, ok := data["error"].(map[string]any); ok {
-				if msg, ok := errData["message"].(string); ok {
-					errorMsg = msg
+		} else if trimmed != "" && rawNonSSE.Len() < 4096 {
+			rawNonSSE.WriteString(trimmed)
+		}
+
+		if isEOF {
+			if seenMessageStop || seenContent {
+				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
+				return nil
+			}
+			if rawText := strings.TrimSpace(rawNonSSE.String()); rawText != "" {
+				if extracted := strings.TrimSpace(extractUpstreamErrorMessage([]byte(rawText))); extracted != "" {
+					return s.sendErrorAndEnd(c, extracted)
 				}
 			}
-			return s.sendErrorAndEnd(c, errorMsg)
+			return s.sendErrorAndEnd(c, "Anthropic stream ended without valid output or completion event")
 		}
 	}
 }
@@ -3163,7 +3233,7 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 				if strings.TrimSpace(text) == "" {
 					return s.sendErrorAndEnd(c, "Responses test finished without text output")
 				}
-				s.sendEvent(c, TestEvent{Type: "content", Text: text})
+				s.sendEvent(c, TestEvent{Type: "content", Text: text, SkipTTFT: true})
 			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
@@ -3333,9 +3403,9 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 
 	direct := usesCodexDirectImages(upstreamModel)
 	if direct {
-		s.sendEvent(c, TestEvent{Type: "content", Text: fmt.Sprintf("Calling Codex /images/generations; image model: %s\n", upstreamModel)})
+		s.sendEvent(c, TestEvent{Type: "content", Text: fmt.Sprintf("Calling Codex /images/generations; image model: %s\n", upstreamModel), SkipTTFT: true})
 	} else {
-		s.sendEvent(c, TestEvent{Type: "content", Text: fmt.Sprintf("Calling Codex /responses image tool; driver: %s; image model: %s\n", openAIImagesResponsesMainModelValue(), upstreamModel)})
+		s.sendEvent(c, TestEvent{Type: "content", Text: fmt.Sprintf("Calling Codex /responses image tool; driver: %s; image model: %s\n", openAIImagesResponsesMainModelValue(), upstreamModel), SkipTTFT: true})
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(responsesBody))
 	if err != nil {
@@ -3346,6 +3416,9 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 	if credentialAccount.IsOpenAIAgentIdentity() {
 		authHeaders, authErr := buildAgentIdentityAuthenticationHeaders(ctx, s.accountRepo, s.agentIdentityWS, &s.agentIdentityTaskMu, credentialAccount)
 		if authErr != nil {
+			if errors.Is(authErr, errAgentIdentityReadOnlyTaskUnavailable) {
+				return s.sendErrorAndEndWithCode(c, "agent_identity_task_missing", true, authErr.Error())
+			}
 			return s.sendErrorAndEnd(c, "Failed to build Agent Identity authentication")
 		}
 		for key, values := range authHeaders {
@@ -3428,13 +3501,14 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 
 	for _, item := range results {
 		if item.RevisedPrompt != "" {
-			s.sendEvent(c, TestEvent{Type: "content", Text: item.RevisedPrompt})
+			s.sendEvent(c, TestEvent{Type: "content", Text: item.RevisedPrompt, SkipTTFT: true})
 		}
 		mimeType := openAIImageOutputMIMEType(item.OutputFormat)
 		s.sendEvent(c, TestEvent{
 			Type:     "image",
 			ImageURL: "data:" + mimeType + ";base64," + item.Result,
 			MimeType: mimeType,
+			SkipTTFT: true,
 		})
 	}
 
@@ -3466,6 +3540,17 @@ func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
 func (s *AccountTestService) sendErrorAndEnd(c *gin.Context, errorMsg string) error {
 	logAccountTestError(c, errorMsg)
 	s.sendEvent(c, TestEvent{Type: "error", Error: errorMsg})
+	return fmt.Errorf("%s", errorMsg)
+}
+
+func (s *AccountTestService) sendErrorAndEndWithCode(c *gin.Context, code string, accountLevel bool, errorMsg string) error {
+	logAccountTestError(c, errorMsg)
+	s.sendEvent(c, TestEvent{
+		Type:         "error",
+		Code:         code,
+		Error:        errorMsg,
+		AccountLevel: accountLevel,
+	})
 	return fmt.Errorf("%s", errorMsg)
 }
 

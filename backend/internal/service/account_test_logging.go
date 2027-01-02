@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/logredact"
 	"github.com/gin-gonic/gin"
@@ -10,14 +12,24 @@ import (
 
 const accountTestBackgroundKey = "account_test_background"
 
+type accountTestLoggerInitializedKey struct{}
+
 // Bind attribution before lookup so missing accounts are identifiable too. The
 // request logger retains HTTP request IDs or the caller's background correlation.
+// Guarded per request context so nested entrypoints (TestAccountConnection ->
+// testAccountConnectionWithAccount) only generate a single test_id.
 func initAccountTestLogger(c *gin.Context, accountID int64, modelID, mode string) {
+	if c == nil || c.Request == nil {
+		return
+	}
+	ctx := c.Request.Context()
+	if initialized, _ := ctx.Value(accountTestLoggerInitializedKey{}).(bool); initialized {
+		return
+	}
 	source := "http"
 	if c.GetBool(accountTestBackgroundKey) {
 		source = "background"
 	}
-	ctx := c.Request.Context()
 	l := logger.FromContext(ctx).With(
 		zap.String("component", "service.account_test"),
 		zap.Int64("account_id", accountID),
@@ -26,10 +38,15 @@ func initAccountTestLogger(c *gin.Context, accountID int64, modelID, mode string
 		zap.String("requested_model", modelID),
 		zap.String("test_mode", normalizeAccountTestMode(mode)),
 	)
-	c.Request = c.Request.WithContext(logger.IntoContext(ctx, l))
+	nextCtx := logger.IntoContext(ctx, l)
+	nextCtx = context.WithValue(nextCtx, accountTestLoggerInitializedKey{}, true)
+	c.Request = c.Request.WithContext(nextCtx)
 }
 
 func bindAccountTestPlatform(c *gin.Context, account *Account) {
+	if c == nil || c.Request == nil || account == nil {
+		return
+	}
 	ctx := c.Request.Context()
 	l := logger.FromContext(ctx).With(
 		zap.String("platform", account.Platform),
@@ -39,6 +56,9 @@ func bindAccountTestPlatform(c *gin.Context, account *Account) {
 }
 
 func logAccountTestError(c *gin.Context, message string) {
+	if c == nil || c.Request == nil {
+		return
+	}
 	// Redact known credential fields before bounding text; truncating first can
 	// cut a quoted credential in half and prevent the redactor from matching it.
 	message = logredact.RedactText(message, "api_key", "authorization")

@@ -601,4 +601,37 @@ describe('admin AccountsView lite account list', () => {
     consoleError.mockRestore()
     wrapper.unmount()
   })
+
+  it('queues a follow-up reload when models-updated arrives while detail loading is already in flight (P1-2)', async () => {
+    let resolveFirstGet!: (account: any) => void
+    getById
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstGet = resolve
+          })
+      )
+      .mockResolvedValueOnce({ ...fullAccount, name: 'post-remove-refreshed' })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    // Trigger an in-flight loadAccountDetails(42) via test menu action
+    wrapper.findComponent(AccountActionMenu).vm.$emit('test', listRow)
+    await flushPromises()
+    expect(getById).toHaveBeenCalledTimes(1)
+
+    // Emit models-updated while the first getById(42) is still in flight
+    wrapper.findComponent(AccountTestModalStub).vm.$emit('models-updated', 42)
+    await flushPromises()
+
+    // Resolve the first getById(42) -> queued follow-up getById(42) must run and patch the list
+    resolveFirstGet({ ...fullAccount, name: 'initial-load' })
+    await flushPromises()
+    await flushPromises()
+
+    expect(getById).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-account-name]').attributes('data-account-name')).toBe('post-remove-refreshed')
+    wrapper.unmount()
+  })
 })

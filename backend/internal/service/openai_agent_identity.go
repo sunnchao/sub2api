@@ -29,7 +29,37 @@ const (
 
 var openAIAgentIdentityAuthAPIBaseURL = agentIdentityAuthAPIBaseURL
 
-var agentIdentityTaskLocks sync.Map // map[int64]*sync.Mutex
+var agentIdentityTaskLocks sync.Map // map[int64]*agentIdentityContextLock
+
+var errAgentIdentityReadOnlyTaskUnavailable = errors.New("agent identity task_id is unavailable in read-only test mode; run a single-model test or normal request to register a task")
+
+type agentIdentityContextLock struct {
+	ch chan struct{}
+}
+
+func newAgentIdentityContextLock() *agentIdentityContextLock {
+	return &agentIdentityContextLock{ch: make(chan struct{}, 1)}
+}
+
+func (l *agentIdentityContextLock) lockContext(ctx context.Context) error {
+	if ctx == nil {
+		l.ch <- struct{}{}
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case l.ch <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l *agentIdentityContextLock) unlock() {
+	<-l.ch
+}
 
 type agentIdentityWSConnectionInvalidator interface {
 	InvalidateAgentIdentityWSConnections(accountID int64)
@@ -254,21 +284,61 @@ func ensureAgentIdentityTaskForAccount(ctx context.Context, repo AccountReposito
 	if currentTaskID != "" && (expectedTaskID == "" || currentTaskID != expectedTaskID) {
 		return nil
 	}
-	if taskMu == nil {
-		return errors.New("agent identity task lock is unavailable")
+
+	// Read-only diagnostic probes must never register a new task, write back
+	// account credentials, or invalidate live Agent Identity WebSocket sessions.
+	if isAccountTestReadOnly(ctx) {
+		if repo != nil && credAccount.ID > 0 {
+			if refreshed, refreshErr := repo.GetByID(ctx, credAccount.ID); refreshErr == nil && refreshed != nil {
+				if refreshed.IsShadow() {
+					if resolved, resolveErr := resolveCredentialAccount(ctx, repo, refreshed); resolveErr == nil && resolved != nil {
+						refreshed = resolved
+					}
+				}
+				if refreshed.IsOpenAIAgentIdentity() {
+					latestTaskID := strings.TrimSpace(refreshed.GetCredential("task_id"))
+					if latestTaskID != "" && (expectedTaskID == "" || latestTaskID != expectedTaskID) {
+						if credAccount.Credentials == nil {
+							credAccount.Credentials = make(map[string]any)
+						}
+						credAccount.Credentials["task_id"] = latestTaskID
+						if !account.IsShadow() && account != credAccount {
+							if account.Credentials == nil {
+								account.Credentials = make(map[string]any)
+							}
+							account.Credentials["task_id"] = latestTaskID
+						}
+						return nil
+					}
+				}
+			}
+		}
+		return errAgentIdentityReadOnlyTaskUnavailable
 	}
-	sharedTaskMu := taskMu
+
 	if credAccount.ID > 0 {
-		candidate := &sync.Mutex{}
+		candidate := newAgentIdentityContextLock()
 		actual, _ := agentIdentityTaskLocks.LoadOrStore(credAccount.ID, candidate)
-		loadedTaskMu, ok := actual.(*sync.Mutex)
+		loadedLock, ok := actual.(*agentIdentityContextLock)
 		if !ok {
 			return errors.New("agent identity task lock has invalid type")
 		}
-		sharedTaskMu = loadedTaskMu
+		if err := loadedLock.lockContext(ctx); err != nil {
+			return err
+		}
+		defer loadedLock.unlock()
+	} else {
+		if taskMu == nil {
+			return errors.New("agent identity task lock is unavailable")
+		}
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		taskMu.Lock()
+		defer taskMu.Unlock()
 	}
-	sharedTaskMu.Lock()
-	defer sharedTaskMu.Unlock()
 	// Re-read inside the shared lock. Different request paths often receive
 	// independent repository snapshots; checking only the caller's snapshot
 	// would allow sequential duplicate registrations after the first writer

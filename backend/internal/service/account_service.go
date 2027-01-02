@@ -128,6 +128,11 @@ type AccountRepository interface {
 	// ListShadowsByParent 返回指定父账号的影子账号；当前实现仅查 quota_dimension='spark'（唯一预设）。
 	// ⚠️ 新增影子维度时：须更新此函数（或新增维度专用列举），并检查所有调用点（级联删除/一母一影校验/type 守卫），否则会静默漏掉新维度。
 	ListShadowsByParent(ctx context.Context, parentID int64) ([]*Account, error)
+	// RemoveAccountExplicitModels atomically locks the account row in a database
+	// transaction and removes exact model entries from credentials.model_mapping
+	// or extra.allowed_models in place without touching other credential keys or
+	// unrelated extra snapshots (e.g. upstream_billing_probe).
+	RemoveAccountExplicitModels(ctx context.Context, accountID int64, modelIDs []string) (*RemoveAccountExplicitModelsResult, error)
 }
 
 type AccountDuplicateRepository interface {

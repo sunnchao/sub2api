@@ -67,6 +67,33 @@ func (r *batchHandlerAccountRepo) UpdateCredentials(_ context.Context, id int64,
 	return nil
 }
 
+func (r *batchHandlerAccountRepo) RemoveAccountExplicitModels(_ context.Context, accountID int64, modelIDs []string) (*service.RemoveAccountExplicitModelsResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.account == nil || r.account.ID != accountID {
+		return nil, service.ErrAccountNotFound
+	}
+	plan, err := service.ApplyExplicitModelRemoval(r.account.Platform, r.account.Credentials, r.account.Extra, modelIDs)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Changed {
+		switch plan.TargetColumn {
+		case "credentials":
+			if r.account.Credentials == nil {
+				r.account.Credentials = make(map[string]any)
+			}
+			r.account.Credentials[plan.TargetField] = plan.NextValue
+		case "extra":
+			if r.account.Extra == nil {
+				r.account.Extra = make(map[string]any)
+			}
+			r.account.Extra[plan.TargetField] = plan.NextValue
+		}
+	}
+	return plan.Result, nil
+}
+
 func (r *batchHandlerAccountRepo) ClearError(_ context.Context, _ int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

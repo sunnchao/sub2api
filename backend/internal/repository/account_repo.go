@@ -4410,3 +4410,134 @@ func (r *accountRepository) ListShadowsByParent(ctx context.Context, parentID in
 	}
 	return out, nil
 }
+
+// RemoveAccountExplicitModels atomically locks the account row (SELECT ... FOR UPDATE),
+// validates the live credentials/extra payload, and patches only credentials.model_mapping
+// or extra.allowed_models in place via jsonb_set so concurrently rotated credentials
+// (refresh_token/access_token/api_key) and unrelated extra snapshots (such as
+// upstream_billing_probe) are never overwritten or cleared.
+func (r *accountRepository) RemoveAccountExplicitModels(
+	ctx context.Context,
+	accountID int64,
+	modelIDs []string,
+) (*service.RemoveAccountExplicitModelsResult, error) {
+	baseCtx := ctx
+	contextTx := dbent.TxFromContext(ctx)
+	client := r.client
+	var tx *dbent.Tx
+	if contextTx != nil {
+		client = contextTx.Client()
+	} else if r.client != nil {
+		var txErr error
+		tx, txErr = r.client.Tx(ctx)
+		if txErr != nil && !errors.Is(txErr, dbent.ErrTxStarted) {
+			return nil, txErr
+		}
+		if tx != nil {
+			defer func() { _ = tx.Rollback() }()
+			ctx = dbent.NewTxContext(ctx, tx)
+			client = tx.Client()
+		}
+	}
+
+	rows, err := client.QueryContext(ctx, `
+		SELECT platform, COALESCE(credentials, '{}'::jsonb), COALESCE(extra, '{}'::jsonb)
+		FROM accounts
+		WHERE id = $1 AND deleted_at IS NULL
+		FOR UPDATE
+	`, accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		platform       string
+		rawCredentials []byte
+		rawExtra       []byte
+	)
+	hasRow := rows.Next()
+	if hasRow {
+		err = rows.Scan(&platform, &rawCredentials, &rawExtra)
+	}
+	rowsErr := rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if rowsErr != nil {
+		return nil, rowsErr
+	}
+	if !hasRow {
+		return nil, service.ErrAccountNotFound
+	}
+
+	credsMap := make(map[string]any)
+	if len(rawCredentials) > 0 && string(rawCredentials) != "null" {
+		if err := json.Unmarshal(rawCredentials, &credsMap); err != nil {
+			return nil, err
+		}
+	}
+	extraMap := make(map[string]any)
+	if len(rawExtra) > 0 && string(rawExtra) != "null" {
+		if err := json.Unmarshal(rawExtra, &extraMap); err != nil {
+			return nil, err
+		}
+	}
+
+	plan, err := service.ApplyExplicitModelRemoval(platform, credsMap, extraMap, modelIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	if plan.Changed {
+		nextPayload, marshalErr := json.Marshal(plan.NextValue)
+		if marshalErr != nil {
+			return nil, marshalErr
+		}
+
+		var updateQuery string
+		switch plan.TargetColumn {
+		case "credentials":
+			updateQuery = `
+				UPDATE accounts
+				SET credentials = jsonb_set(COALESCE(credentials, '{}'::jsonb), '{model_mapping}', $1::jsonb, true),
+				    updated_at = NOW()
+				WHERE id = $2 AND deleted_at IS NULL
+			`
+		case "extra":
+			updateQuery = `
+				UPDATE accounts
+				SET extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{allowed_models}', $1::jsonb, true),
+				    updated_at = NOW()
+				WHERE id = $2 AND deleted_at IS NULL
+			`
+		default:
+			return nil, errors.New("unsupported explicit model removal target column")
+		}
+
+		result, execErr := client.ExecContext(ctx, updateQuery, string(nextPayload), accountID)
+		if execErr != nil {
+			return nil, execErr
+		}
+		affected, affErr := result.RowsAffected()
+		if affErr != nil {
+			return nil, affErr
+		}
+		if affected == 0 {
+			return nil, service.ErrAccountNotFound
+		}
+		if err := enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountChanged, &accountID, nil, nil); err != nil {
+			return nil, err
+		}
+	}
+
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+	}
+	if plan.Changed && contextTx == nil {
+		r.syncSchedulerAccountSnapshot(baseCtx, accountID)
+	}
+	return plan.Result, nil
+}

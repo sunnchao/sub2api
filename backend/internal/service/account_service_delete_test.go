@@ -231,6 +231,10 @@ func (s *accountRepoStub) ListShadowsByParent(ctx context.Context, parentID int6
 	return nil, nil
 }
 
+func (s *accountRepoStub) RemoveAccountExplicitModels(ctx context.Context, accountID int64, modelIDs []string) (*RemoveAccountExplicitModelsResult, error) {
+	panic("unexpected RemoveAccountExplicitModels call")
+}
+
 // TestAccountService_Delete_NotFound 测试删除不存在的账号时返回正确的错误。
 // 预期行为：
 //   - ExistsByID 返回 false（账号不存在）

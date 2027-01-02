@@ -205,6 +205,10 @@ func (m *mockAccountRepoForGemini) ListShadowsByParent(ctx context.Context, pare
 	return nil, nil
 }
 
+func (m *mockAccountRepoForGemini) RemoveAccountExplicitModels(ctx context.Context, accountID int64, modelIDs []string) (*RemoveAccountExplicitModelsResult, error) {
+	return nil, nil
+}
+
 // Verify interface implementation
 var _ AccountRepository = (*mockAccountRepoForGemini)(nil)
 
