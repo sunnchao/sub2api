@@ -23,19 +23,6 @@ func validateAccountPlatformChange(account *Account, platform, accountType strin
 	return nil
 }
 
-func (s *adminServiceImpl) validateAccountPlatformGroups(ctx context.Context, platform string, groupIDs []int64) error {
-	for _, id := range groupIDs {
-		group, err := s.groupRepo.GetByIDLite(ctx, id)
-		if err != nil {
-			return err
-		}
-		if group.Platform != platform && group.Platform != PlatformComposite {
-			return ErrAccountGroupPlatformMismatch
-		}
-	}
-	return nil
-}
-
 func apiKeyPlatformDefaultURL(platform string) string {
 	switch platform {
 	case PlatformAnthropic:
