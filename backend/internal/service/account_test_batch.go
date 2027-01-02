@@ -155,11 +155,12 @@ var (
 )
 
 type structuredUpstreamError struct {
-	code    string
-	errType string
-	message string
-	params  []string
-	isJSON  bool
+	code           string
+	errType        string
+	message        string
+	params         []string
+	isJSON         bool
+	multiItemArray bool
 }
 
 func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
@@ -193,6 +194,20 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 		return out
 	}
 
+	extractParamsFromMap := func(m map[string]any) {
+		if m == nil {
+			return
+		}
+		// Collect ALL parameter alias values across both nested and top-level
+		// objects (R6 P1-1) so a conflicting param=model + field=messages is
+		// never masked by keeping only the first seen field.
+		for _, paramKey := range []string{"param", "field", "parameter"} {
+			if p, ok := m[paramKey].(string); ok && strings.TrimSpace(p) != "" {
+				out.params = append(out.params, strings.TrimSpace(p))
+			}
+		}
+	}
+
 	extractFromMap := func(m map[string]any) {
 		if m == nil {
 			return
@@ -212,14 +227,20 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 		if detail, ok := m["detail"].(string); ok && strings.TrimSpace(detail) != "" && out.message == "" {
 			out.message = strings.TrimSpace(detail)
 		}
-		// Collect ALL parameter alias values across both nested and top-level
-		// objects (R6 P1-1) so a conflicting param=model + field=messages is
-		// never masked by keeping only the first seen field.
-		for _, paramKey := range []string{"param", "field", "parameter"} {
-			if p, ok := m[paramKey].(string); ok && strings.TrimSpace(p) != "" {
-				out.params = append(out.params, strings.TrimSpace(p))
+		extractParamsFromMap(m)
+	}
+
+	extractParamsFromObject := func(obj map[string]any) {
+		if obj == nil {
+			return
+		}
+		out.isJSON = true
+		if errField, exists := obj["error"]; exists {
+			if nested, ok := errField.(map[string]any); ok {
+				extractParamsFromMap(nested)
 			}
 		}
+		extractParamsFromMap(obj)
 	}
 
 	extractFromObject := func(obj map[string]any) {
@@ -244,9 +265,23 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 	case map[string]any:
 		extractFromObject(typed)
 	case []any:
-		for _, elem := range typed {
-			if obj, ok := elem.(map[string]any); ok {
+		if len(typed) == 1 {
+			if obj, ok := typed[0].(map[string]any); ok {
 				extractFromObject(obj)
+			}
+		} else if len(typed) > 1 {
+			// R7 P1: never merge code/type/message across distinct array elements.
+			// Keep the first element isolated for primary attribution (e.g.
+			// account_error) while still scanning all elements for param vetoes.
+			out.multiItemArray = true
+			out.isJSON = true
+			if obj, ok := typed[0].(map[string]any); ok {
+				extractFromObject(obj)
+			}
+			for _, elem := range typed[1:] {
+				if obj, ok := elem.(map[string]any); ok {
+					extractParamsFromObject(obj)
+				}
 			}
 		}
 	}
@@ -522,11 +557,13 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	}
 
 	// 5b. Explicit structured model error code whitelist.
-	if _, ok := batchExplicitModelErrorCodes[codeLower]; ok {
-		return BatchErrorCategoryModelError, false, true
-	}
-	if _, ok := batchExplicitModelErrorCodes[structCodeLower]; ok {
-		return BatchErrorCategoryModelError, false, true
+	if !structured.multiItemArray {
+		if _, ok := batchExplicitModelErrorCodes[codeLower]; ok {
+			return BatchErrorCategoryModelError, false, true
+		}
+		if _, ok := batchExplicitModelErrorCodes[structCodeLower]; ok {
+			return BatchErrorCategoryModelError, false, true
+		}
 	}
 
 	// 5c. Fail-closed structured non-model code gate: if the probe or upstream
@@ -535,7 +572,9 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	// to text matching (e.g. project_not_found, endpoint_not_found,
 	// unsupported_parameter, resource_not_found).
 	if codeLower != "" {
-		if _, isGeneric := batchGenericContainerErrorCodes[codeLower]; !isGeneric {
+		_, isGeneric := batchGenericContainerErrorCodes[codeLower]
+		_, isExplicitModel := batchExplicitModelErrorCodes[codeLower]
+		if !isGeneric && !isExplicitModel {
 			if batchNonModelAccountCodeHintPattern.MatchString(codeLower) {
 				return BatchErrorCategoryAccountError, true, false
 			}
@@ -543,7 +582,9 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		}
 	}
 	if structCodeLower != "" {
-		if _, isGeneric := batchGenericContainerErrorCodes[structCodeLower]; !isGeneric {
+		_, isGeneric := batchGenericContainerErrorCodes[structCodeLower]
+		_, isExplicitModel := batchExplicitModelErrorCodes[structCodeLower]
+		if !isGeneric && !isExplicitModel {
 			if batchNonModelAccountCodeHintPattern.MatchString(structCodeLower) {
 				return BatchErrorCategoryAccountError, true, false
 			}
@@ -554,7 +595,11 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	// Preserve original casing on evalMsgRaw so captured model IDs are matched
 	// case-sensitively (R6 P1-2) while English keywords remain case-insensitive.
 	evalMsgRaw := strings.TrimSpace(errMsg)
-	if structured.isJSON && strings.TrimSpace(structured.message) != "" {
+	if structured.multiItemArray {
+		// Multi-element error arrays only evaluate the isolated first element's
+		// message so later elements cannot bleed into primary classification.
+		evalMsgRaw = strings.TrimSpace(structured.message)
+	} else if structured.isJSON && strings.TrimSpace(structured.message) != "" {
 		evalMsgRaw = strings.TrimSpace(structured.message)
 	} else {
 		evalMsgRaw = strings.TrimSpace(batchHTTPMessagePrefixPattern.ReplaceAllString(evalMsgRaw, ""))
@@ -568,6 +613,13 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		if batchNonModelAccountCodeHintPattern.MatchString(evalMsgRaw) {
 			return BatchErrorCategoryAccountError, true, false
 		}
+		return BatchErrorCategoryUnknownError, false, false
+	}
+
+	// R7 P1: multi-element error arrays cannot be unambiguously attributed to
+	// the single tested model; keep non-model classification above and
+	// unconditionally deny removable_failure.
+	if structured.multiItemArray {
 		return BatchErrorCategoryUnknownError, false, false
 	}
 

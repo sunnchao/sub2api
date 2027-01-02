@@ -1802,14 +1802,15 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 	}
 
 	cases := []struct {
-		name          string
-		modelID       string
-		mapping       map[string]any
-		statusCode    int
-		contentType   string
-		body          string
-		wantRemovable bool
-		wantCategory  string
+		name             string
+		modelID          string
+		mapping          map[string]any
+		statusCode       int
+		contentType      string
+		body             string
+		wantRemovable    bool
+		wantCategory     string
+		wantAccountLevel bool
 	}{
 		{
 			name:          "generic JSON 404 Not Found is NOT removable",
@@ -2178,12 +2179,69 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 			wantRemovable: true,
 			wantCategory:  BatchErrorCategoryModelError,
 		},
+		// R7 P1: multi-element JSON error arrays must NEVER merge code/type/message
+		// across distinct elements or grant removable_failure, while preserving
+		// primary account_error attribution, cross-element param vetoes, and
+		// single-element Gemini error array compatibility.
+		{
+			name:             "R7 P1 403 multi-item array org error + second item model_not_found jev-b is account_error and NOT removable",
+			statusCode:       http.StatusForbidden,
+			contentType:      "application/json",
+			body:             `[{"message":"You do not have access to this organization"},{"code":"model_not_found","message":"Unsupported model jev-b"}]`,
+			wantRemovable:    false,
+			wantCategory:     BatchErrorCategoryAccountError,
+			wantAccountLevel: true,
+		},
+		{
+			name:             "R7 P1 400 multi-item array project error + second item model_not_found jev-b is account_error and NOT removable",
+			statusCode:       http.StatusBadRequest,
+			contentType:      "application/json",
+			body:             `[{"message":"The project does not exist"},{"code":"model_not_found","message":"Unsupported model jev-b"}]`,
+			wantRemovable:    false,
+			wantCategory:     BatchErrorCategoryAccountError,
+			wantAccountLevel: true,
+		},
+		{
+			name:          "R7 P1 404 multi-item array split not_found_error type + model: jev-a message is unknown_error and NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `[{"type":"not_found_error"},{"message":"model: jev-a"}]`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R7 P1 400 multi-item array model_not_found + second item field=messages is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `[{"code":"model_not_found","message":"Unsupported model jev-a"},{"field":"messages"}]`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R7 P1 400 multi-item array model_not_found + second item without param is STILL NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `[{"code":"model_not_found","message":"Unsupported model jev-a"},{"message":"another unrelated error"}]`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R7 P1 positive 404 single-element Gemini error array models/jev-a is not found IS removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `[{"error":{"code":404,"message":"models/jev-a is not found","status":"NOT_FOUND"}}]`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := runTypeSafe(t, tc.modelID, tc.mapping, tc.statusCode, tc.contentType, tc.body)
 			require.Equal(t, tc.wantCategory, ev["error_category"])
+			if tc.wantAccountLevel {
+				require.Equal(t, true, ev["account_level"])
+			}
 			if tc.wantRemovable {
 				require.Equal(t, true, ev["removable_failure"])
 				require.NotEqual(t, true, ev["account_level"])
