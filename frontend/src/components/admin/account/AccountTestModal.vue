@@ -906,6 +906,29 @@ watch(grokTestMode, () => {
   applyDefaultPromptForMode()
 })
 
+const selectDefaultModelIfNeeded = () => {
+  if (isGrokAccount.value) {
+    pickDefaultModelForMode()
+    return
+  }
+  if (availableModels.value.length === 0) {
+    selectedModelId.value = ''
+    return
+  }
+  if (
+    selectedModelId.value &&
+    availableModels.value.some((m) => m.id === selectedModelId.value)
+  ) {
+    return
+  }
+  if (props.account?.platform === 'gemini') {
+    selectedModelId.value = availableModels.value[0].id
+    return
+  }
+  const sonnetModel = availableModels.value.find((m) => m.id.includes('sonnet'))
+  selectedModelId.value = sonnetModel?.id || availableModels.value[0].id
+}
+
 const loadAvailableModels = async (expectedAccountId?: number) => {
   const targetAccount = props.account
   if (!targetAccount) return
@@ -927,16 +950,7 @@ const loadAvailableModels = async (expectedAccountId?: number) => {
       props.account.platform === 'gemini' || props.account.platform === 'antigravity'
         ? sortTestModels(models)
         : models
-    // Default selection by platform
-    if (availableModels.value.length > 0) {
-      if (props.account.platform === 'gemini') {
-        selectedModelId.value = availableModels.value[0].id
-      } else {
-        // Try to select Sonnet as default, otherwise use first model
-        const sonnetModel = availableModels.value.find((m) => m.id.includes('sonnet'))
-        selectedModelId.value = sonnetModel?.id || availableModels.value[0].id
-      }
-    }
+    selectDefaultModelIfNeeded()
   } catch (error) {
     if (
       reqSeq !== loadModelsSeq ||
@@ -1011,12 +1025,7 @@ const handleRemoveAccountModels = async (
         props.account.platform === 'gemini' || props.account.platform === 'antigravity'
           ? sortTestModels(res.available_models)
           : res.available_models
-      if (
-        selectedModelId.value &&
-        !availableModels.value.some((m) => m.id === selectedModelId.value)
-      ) {
-        selectedModelId.value = availableModels.value[0]?.id || ''
-      }
+      selectDefaultModelIfNeeded()
     } else {
       void loadAvailableModels(targetAccountId)
     }
@@ -1043,12 +1052,7 @@ const handleBatchModelsUpdated = (payload: {
       props.account.platform === 'gemini' || props.account.platform === 'antigravity'
         ? sortTestModels(payload.availableModels)
         : payload.availableModels
-    if (
-      selectedModelId.value &&
-      !availableModels.value.some((m) => m.id === selectedModelId.value)
-    ) {
-      selectedModelId.value = availableModels.value[0]?.id || ''
-    }
+    selectDefaultModelIfNeeded()
   }
   emit('models-updated', payload.accountId)
 }

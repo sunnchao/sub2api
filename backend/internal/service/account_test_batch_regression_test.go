@@ -1883,6 +1883,90 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 			wantRemovable: true,
 			wantCategory:  BatchErrorCategoryModelError,
 		},
+		// R4-1 counterexamples: structured non-model codes and non-model subjects
+		// mentioning the word "model" must NEVER set removable_failure=true.
+		{
+			name:          "R4-1 400 project_not_found mentioning model jev-a is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"project_not_found","message":"Cannot run model jev-a because the project does not exist"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "R4-1 404 endpoint_not_found Model endpoint not found is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"endpoint_not_found","message":"Model endpoint not found"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "R4-1 400 unsupported_parameter Unsupported model parameter is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"unsupported_parameter","message":"Unsupported model parameter: temperature"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R4-1 404 resource_not_found workspace not found mentioning model is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"resource_not_found","message":"The model jev-a is valid but the workspace was not found"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		// Pure text-fallback checks (no error.code) for the same 4 non-model messages
+		{
+			name:          "R4-1 text-only 400 project error mentioning model is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Cannot run model jev-a because the project does not exist"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "R4-1 text-only 404 Model endpoint not found is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Model endpoint not found"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "R4-1 text-only 400 Unsupported model parameter is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Unsupported model parameter: temperature"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R4-1 text-only 404 workspace not found mentioning model is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"The model jev-a is valid but the workspace was not found"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		// Compact direct model-subject positive controls without explicit model error code
+		{
+			name:          "R4-1 positive text-only 404 The model does not exist IS removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"The model 'jev-a' does not exist"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "R4-1 positive text-only 400 Unsupported model: jev-a IS removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Unsupported model: jev-a"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
 	}
 
 	for _, tc := range cases {
@@ -2238,6 +2322,155 @@ func TestBatchTestAccountConnections_FastPathsEmitAllEventsAndBatchComplete(t *t
 		require.Equal(t, 2, modelCompleteCount, "SSE output must contain all 2 failed model_complete events")
 		require.Equal(t, 1, batchCompleteCount, "SSE output must contain exactly 1 batch_complete event")
 	})
+}
+
+// R4-4 regression: Gemini read-only OAuth refresh must restore ALL discovered
+// metadata fields (project_id, tier_id) in persisted credentials to their exact
+// pre-refresh state (existing non-empty tier_id, empty-string tier_id, or absent
+// tier_id), while non-read-only refresh still persists discovered values.
+func TestBatchTestAccountConnections_GeminiReadOnlyRefreshPreservesOriginalTierIDState(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	type tierCase struct {
+		name           string
+		hasTierKey     bool
+		initialTierVal string
+		readOnly       bool
+		wantHasTierKey bool
+		wantTierVal    string
+		wantProjectID  string
+	}
+
+	cases := []tierCase{
+		{
+			name:           "read-only preserves existing gcp_enterprise tier_id when discovery returns gcp_standard",
+			hasTierKey:     true,
+			initialTierVal: GeminiTierGCPEnterprise,
+			readOnly:       true,
+			wantHasTierKey: true,
+			wantTierVal:    GeminiTierGCPEnterprise,
+			wantProjectID:  "",
+		},
+		{
+			name:           "read-only preserves explicit empty-string tier_id key",
+			hasTierKey:     true,
+			initialTierVal: "",
+			readOnly:       true,
+			wantHasTierKey: true,
+			wantTierVal:    "",
+			wantProjectID:  "",
+		},
+		{
+			name:           "read-only keeps absent tier_id key absent",
+			hasTierKey:     false,
+			readOnly:       true,
+			wantHasTierKey: false,
+			wantTierVal:    "",
+			wantProjectID:  "",
+		},
+		{
+			name:           "non-read-only control persists discovered project_id and tier_id",
+			hasTierKey:     true,
+			initialTierVal: GeminiTierGCPEnterprise,
+			readOnly:       false,
+			wantHasTierKey: true,
+			wantTierVal:    GeminiTierGCPStandard,
+			wantProjectID:  "discovered-r4-proj",
+		},
+	}
+
+	for idx, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			creds := map[string]any{
+				"access_token":           "expired-r4-tok",
+				"refresh_token":          "rt-r4-initial",
+				"oauth_type":             "code_assist",
+				"auto_detect_project_id": "true",
+				"expires_at":             time.Now().Add(-15 * time.Minute).Format(time.RFC3339),
+			}
+			if tc.hasTierKey {
+				creds["tier_id"] = tc.initialTierVal
+			}
+			accID := int64(690 + idx)
+			acc := &Account{
+				ID:          accID,
+				Platform:    PlatformGemini,
+				Type:        AccountTypeOAuth,
+				Status:      StatusActive,
+				Concurrency: 1,
+				Credentials: creds,
+			}
+			casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(acc)}
+			cache := newInMemoryCountingTokenCache(true)
+			oauthSvc := NewGeminiOAuthService(
+				nil,
+				&stubGeminiOAuthClientForR3{
+					resp: &geminicli.TokenResponse{
+						AccessToken:  "rotated-r4-tok",
+						RefreshToken: "rt-r4-rotated",
+						ExpiresIn:    3600,
+						TokenType:    "Bearer",
+					},
+				},
+				&stubGeminiCodeAssistClient{
+					projectID: "discovered-r4-proj",
+					tierID:    GeminiTierGCPStandard,
+				},
+				nil,
+				&config.Config{},
+			)
+			defer oauthSvc.Stop()
+
+			realRefresher := NewGeminiTokenRefresher(oauthSvc)
+			geminiTP := NewGeminiTokenProvider(casRepo, cache, oauthSvc)
+			geminiTP.SetRefreshAPI(NewOAuthRefreshAPI(casRepo, cache), realRefresher)
+
+			var seenURL, seenBody string
+			upstream := &funcHTTPUpstream{
+				handler: func(req *http.Request) (*http.Response, error) {
+					raw, _ := io.ReadAll(req.Body)
+					seenURL = req.URL.String()
+					seenBody = string(raw)
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+						Body:       io.NopCloser(strings.NewReader("data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n")),
+					}, nil
+				},
+			}
+
+			svc := &AccountTestService{
+				accountRepo:         casRepo,
+				geminiTokenProvider: geminiTP,
+				httpUpstream:        upstream,
+				cfg:                 &config.Config{},
+			}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/test/batch", nil)
+			summary, err := svc.BatchTestAccountConnections(c, accID, BatchTestAccountInput{
+				ModelIDs:           []string{"gemini-2.5-flash"},
+				Concurrency:        1,
+				MutateAccountState: !tc.readOnly,
+			})
+			require.NoError(t, err)
+			require.Equal(t, 1, summary.Succeeded)
+			require.Contains(t, seenURL, "cloudcode-pa.googleapis.com")
+			require.Contains(t, seenBody, `"project":"discovered-r4-proj"`)
+
+			stored, err := casRepo.GetByID(context.Background(), accID)
+			require.NoError(t, err)
+			require.Equal(t, "rotated-r4-tok", stored.GetCredential("access_token"))
+			require.Equal(t, "rt-r4-rotated", stored.GetCredential("refresh_token"))
+			require.Equal(t, tc.wantProjectID, stored.GetCredential("project_id"))
+
+			rawTier, hasTier := stored.Credentials["tier_id"]
+			require.Equal(t, tc.wantHasTierKey, hasTier)
+			if tc.wantHasTierKey {
+				require.Equal(t, tc.wantTierVal, rawTier)
+			}
+		})
+	}
 }
 
 var _ *tlsfingerprint.Profile

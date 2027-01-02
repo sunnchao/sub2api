@@ -248,11 +248,12 @@ func genericOAuthIdentityUnchanged(attempted, current *Account) bool {
 		current.GetCredential("client_secret") == attempted.GetCredential("client_secret")
 }
 
-// stripReadOnlyDiscoveredGeminiMetadata separates newly auto-discovered
-// project_id / tier_id / drive metadata from rotated OAuth tokens when a
-// Gemini refresh executes inside a read-only diagnostic test context. Only
-// essential rotated auth fields are persisted; discovered metadata remains
-// strictly on the returned in-memory snapshot.
+// stripReadOnlyDiscoveredGeminiMetadata restores all auto-discovered Gemini
+// metadata fields (project_id, tier_id, drive_*) in the persisted payload to
+// their exact pre-refresh state (preserving existing values, empty strings, or
+// absent keys) when a Gemini refresh runs inside a read-only diagnostic test
+// context. Discovered values are returned in overlay so the caller's in-memory
+// request snapshot still uses them for routing without mutating the DB row.
 func stripReadOnlyDiscoveredGeminiMetadata(
 	ctx context.Context,
 	attempted *Account,
@@ -269,32 +270,27 @@ func stripReadOnlyDiscoveredGeminiMetadata(
 		"drive_tier_updated_at",
 	}
 	for _, key := range discoveryKeys {
-		hadValue := strings.TrimSpace(attempted.GetCredential(key)) != ""
-		if !hadValue {
-			if _, ok := attempted.Credentials[key]; ok {
-				if val := attempted.Credentials[key]; val != nil {
-					if str, isStr := val.(string); !isStr || strings.TrimSpace(str) != "" {
-						hadValue = true
-					}
-				}
-			}
-		}
-		if hadValue {
+		origVal, origExists := attempted.Credentials[key]
+		rotVal, rotExists := rotated[key]
+		if origExists == rotExists && reflect.DeepEqual(origVal, rotVal) {
 			continue
 		}
-		newVal, exists := rotated[key]
-		if !exists || newVal == nil {
-			continue
-		}
-		if str, isStr := newVal.(string); isStr && strings.TrimSpace(str) == "" {
-			continue
-		}
-		if overlay == nil {
-			overlay = make(map[string]any)
+		if persistCreds == nil {
 			persistCreds = deepCopyAnyMap(rotated)
 		}
-		overlay[key] = deepCopyAnyValue(newVal)
-		delete(persistCreds, key)
+		if origExists {
+			persistCreds[key] = deepCopyAnyValue(origVal)
+		} else {
+			delete(persistCreds, key)
+		}
+		if rotExists && rotVal != nil {
+			if str, isStr := rotVal.(string); !isStr || strings.TrimSpace(str) != "" {
+				if overlay == nil {
+					overlay = make(map[string]any)
+				}
+				overlay[key] = deepCopyAnyValue(rotVal)
+			}
+		}
 	}
 	if persistCreds == nil {
 		return rotated, nil

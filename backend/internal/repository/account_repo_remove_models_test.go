@@ -288,21 +288,27 @@ func TestBackfillOAuthProjectIDIfMissing_PatchesOnlyProjectIDAndTierIDAtomically
 			t.Cleanup(func() { _ = client.Close() })
 			repo := newAccountRepositoryWithSQL(client, db, nil)
 
-			// 1. Rotated refresh_token / token_version -> 0 rows affected
-			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = CASE.*jsonb_set.*\{project_id\}.*WHERE a\.id = \$1.*AND a\.platform = \$2.*AND a\.type = \$3.*project_id.*refresh_token.*_token_version.*access_token.*INSERT INTO scheduler_outbox`).
-				WithArgs(int64(66), platform, service.AccountTypeOAuth, "rt-initial", int64(1), "proj-1", "gcp_standard", "at-old", service.SchedulerOutboxEventAccountChanged).
+			// 1. Rotated refresh_token / millisecond _token_version -> 0 rows affected
+			// Explicitly assert $5::bigint = 0 and $5::bigint casts so PostgreSQL
+			// PREPARE infers bigint rather than integer for UnixMilli() values.
+			const (
+				initialMillis int64 = 1730000000000
+				currentMillis int64 = 1730000001234
+			)
+			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = CASE.*jsonb_set.*\{project_id\}.*WHERE a\.id = \$1.*AND a\.platform = \$2.*AND a\.type = \$3.*project_id.*refresh_token.*\$5::bigint = 0.*::bigint = \$5::bigint.*\$8::text = ''.*access_token.*INSERT INTO scheduler_outbox`).
+				WithArgs(int64(66), platform, service.AccountTypeOAuth, "rt-initial", initialMillis, "proj-1", "gcp_standard", "at-old", service.SchedulerOutboxEventAccountChanged).
 				WillReturnResult(sqlmock.NewResult(0, 0))
 
-			applied, err := repo.BackfillOAuthProjectIDIfMissing(context.Background(), 66, platform, "at-old", "rt-initial", 1, "proj-1", "gcp_standard")
+			applied, err := repo.BackfillOAuthProjectIDIfMissing(context.Background(), 66, platform, "at-old", "rt-initial", initialMillis, "proj-1", "gcp_standard")
 			require.NoError(t, err)
 			require.False(t, applied)
 
-			// 2. Unchanged identity & empty project_id -> 1 row affected + outbox
-			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = CASE.*jsonb_set.*\{project_id\}.*INSERT INTO scheduler_outbox`).
-				WithArgs(int64(66), platform, service.AccountTypeOAuth, "rt-current", int64(2), "proj-1", "", "at-live", service.SchedulerOutboxEventAccountChanged).
+			// 2. Unchanged identity with millisecond _token_version & empty project_id -> 1 row affected + outbox
+			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = CASE.*jsonb_set.*\{project_id\}.*\$5::bigint = 0.*::bigint = \$5::bigint.*INSERT INTO scheduler_outbox`).
+				WithArgs(int64(66), platform, service.AccountTypeOAuth, "rt-current", currentMillis, "proj-1", "", "at-live", service.SchedulerOutboxEventAccountChanged).
 				WillReturnResult(sqlmock.NewResult(0, 1))
 
-			applied, err = repo.BackfillOAuthProjectIDIfMissing(context.Background(), 66, platform, "at-live", "rt-current", 2, "proj-1", "")
+			applied, err = repo.BackfillOAuthProjectIDIfMissing(context.Background(), 66, platform, "at-live", "rt-current", currentMillis, "proj-1", "")
 			require.NoError(t, err)
 			require.True(t, applied)
 			require.NoError(t, mock.ExpectationsWereMet())

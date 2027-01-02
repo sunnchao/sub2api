@@ -1869,12 +1869,12 @@ func (r *accountRepository) BackfillOAuthProjectIDIfMissing(
 			AND COALESCE(BTRIM(a.credentials->>'project_id'), '') = ''
 			AND COALESCE(a.credentials->>'refresh_token', '') = $4
 			AND (
-				$5 = 0
-				OR COALESCE(NULLIF(a.credentials->>'_token_version', ''), '0')::bigint = $5
+				$5::bigint = 0
+				OR COALESCE(NULLIF(a.credentials->>'_token_version', ''), '0')::bigint = $5::bigint
 			)
 			AND (
-				$8 = ''
-				OR COALESCE(a.credentials->>'access_token', '') = $8
+				$8::text = ''
+				OR COALESCE(a.credentials->>'access_token', '') = $8::text
 			)
 		RETURNING a.id
 		)

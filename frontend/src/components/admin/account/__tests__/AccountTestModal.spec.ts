@@ -1391,11 +1391,102 @@ describe('AccountTestModal', () => {
     ])
     await flushPromises()
 
+    // R4-5: before switching to batch tab, single-model mode must automatically
+    // select a valid default model (keep-m) and enable the Start Test button!
+    expect((wrapper.vm as any).selectedModelId).toBe('keep-m')
+    const singleStartBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.startTest'))!
+    expect(singleStartBtn.attributes('disabled')).toBeUndefined()
+
     // Switch to batch tab and verify stale catalog did NOT overwrite [keep-m]
     await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('keep-m')
     expect(wrapper.text()).not.toContain('bad-m')
+    wrapper.unmount()
+  })
+
+  it('R4-3: 同为 error 的冲突重复终态锁定 unverified 且非白名单 error_code（如 invalid_api_key）不可移除', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'model-a', display_name: 'Model A' },
+      { id: 'model-b', display_name: 'Model B' },
+      { id: 'model-c', display_name: 'Model C' },
+      { id: 'model-keep', display_name: 'Keep' }
+    ])
+
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":3,"concurrency":2,"models":["model-a","model-b","model-c"]}\n',
+        // 1) Same-status conflicting errors: auth_error/removable=false followed by model_error/removable=true
+        'data: {"type":"model_complete","model_id":"model-a","index":0,"status":"error","success":false,"error":"unauthorized","error_category":"auth_error","account_level":true,"removable_failure":false,"latency_ms":10}\n',
+        'data: {"type":"model_complete","model_id":"model-a","index":0,"status":"error","success":false,"error":"model not found","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":15}\n',
+        // 2) model_error + removable_failure=true but with non-whitelisted error_code=invalid_api_key
+        'data: {"type":"model_complete","model_id":"model-b","index":1,"status":"error","success":false,"error":"invalid key","error_code":"invalid_api_key","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":10}\n',
+        // 3) Duplicate identical valid removable model_error (model_not_found) stays idempotent
+        'data: {"type":"model_complete","model_id":"model-c","index":2,"status":"error","success":false,"error":"404 model_not_found","error_code":"model_not_found","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":12}\n',
+        'data: {"type":"model_complete","model_id":"model-c","index":2,"status":"error","success":false,"error":"404 model_not_found","error_code":"model_not_found","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":12}\n',
+        'data: {"type":"batch_complete","total":3,"succeeded":0,"failed":3,"skipped":0,"canceled":0,"duration_ms":25}\n'
+      ])
+    ) as any
+
+    removeAccountModelsMock.mockResolvedValueOnce({
+      removed_models: ['model-c'],
+      remaining_count: 3,
+      skipped_models: [],
+      explicit_source: 'model_mapping',
+      explicit_models: ['model-a', 'model-b', 'model-keep'],
+      explicit_total_count: 3,
+      available_models: [
+        { id: 'model-a', display_name: 'Model A' },
+        { id: 'model-b', display_name: 'Model B' },
+        { id: 'model-keep', display_name: 'Keep' }
+      ]
+    })
+
+    const wrapper = mountModal({
+      id: 603,
+      name: 'R4-3 Strict Fingerprint Account',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'model-a': 'model-a',
+          'model-b': 'model-b',
+          'model-c': 'model-c',
+          'model-keep': 'model-keep'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    for (let i = 0; i < 3; i++) {
+      await checkboxes[i].setValue(true)
+    }
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const rows = wrapper.findAll('tbody tr')
+    // model-a had conflicting same-status error events -> downgraded & locked unverified
+    expect(rows[0].text()).toContain('admin.accounts.batchTest.statusUnverified')
+
+    // Only model-c (whitelisted model_not_found + idempotent duplicate) may be removed;
+    // model-a (conflict) and model-b (invalid_api_key) are strictly excluded!
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=1')
+    expect(removeBtn.attributes('disabled')).toBeUndefined()
+
+    await removeBtn.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!.trigger('click')
+    await flushPromises()
+
+    expect(removeAccountModelsMock).toHaveBeenCalledTimes(1)
+    expect(removeAccountModelsMock).toHaveBeenCalledWith(603, ['model-c'])
     wrapper.unmount()
   })
 })

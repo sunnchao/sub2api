@@ -684,26 +684,45 @@ const ACCOUNT_LEVEL_ERROR_CODES = new Set([
   'internal_panic'
 ])
 const ACCOUNT_LEVEL_ERROR_CATEGORIES = new Set(['auth_error', 'quota_error', 'account_error'])
-const NON_REMOVABLE_ERROR_CODES = new Set([
-  'timeout',
-  'canceled',
-  'auth_error',
-  'quota_error',
-  'upstream_server_error',
-  'transport_error',
-  'account_error',
-  'unknown_error',
-  'account_credential_error',
-  'agent_identity_task_missing',
-  'agent_identity_task_invalid',
-  'internal_panic',
+
+// Explicit whitelist of backend-recognized model error codes allowed when
+// event.error_code is non-empty (R4-3). Any other non-empty code (such as
+// invalid_api_key, timeout, project_not_found, endpoint_not_found, etc.) is
+// fail-closed and cannot authorize model removal.
+const REMOVABLE_MODEL_ERROR_CODES = new Set([
+  'model_not_found',
+  'invalid_model',
   'unsupported_model',
-  'unsupported_wildcard_model',
-  'invalid_event',
-  'stream_interrupted',
-  'incomplete_results',
-  'request_failed'
+  'model_not_supported',
+  'unknown_model',
+  'model_not_available',
+  'model_unavailable',
+  'model_decommissioned',
+  'model_deprecated',
+  'model_retired',
+  'deployment_not_found',
+  'deploymentnotfound',
+  'engine_not_found',
+  'model_access_denied',
+  'model_not_allowed',
+  'model_not_permitted',
+  'model_error',
+  'not_found_error'
 ])
+
+const isAllowedRemovableModelErrorCode = (errorCode: string): boolean => {
+  const normalized = errorCode.trim().toLowerCase()
+  return normalized === '' || REMOVABLE_MODEL_ERROR_CODES.has(normalized)
+}
+
+interface TerminalModelFingerprint {
+  status: BatchRowStatus
+  errorCategory: string
+  accountLevel: boolean
+  errorCode: string
+  removableFailure: boolean
+  lockedUnverified: boolean
+}
 
 type BatchRowStatus = 'pending' | 'running' | 'success' | 'error' | 'skipped' | 'canceled' | 'unverified'
 type StatusFilterKey = 'all' | 'success' | 'error' | 'skipped' | 'canceled' | 'unverified'
@@ -1128,8 +1147,8 @@ const failedModelIds = computed(() =>
 )
 
 // Strictly allow removing only backend-authorized model-level failures that
-// carry error_category === 'model_error', non-account-level flags, no
-// contradictory non-model error_code, and belong to the account's valid
+// carry error_category === 'model_error', non-account-level flags, an empty or
+// explicitly whitelisted model error_code, and belong to the account's valid
 // explicit removable model configuration.
 const removableFailedModelIds = computed(() => {
   if (explicitAccountInfo.value.hasMalformedConfig) {
@@ -1142,7 +1161,7 @@ const removableFailedModelIds = computed(() => {
         row.serverConfirmedFailure &&
         row.removableFailure &&
         row.errorCategory === 'model_error' &&
-        !NON_REMOVABLE_ERROR_CODES.has(row.errorCode.toLowerCase()) &&
+        isAllowedRemovableModelErrorCode(row.errorCode) &&
         !row.accountLevelError &&
         explicitRemovableSet.value.has(row.modelId)
     )
@@ -1330,7 +1349,7 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
 
   const targetModelSet = new Set(uniqueModels)
   const rowMap = new Map(results.value.map((r) => [r.modelId, r]))
-  const terminalStatesByModel = new Map<string, BatchRowStatus>()
+  const terminalStatesByModel = new Map<string, TerminalModelFingerprint>()
   const startedAt = Date.now()
   const runSeq = ++activeRunSeq
   const localController = new AbortController()
@@ -1418,7 +1437,7 @@ const handleBatchEvent = (
   event: BatchTestSSEEvent,
   rowMap: Map<string, BatchResultRow>,
   targetModelSet: Set<string>,
-  terminalStatesByModel: Map<string, BatchRowStatus>
+  terminalStatesByModel: Map<string, TerminalModelFingerprint>
 ) => {
   switch (event.type) {
     case 'batch_start':
@@ -1461,57 +1480,88 @@ const handleBatchEvent = (
 
       if (!statusConsistent) {
         markRowInvalidEvent(row, event)
-        terminalStatesByModel.set(event.model_id, 'unverified')
+        terminalStatesByModel.set(event.model_id, {
+          status: 'unverified',
+          errorCategory: '',
+          accountLevel: false,
+          errorCode: 'invalid_event',
+          removableFailure: false,
+          lockedUnverified: true
+        })
         return
       }
 
-      const previousTerminal = terminalStatesByModel.get(event.model_id)
-      if (previousTerminal !== undefined) {
-        // Any conflicting duplicate terminal event in the same run (e.g. success
-        // followed by removable error, or already marked unverified) immediately
-        // downgrades the row to unverified and revokes removable eligibility.
-        if (previousTerminal === 'unverified' || previousTerminal !== rawStatus) {
-          markRowInvalidEvent(row)
-          terminalStatesByModel.set(event.model_id, 'unverified')
-          return
-        }
-      }
-
+      const nextStatus = rawStatus as BatchRowStatus
       const rawCategory =
         typeof event.error_category === 'string' ? event.error_category.trim() : ''
       const rawErrorCode =
         typeof event.error_code === 'string' ? event.error_code.trim() : ''
-      const hasContradictoryCode =
-        rawErrorCode !== '' && NON_REMOVABLE_ERROR_CODES.has(rawErrorCode.toLowerCase())
+      const nextAccountLevel =
+        event.account_level === true ||
+        ACCOUNT_LEVEL_ERROR_CODES.has(rawErrorCode) ||
+        ACCOUNT_LEVEL_ERROR_CATEGORIES.has(rawCategory)
       const hasStrictModelCategory = rawCategory === 'model_error'
       const isExplicitlyNonAccountLevel =
         event.account_level === undefined || event.account_level === false
+      const nextRemovable =
+        nextStatus === 'error' &&
+        event.success === false &&
+        event.removable_failure === true &&
+        hasStrictModelCategory &&
+        isExplicitlyNonAccountLevel &&
+        !nextAccountLevel &&
+        isAllowedRemovableModelErrorCode(rawErrorCode)
 
-      row.status = rawStatus as BatchRowStatus
+      const previousTerminal = terminalStatesByModel.get(event.model_id)
+      if (previousTerminal !== undefined) {
+        if (previousTerminal.lockedUnverified) {
+          markRowInvalidEvent(row)
+          return
+        }
+        const sameSemantics =
+          previousTerminal.status === nextStatus &&
+          previousTerminal.errorCategory === rawCategory &&
+          previousTerminal.accountLevel === nextAccountLevel &&
+          previousTerminal.errorCode === rawErrorCode &&
+          previousTerminal.removableFailure === nextRemovable
+        if (sameSemantics) {
+          return
+        }
+        // Any conflicting duplicate terminal event in the same run (including
+        // same-status error events with conflicting category, account_level,
+        // error_code, or removable_failure) locks the row as unverified and
+        // permanently revokes removable eligibility for this run.
+        markRowInvalidEvent(row)
+        terminalStatesByModel.set(event.model_id, {
+          status: 'unverified',
+          errorCategory: '',
+          accountLevel: false,
+          errorCode: 'invalid_event',
+          removableFailure: false,
+          lockedUnverified: true
+        })
+        return
+      }
+
+      row.status = nextStatus
       row.ttftMs = typeof event.ttft_ms === 'number' ? event.ttft_ms : null
       row.latencyMs = typeof event.latency_ms === 'number' ? event.latency_ms : null
       row.textPreview = event.text_preview || ''
       row.error = event.error || ''
       row.errorCode = rawErrorCode
       row.errorCategory = rawCategory
-      row.accountLevelError =
-        event.account_level === true ||
-        ACCOUNT_LEVEL_ERROR_CODES.has(rawErrorCode) ||
-        ACCOUNT_LEVEL_ERROR_CATEGORIES.has(rawCategory)
+      row.accountLevelError = nextAccountLevel
       row.serverConfirmedFailure = row.status === 'error' && !row.accountLevelError
-      row.removableFailure =
-        row.status === 'error' &&
-        event.success === false &&
-        event.removable_failure === true &&
-        hasStrictModelCategory &&
-        isExplicitlyNonAccountLevel &&
-        !row.accountLevelError &&
-        !hasContradictoryCode
+      row.removableFailure = nextRemovable
 
-      if (previousTerminal === 'error' && !row.removableFailure) {
-        row.removableFailure = false
-      }
-      terminalStatesByModel.set(event.model_id, row.status)
+      terminalStatesByModel.set(event.model_id, {
+        status: nextStatus,
+        errorCategory: rawCategory,
+        accountLevel: nextAccountLevel,
+        errorCode: rawErrorCode,
+        removableFailure: nextRemovable,
+        lockedUnverified: false
+      })
       break
     }
 

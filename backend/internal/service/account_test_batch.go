@@ -54,16 +54,14 @@ const (
 var (
 	batchHTTPStatusPattern = regexp.MustCompile(`(?i)(?:api\s+returned|api\s*返回|endpoint\s+returned|upstream\s+returned|returned\s+status|http)\s+(\d{3})\b|\((\d{3})\)`)
 
-	// Strict model-subject rejection patterns (P0-3): require model/deployment/engine
-	// to be the direct subject or object of the rejection rather than generic
-	// "Not Found", "project does not exist", or "organization access" messages.
+	// Strict model-subject rejection patterns (R4-1): require model/deployment/engine
+	// (+ optional single identifier) to be the direct subject or object of a compact
+	// rejection predicate. Never match cross-clause verbs or "Unsupported model parameter".
 	batchModelSubjectRejectionPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\b(?:the\s+)?(?:model|deployment|engine)\b[^.!?\n]{0,120}\b(?:does not exist|not found|is not found|was not found|cannot be found|could not be found|is not supported|not supported|unsupported|is not available|not available|unavailable|is invalid|not valid|invalid|not permitted|not allowed|not enabled|not authorized|has been deprecated|is deprecated|has been retired|decommissioned|not in whitelist)\b`),
-		regexp.MustCompile(`(?i)\b(?:unknown|invalid|unsupported|unrecognized|no such|deprecated|retired|decommissioned)\s+(?:model|deployment|engine)\b`),
-		regexp.MustCompile(`(?i)\b(?:model|deployment|engine)\s+(?:not found|not supported|not available|not permitted|not allowed|id is invalid|name is invalid)\b`),
-		regexp.MustCompile(`(?i)\b(?:do not have access to|does not have access to|not authorized to use|no access to|permission denied for|no available channel for)\s+(?:the\s+)?(?:model|deployment|engine)\b`),
-		regexp.MustCompile(`(?i)\bmodels/[a-z0-9._:/-]+\s+is\s+not\s+found\b`),
-		regexp.MustCompile(`(?i)\bmodel\s+[^\s,;]+\s+not\s+in\s+whitelist\b`),
+		regexp.MustCompile(`(?i)\b(?:the\s+)?(?:model|deployment|engine)(?:\s+['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)?\s+(?:does not exist|is not found|was not found|cannot be found|could not be found|not found|is not supported|not supported|is unsupported|is not available|not available|is unavailable|is invalid|is not valid|is not permitted|not permitted|is not allowed|not allowed|is not enabled|is not authorized|has been deprecated|is deprecated|has been retired|is retired|has been decommissioned|is decommissioned|not in whitelist)\b`),
+		regexp.MustCompile(`(?i)\b(?:unknown|invalid|unsupported|unrecognized|no such|deprecated|retired|decommissioned)\s+(?:model|deployment|engine)(?:\s*[:=]\s*['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?|\s+['"\x60][a-z0-9._:/@-]{1,128}['"\x60]|\s*(?:$|[.!?,;]))`),
+		regexp.MustCompile(`(?i)\b(?:do not have access to|does not have access to|not authorized to use|no access to|permission denied for|no available channel for)\s+(?:the\s+)?(?:model|deployment|engine)(?:\s+['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)?(?:\s*(?:$|[.!?,;]))`),
+		regexp.MustCompile(`(?i)\bmodels/[a-z0-9._:/@-]+\s+is\s+not\s+found\b`),
 		regexp.MustCompile(`(?i)\bunsupported\s+bedrock\s+model\b`),
 		regexp.MustCompile(`(?i)\bnot\s+supported\s+on\s+opencode\b`),
 	}
@@ -87,7 +85,28 @@ var (
 		"model_not_permitted":  {},
 	}
 
-	batchNonModelSubjectRejectionPattern = regexp.MustCompile(`(?i)\b(?:project|organization|org|workspace|tenant|account|subscription|billing|route|endpoint|path|url|api[\s_-]?key|token|user|consumer)\b[^.!?\n]{0,80}\b(?:does not exist|not found|is not found|invalid|unauthorized|forbidden|disabled|suspended|deleted)\b|\b(?:do not have access to|does not have access to|no access to|not authorized to access)\s+(?:this\s+|the\s+)?(?:project|organization|org|workspace|tenant|account|route|endpoint|resource)\b`)
+	// Known generic HTTP/protocol container error codes that require inspecting
+	// the message body to determine whether a model itself was rejected. Any
+	// other specific non-empty structured error code (e.g. project_not_found,
+	// endpoint_not_found, unsupported_parameter, resource_not_found) is
+	// fail-closed and NEVER allowed to fall through to text regexes.
+	batchGenericContainerErrorCodes = map[string]struct{}{
+		"invalid_request_error": {},
+		"not_found_error":       {},
+		"not_found":             {},
+		"invalid_argument":      {},
+		"permission_denied":     {},
+		"bad_request":           {},
+		"forbidden":             {},
+		"unprocessable_entity":  {},
+		"failed_precondition":   {},
+	}
+
+	// Non-model subject/parameter/route/account nouns that unconditionally block
+	// text-fallback removable classification (evaluated BEFORE positive patterns).
+	batchNonModelBlockerWordPattern = regexp.MustCompile(`(?i)\b(?:project|organization|org|workspace|tenant|account|subscription|billing|endpoint|parameter|parameters|param|params|route|path|url|uri|quota|rate[\s_-]?limit|api[\s_-]?key|token|credential|credentials|cookie|session|header|headers|consumer)\b`)
+
+	batchNonModelAccountCodeHintPattern = regexp.MustCompile(`(?i)(?:project|org|organization|workspace|tenant|account|endpoint|route|resource|billing|subscription|auth|credential|permission|key|token)`)
 )
 
 type structuredUpstreamError struct {
@@ -384,27 +403,55 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		return BatchErrorCategoryModelError, false, true
 	}
 
+	// 5b. Fail-closed structured non-model code gate: if the probe or upstream
+	// returned a specific business error code (not in the explicit model-code
+	// whitelist and not a generic protocol container code), NEVER fall through
+	// to text matching (e.g. project_not_found, endpoint_not_found,
+	// unsupported_parameter, resource_not_found).
+	if codeLower != "" {
+		if _, isGeneric := batchGenericContainerErrorCodes[codeLower]; !isGeneric {
+			if batchNonModelAccountCodeHintPattern.MatchString(codeLower) {
+				return BatchErrorCategoryAccountError, true, false
+			}
+			return BatchErrorCategoryUnknownError, false, false
+		}
+	}
+	if structCodeLower != "" {
+		if _, isGeneric := batchGenericContainerErrorCodes[structCodeLower]; !isGeneric {
+			if batchNonModelAccountCodeHintPattern.MatchString(structCodeLower) {
+				return BatchErrorCategoryAccountError, true, false
+			}
+			return BatchErrorCategoryUnknownError, false, false
+		}
+	}
+
 	evalMsg := msgLower
 	if structured.isJSON && structMsgLower != "" {
 		evalMsg = structMsgLower
 	}
 
-	// 5b. Anthropic structured 404: {"type":"error","error":{"type":"not_found_error","message":"model: <id>"}}
+	// 5c. Anthropic structured 404: {"type":"error","error":{"type":"not_found_error","message":"model: <id>"}}
 	if httpStatus == http.StatusNotFound &&
 		structTypeLower == "not_found_error" &&
 		strings.HasPrefix(strings.TrimSpace(evalMsg), "model:") {
 		return BatchErrorCategoryModelError, false, true
 	}
 
-	// 5c. Reject non-model subject errors (project/organization/workspace/account/route/etc.)
-	// unless a direct model-subject rejection pattern matches.
+	// 5d. Non-model subject/parameter/route blocker evaluated BEFORE any text
+	// fallback so messages mentioning project, organization, workspace, endpoint,
+	// parameter, route, etc. can never be misclassified as removable model errors.
+	if batchNonModelBlockerWordPattern.MatchString(evalMsg) {
+		if batchNonModelAccountCodeHintPattern.MatchString(evalMsg) {
+			return BatchErrorCategoryAccountError, true, false
+		}
+		return BatchErrorCategoryUnknownError, false, false
+	}
+
+	// 5e. Tightened direct model-subject rejection text fallback.
 	for _, pat := range batchModelSubjectRejectionPatterns {
 		if pat.MatchString(evalMsg) {
 			return BatchErrorCategoryModelError, false, true
 		}
-	}
-	if batchNonModelSubjectRejectionPattern.MatchString(evalMsg) {
-		return BatchErrorCategoryAccountError, true, false
 	}
 
 	return BatchErrorCategoryUnknownError, false, false
