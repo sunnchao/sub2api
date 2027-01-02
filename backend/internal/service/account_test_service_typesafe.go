@@ -21,7 +21,7 @@ const (
 // System One request. TypeSafe accounts never speak the Claude protocol, so
 // they must not fall through to testClaudeAccountConnection (which would send
 // the key to /v1/messages and could misclassify the account).
-func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, account *Account, prompt string) error {
+func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
 	ctx := c.Request.Context()
 	if account.Type != AccountTypeAPIKey {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Unsupported account type: %s", account.Type))
@@ -39,7 +39,8 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 	if state == "" {
 		state = typeSafeTestDefaultState
 	}
-	model := firstNonEmpty(account.GetMappedModel(typesafe.JevLatestModel), typesafe.JevLatestModel)
+	requestedModel := strings.TrimSpace(modelID)
+	model := resolveTypeSafeTestModel(account, requestedModel)
 	payload, err := json.Marshal(map[string]any{
 		"model": model,
 		"state": state,
@@ -80,7 +81,7 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, truncateString(string(body), typeSafeTestMaxPreviewBytes))
 		// 401/403 表示 API Key 无效或被上游拒绝，标记为 error 状态。
-		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && s.accountRepo != nil {
+		if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && s.accountRepo != nil && !isAccountTestReadOnly(ctx) {
 			_ = s.accountRepo.SetError(ctx, account.ID, errMsg)
 		}
 		return s.sendErrorAndEnd(c, errMsg)
@@ -93,4 +94,26 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 	s.sendEvent(c, TestEvent{Type: "content", Text: truncateString(string(decoded.Body), typeSafeTestMaxPreviewBytes)})
 	s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 	return nil
+}
+
+// resolveTypeSafeTestModel picks the outbound System One model for connection
+// testing: when the caller selects a model present in the account's explicit
+// model_mapping or extra.allowed_models, that model (or its mapped target) is
+// probed; otherwise unrelated fallback IDs (such as a generic Claude default)
+// fall back to jev-latest (or its mapping) to preserve legacy compatibility.
+func resolveTypeSafeTestModel(account *Account, requestedModel string) string {
+	if account != nil && requestedModel != "" {
+		if mapped, matched := account.ResolveMappedModel(requestedModel); matched && strings.TrimSpace(mapped) != "" {
+			return strings.TrimSpace(mapped)
+		}
+		for _, allowed := range account.GetConfiguredAllowedModels() {
+			if allowed == requestedModel {
+				return requestedModel
+			}
+		}
+	}
+	if account != nil {
+		return firstNonEmpty(account.GetMappedModel(typesafe.JevLatestModel), typesafe.JevLatestModel)
+	}
+	return typesafe.JevLatestModel
 }

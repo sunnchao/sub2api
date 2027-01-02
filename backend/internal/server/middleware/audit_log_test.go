@@ -224,3 +224,55 @@ func TestAuditRecordsEveryMCPOAuthReadWithGrant(t *testing.T) {
 	require.Equal(t, "grant-1", logs[0].Extra["mcp_grant_id"])
 	require.Equal(t, "admin_list_users", logs[0].Extra["mcp_tool"])
 }
+
+func TestAccountBatchTestAndRemoveModelsAuditOverrides(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repository := &auditCaptureRepository{}
+	auditService := service.NewAuditLogService(repository, nil)
+	auditService.Start()
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(ContextKeyUser), AuthSubject{UserID: 77})
+		c.Set(string(ContextKeyUserRole), service.RoleAdmin)
+		c.Next()
+	})
+	router.Use(gin.HandlerFunc(NewAuditLogMiddleware(auditService)))
+	router.POST("/api/v1/admin/accounts/:id/test/batch", func(c *gin.Context) {
+		SetAuditExtra(c, map[string]any{"requested_count": 3, "matched_count": 2})
+		c.Status(http.StatusOK)
+	})
+	router.POST("/api/v1/admin/accounts/:id/models/remove", func(c *gin.Context) {
+		SetAuditExtra(c, map[string]any{"requested_count": 1, "matched_count": 1})
+		c.JSON(http.StatusOK, gin.H{"code": 0})
+	})
+
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/v1/admin/accounts/42/test/batch", `{"model_ids":["a","b","c"]}`},
+		{"/api/v1/admin/accounts/42/models/remove", `{"model_ids":["a"]}`},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+	}
+	auditService.Stop()
+
+	repository.mu.Lock()
+	logs := append([]*service.AuditLog(nil), repository.logs...)
+	repository.mu.Unlock()
+	require.Len(t, logs, 2)
+
+	byAction := make(map[string]*service.AuditLog, len(logs))
+	for _, entry := range logs {
+		byAction[entry.Action] = entry
+	}
+	require.Contains(t, byAction, "admin.accounts.test.batch")
+	require.Equal(t, 3, byAction["admin.accounts.test.batch"].Extra["requested_count"])
+	require.Contains(t, byAction, "admin.accounts.models.remove")
+	require.Equal(t, 1, byAction["admin.accounts.models.remove"].Extra["matched_count"])
+}

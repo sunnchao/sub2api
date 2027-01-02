@@ -3,7 +3,10 @@
  * Handles AI platform account management for administrators
  */
 
-import { apiClient } from '../client'
+import { apiClient, buildApiUrl } from '../client'
+import { ADMIN_UI_REQUEST_HEADER } from '../adminUIRequest'
+import { refreshAuthTokens } from '../tokenRefresh'
+import { getLocale } from '@/i18n'
 import { normalizeAccountModelFilter } from '@/utils/accountModelFilter'
 import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
 import type {
@@ -309,7 +312,7 @@ export async function toggleStatus(id: number, status: 'active' | 'inactive'): P
 }
 
 /**
- * Test account connectivity
+ * Test account connectivity (legacy JSON wrapper retained for compatibility)
  * @param id - Account ID
  * @returns Test result
  */
@@ -323,6 +326,265 @@ export async function testAccount(id: number): Promise<{
     message: string
     latency_ms?: number
   }>(`/admin/accounts/${id}/test`)
+  return data
+}
+
+export interface AccountTestRequest {
+  model_id: string
+  prompt?: string
+  mode?: string
+  image_data_url?: string
+  audio_data_url?: string
+}
+
+export interface AccountTestSSEEvent {
+  type: string
+  text?: string
+  model?: string
+  status?: string
+  code?: string
+  success?: boolean
+  error?: string
+  image_url?: string
+  audio_url?: string
+  video_url?: string
+  mime_type?: string
+  ttft_ms?: number
+  latency_ms?: number
+}
+
+export interface BatchTestAccountRequest {
+  model_ids: string[]
+  concurrency?: number
+  timeout_seconds?: number
+  mode?: string
+  prompt?: string
+  mutate_account_state?: boolean
+}
+
+export interface BatchTestSSEEvent {
+  type: 'batch_start' | 'model_start' | 'model_complete' | 'batch_complete' | string
+  total?: number
+  concurrency?: number
+  models?: string[]
+  model_id?: string
+  resolved_model?: string
+  index?: number
+  status?: 'success' | 'error' | 'skipped' | 'canceled'
+  success?: boolean
+  error?: string
+  error_code?: string
+  text_preview?: string
+  ttft_ms?: number
+  latency_ms?: number
+  succeeded?: number
+  failed?: number
+  skipped?: number
+  canceled?: number
+  duration_ms?: number
+}
+
+export interface SkippedRemovedModel {
+  model_id: string
+  reason: string
+}
+
+export interface RemoveAccountModelsResult {
+  removed_models: string[]
+  remaining_count: number
+  skipped_models: SkippedRemovedModel[]
+  explicit_source: 'model_mapping' | 'allowed_models' | string
+  explicit_models: string[]
+  explicit_total_count: number
+  available_models?: ClaudeModel[]
+}
+
+export class AdminStreamHttpError extends Error {
+  status: number
+  reason?: string
+
+  constructor(message: string, status: number, reason?: string) {
+    super(message)
+    this.name = 'AdminStreamHttpError'
+    this.status = status
+    this.reason = reason
+  }
+}
+
+function parseSSEDataLine<TEvent>(rawLine: string): TEvent | null {
+  const line = rawLine.replace(/\r$/, '')
+  if (!line || line.startsWith(':')) return null
+  if (!line.startsWith('data:')) return null
+  const jsonStr = line.slice(5).trim()
+  if (!jsonStr || jsonStr === '[DONE]') return null
+  return JSON.parse(jsonStr) as TEvent
+}
+
+async function parseErrorResponse(response: Response): Promise<AdminStreamHttpError> {
+  let message = `HTTP error! status: ${response.status}`
+  let reason: string | undefined
+  try {
+    const text = await response.text()
+    if (text) {
+      const parsed = JSON.parse(text) as { message?: string; reason?: string; error?: string }
+      if (parsed.message) message = parsed.message
+      else if (parsed.error) message = parsed.error
+      if (parsed.reason) reason = parsed.reason
+    }
+  } catch {
+    // Keep fallback HTTP status error message.
+  }
+  return new AdminStreamHttpError(message, response.status, reason)
+}
+
+function safeGetStorageItem(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null
+  } catch {
+    return null
+  }
+}
+
+function safeGetLocale(): string {
+  try {
+    return getLocale()
+  } catch {
+    return 'en'
+  }
+}
+
+/**
+ * Shared authenticated POST SSE helper for admin streaming endpoints.
+ * Handles Bearer auth, X-Admin-UI-Request, Accept-Language, credentials,
+ * single 401 refresh retry, both "data: " and "data:" prefixes, keepalive
+ * comments, and final EOF buffer flush.
+ */
+export async function streamAdminPostSSE<TEvent>(
+  path: string,
+  payload: unknown,
+  options: {
+    signal?: AbortSignal
+    onEvent: (event: TEvent) => void
+  }
+): Promise<void> {
+  const url = buildApiUrl(path)
+  const serializedBody = JSON.stringify(payload)
+
+  const doFetch = (accessToken: string | null) => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'Accept-Language': safeGetLocale(),
+      [ADMIN_UI_REQUEST_HEADER]: '1'
+    }
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`
+    }
+    return fetch(url, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: serializedBody,
+      signal: options.signal
+    })
+  }
+
+  const initialToken = safeGetStorageItem('auth_token')
+  let response = await doFetch(initialToken)
+
+  if (response.status === 401 && safeGetStorageItem('refresh_token')) {
+    try {
+      const refreshed = await refreshAuthTokens({ failedAccessToken: initialToken })
+      if (refreshed?.access_token) {
+        response = await doFetch(refreshed.access_token)
+      }
+    } catch {
+      // Fall through to standard HTTP error handling below.
+    }
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response)
+  }
+
+  const reader = response.body?.getReader()
+  if (!reader) {
+    throw new Error('No response body')
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  const processLine = (line: string) => {
+    try {
+      const parsed = parseSSEDataLine<TEvent>(line)
+      if (parsed !== null) {
+        options.onEvent(parsed)
+      }
+    } catch (e) {
+      console.error('Failed to parse SSE event:', e)
+    }
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        processLine(line)
+      }
+    }
+
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      for (const line of buffer.split('\n')) {
+        processLine(line)
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock?.()
+    } catch {
+      // Ignore lock release failures on mocked streams.
+    }
+  }
+}
+
+export async function streamAccountTest(
+  id: number,
+  payload: AccountTestRequest,
+  options: {
+    signal?: AbortSignal
+    onEvent: (event: AccountTestSSEEvent) => void
+  }
+): Promise<void> {
+  return streamAdminPostSSE<AccountTestSSEEvent>(`/admin/accounts/${id}/test`, payload, options)
+}
+
+export async function streamAccountBatchTest(
+  id: number,
+  payload: BatchTestAccountRequest,
+  options: {
+    signal?: AbortSignal
+    onEvent: (event: BatchTestSSEEvent) => void
+  }
+): Promise<void> {
+  return streamAdminPostSSE<BatchTestSSEEvent>(`/admin/accounts/${id}/test/batch`, payload, options)
+}
+
+export async function removeAccountModels(
+  id: number,
+  modelIds: string[]
+): Promise<RemoveAccountModelsResult> {
+  const { data } = await apiClient.post<RemoveAccountModelsResult>(
+    `/admin/accounts/${id}/models/remove`,
+    { model_ids: modelIds }
+  )
   return data
 }
 
@@ -1184,6 +1446,9 @@ export const accountsAPI = {
   delete: deleteAccount,
   toggleStatus,
   testAccount,
+  streamAccountTest,
+  streamAccountBatchTest,
+  removeAccountModels,
   refreshCredentials,
   applyOAuthCredentials,
   getStats,

@@ -111,7 +111,7 @@ func (p *GeminiTokenProvider) GetAccessToken(ctx context.Context, account *Accou
 	projectID := strings.TrimSpace(account.GetCredential("project_id"))
 	autoDetectProjectID := account.GetCredential("auto_detect_project_id") == "true"
 
-	if projectID == "" && autoDetectProjectID {
+	if !isAccountTestReadOnly(ctx) && projectID == "" && autoDetectProjectID {
 		if p.geminiOAuthService == nil {
 			return accessToken, nil
 		}

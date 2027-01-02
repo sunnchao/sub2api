@@ -1,10 +1,12 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AccountTestModal from '../AccountTestModal.vue'
 
-const { getAvailableModels, copyToClipboard } = vi.hoisted(() => ({
+const { getAvailableModels, copyToClipboard, removeAccountModelsMock } = vi.hoisted(() => ({
   getAvailableModels: vi.fn(),
-  copyToClipboard: vi.fn()
+  copyToClipboard: vi.fn(),
+  removeAccountModelsMock: vi.fn()
 }))
 
 vi.mock('@/api/admin', () => ({
@@ -14,6 +16,14 @@ vi.mock('@/api/admin', () => ({
     }
   }
 }))
+
+vi.mock('@/api/admin/accounts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/admin/accounts')>()
+  return {
+    ...actual,
+    removeAccountModels: removeAccountModelsMock
+  }
+})
 
 vi.mock('@/composables/useClipboard', () => ({
   useClipboard: () => ({
@@ -36,6 +46,12 @@ vi.mock('vue-i18n', async () => {
         if (key === 'admin.accounts.imagePreviewAlt' && params?.index) {
           return `test-image-${params.index}`
         }
+        if (params && Object.keys(params).length > 0) {
+          const suffix = Object.entries(params)
+            .map(([k, v]) => `${k}=${v}`)
+            .join(',')
+          return `${messages[key] || key}(${suffix})`
+        }
         return messages[key] || key
       }
     })
@@ -49,6 +65,7 @@ function createStreamResponse(lines: string[]) {
 
   return {
     ok: true,
+    status: 200,
     body: {
       getReader: () => ({
         read: vi.fn().mockImplementation(async () => {
@@ -56,10 +73,11 @@ function createStreamResponse(lines: string[]) {
             return { done: false, value: chunks[index++] }
           }
           return { done: true, value: undefined }
-        })
+        }),
+        releaseLock: vi.fn()
       })
     }
-  } as Response
+  } as unknown as Response
 }
 
 function mountModal(account: Record<string, unknown> = {
@@ -76,7 +94,10 @@ function mountModal(account: Record<string, unknown> = {
     } as any,
     global: {
       stubs: {
-        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        BaseDialog: {
+          props: ['show', 'title', 'width'],
+          template: '<div v-if="show" :data-width="width" class="base-dialog-stub"><slot /><slot name="footer" /></div>'
+        },
         Select: { template: '<div class="select-stub"></div>' },
         TextArea: {
           props: ['modelValue'],
@@ -91,12 +112,14 @@ function mountModal(account: Record<string, unknown> = {
 
 describe('AccountTestModal', () => {
   beforeEach(() => {
+    setActivePinia(createPinia())
     getAvailableModels.mockResolvedValue([
       { id: 'gemini-2.0-flash', display_name: 'Gemini 2.0 Flash' },
       { id: 'gemini-2.5-flash-image', display_name: 'Gemini 2.5 Flash Image' },
       { id: 'gemini-3.1-flash-image', display_name: 'Gemini 3.1 Flash Image' }
     ])
     copyToClipboard.mockReset()
+    removeAccountModelsMock.mockReset()
     Object.defineProperty(globalThis, 'localStorage', {
       value: {
         getItem: vi.fn((key: string) => (key === 'auth_token' ? 'test-token' : null)),
@@ -110,7 +133,7 @@ describe('AccountTestModal', () => {
       createStreamResponse([
         'data: {"type":"test_start","model":"gemini-2.5-flash-image"}\n',
         'data: {"type":"image","image_url":"data:image/png;base64,QUJD","mime_type":"image/png"}\n',
-        'data: {"type":"test_complete","success":true}\n'
+        'data: {"type":"test_complete","success":true,"ttft_ms":120,"latency_ms":340}\n'
       ])
     ) as any
   })
@@ -119,7 +142,7 @@ describe('AccountTestModal', () => {
     vi.restoreAllMocks()
   })
 
-  it('gemini 图片模型测试会携带提示词并渲染图片预览', async () => {
+  it('gemini 图片模型测试会携带提示词并渲染图片预览及耗时', async () => {
     const wrapper = mountModal()
     await wrapper.setProps({ show: true })
     await flushPromises()
@@ -146,6 +169,8 @@ describe('AccountTestModal', () => {
     const preview = wrapper.find('img[alt="test-image-1"]')
     expect(preview.exists()).toBe(true)
     expect(preview.attributes('src')).toBe('data:image/png;base64,QUJD')
+    expect(wrapper.text()).toContain('120ms')
+    expect(wrapper.text()).toContain('340ms')
   })
 
   it('grok 账号测试默认选择 Grok 模型', async () => {
@@ -244,7 +269,10 @@ describe('AccountTestModal', () => {
       } as any,
       global: {
         stubs: {
-          BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          BaseDialog: {
+            props: ['show'],
+            template: '<div v-if="show"><slot /><slot name="footer" /></div>'
+          },
           TextArea: {
             props: ['modelValue'],
             emits: ['update:modelValue'],
@@ -300,5 +328,205 @@ describe('AccountTestModal', () => {
 
     wrapper.unmount()
     document.body.innerHTML = ''
+  })
+
+  it('批量模式支持流式多模型测试、复制可用模型、仅重试失败模型与原子移除失败模型', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+      { id: 'claude-opus-4-6', display_name: 'Claude Opus 4.6' },
+      { id: 'claude-*', display_name: 'claude-*' }
+    ])
+
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce(
+        createStreamResponse([
+          'data: {"type":"batch_start","total":2,"concurrency":2,"models":["claude-sonnet-4-6","claude-opus-4-6"]}\n',
+          'data: {"type":"model_start","model_id":"claude-sonnet-4-6","index":0}\n',
+          'data: {"type":"model_start","model_id":"claude-opus-4-6","index":1}\n',
+          'data: {"type":"model_complete","model_id":"claude-sonnet-4-6","index":0,"status":"success","success":true,"text_preview":"hello","ttft_ms":85,"latency_ms":210}\n',
+          'data: {"type":"model_complete","model_id":"claude-opus-4-6","index":1,"status":"error","success":false,"error":"model not permitted","ttft_ms":0,"latency_ms":150}\n',
+          'data: {"type":"batch_complete","total":2,"succeeded":1,"failed":1,"skipped":0,"canceled":0,"duration_ms":230}\n'
+        ])
+      )
+      .mockResolvedValueOnce(
+        createStreamResponse([
+          'data: {"type":"batch_start","total":1,"concurrency":1,"models":["claude-opus-4-6"]}\n',
+          'data: {"type":"model_start","model_id":"claude-opus-4-6","index":0}\n',
+          'data: {"type":"model_complete","model_id":"claude-opus-4-6","index":0,"status":"error","success":false,"error":"still forbidden","ttft_ms":0,"latency_ms":110}\n',
+          'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":120}\n'
+        ])
+      ) as any
+
+    removeAccountModelsMock.mockResolvedValue({
+      removed_models: ['claude-opus-4-6'],
+      remaining_count: 2,
+      skipped_models: [],
+      explicit_source: 'model_mapping',
+      explicit_models: ['claude-sonnet-4-6'],
+      explicit_total_count: 2,
+      available_models: [
+        { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+        { id: 'claude-*', display_name: 'claude-*' }
+      ]
+    })
+
+    const wrapper = mountModal({
+      id: 77,
+      name: 'Anthropic Mapped Account',
+      platform: 'anthropic',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'claude-sonnet-4-6': 'claude-sonnet-4-6',
+          'claude-opus-4-6': 'claude-opus-4-6',
+          'claude-*': 'claude-sonnet-4-6'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    // Switch to Batch tab -> dialog expands to extra-wide
+    const batchTabBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!
+    await batchTabBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.base-dialog-stub').attributes('data-width')).toBe('extra-wide')
+
+    // Wildcard checkbox must be disabled
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    expect(checkboxes.length).toBe(3)
+    expect(checkboxes[2].attributes('disabled')).toBeDefined()
+
+    // Start testing all selectable (2) models
+    const runBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!
+    await runBtn.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    const [batchUrl, batchReq] = (global.fetch as any).mock.calls[0]
+    expect(batchUrl).toContain('/admin/accounts/77/test/batch')
+    expect(JSON.parse(batchReq.body)).toMatchObject({
+      model_ids: ['claude-sonnet-4-6', 'claude-opus-4-6'],
+      concurrency: 2,
+      mutate_account_state: false
+    })
+
+    expect(wrapper.text()).toContain('85ms')
+    expect(wrapper.text()).toContain('210ms')
+    expect(wrapper.text()).toContain('model not permitted')
+
+    // Copy available models copies only succeeded models
+    const copyBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.copyAvailableModels'))!
+    await copyBtn.trigger('click')
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      'claude-sonnet-4-6',
+      expect.stringContaining('admin.accounts.batchTest.availableModelsCopied')
+    )
+
+    // Retry failed only sends failed model
+    const retryBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.retryFailed'))!
+    await retryBtn.trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(JSON.parse((global.fetch as any).mock.calls[1][1].body).model_ids).toEqual(['claude-opus-4-6'])
+
+    // Remove failed model opens confirmation dialog and calls atomic remove endpoint
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    await removeBtn.trigger('click')
+    await flushPromises()
+
+    const confirmRemoveBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!
+    expect(confirmRemoveBtn.attributes('disabled')).toBeUndefined()
+    await confirmRemoveBtn.trigger('click')
+    await flushPromises()
+
+    expect(removeAccountModelsMock).toHaveBeenCalledWith(77, ['claude-opus-4-6'])
+    expect(wrapper.emitted('models-updated')).toEqual([[77]])
+  })
+
+  it('当移除失败模型会清空全部显式映射时，二次确认框会明确拦截禁止提交', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'only-model-1', display_name: 'Only Model 1' },
+      { id: 'only-model-2', display_name: 'Only Model 2' }
+    ])
+
+    global.fetch = vi.fn().mockResolvedValue(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":2,"concurrency":2,"models":["only-model-1","only-model-2"]}\n',
+        'data: {"type":"model_complete","model_id":"only-model-1","index":0,"status":"error","success":false,"error":"404","ttft_ms":0,"latency_ms":50}\n',
+        'data: {"type":"model_complete","model_id":"only-model-2","index":1,"status":"error","success":false,"error":"404","ttft_ms":0,"latency_ms":60}\n',
+        'data: {"type":"batch_complete","total":2,"succeeded":0,"failed":2,"skipped":0,"canceled":0,"duration_ms":70}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 88,
+      name: 'Two-Model Exact Account',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'only-model-1': 'only-model-1',
+          'only-model-2': 'only-model-2'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    await removeBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('admin.accounts.batchTest.removeBlockedEmptyMapping')
+    const confirmRemoveBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!
+    expect(confirmRemoveBtn.attributes('disabled')).toBeDefined()
+    expect(removeAccountModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('单模型测试运行中点击停止按钮会触发 AbortController 中断', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' }
+    ])
+    let capturedSignal: AbortSignal | undefined
+    global.fetch = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      capturedSignal = init.signal ?? undefined
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    }) as any
+
+    const wrapper = mountModal({
+      id: 101,
+      name: 'Anthropic Key',
+      platform: 'anthropic',
+      type: 'apikey',
+      status: 'active'
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    const startButton = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.startTest'))!
+    await startButton.trigger('click')
+    await flushPromises()
+
+    const stopButton = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.stopTest'))!
+    expect(stopButton.exists()).toBe(true)
+    await stopButton.trigger('click')
+    await flushPromises()
+
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(wrapper.text()).toContain('admin.accounts.testStopped')
   })
 })

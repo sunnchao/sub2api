@@ -2,14 +2,14 @@
   <BaseDialog
     :show="show"
     :title="t('admin.accounts.testAccountConnection')"
-    width="normal"
+    :width="activeTab === 'batch' ? 'extra-wide' : 'normal'"
     @close="handleClose"
   >
     <div class="space-y-4">
       <!-- Account Info Card -->
       <div
         v-if="account"
-        class="flex items-center justify-between rounded-xl border border-gray-200 bg-gradient-to-r from-gray-50 to-gray-100 p-3 dark:border-dark-500 dark:from-dark-700 dark:to-dark-600"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gradient-to-r from-gray-50 to-gray-100 p-3 dark:border-dark-500 dark:from-dark-700 dark:to-dark-600"
       >
         <div class="flex items-center gap-3">
           <div
@@ -29,18 +29,67 @@
             </div>
           </div>
         </div>
-        <span
-          :class="[
-            'rounded-full px-2.5 py-1 text-xs font-semibold',
-            account.status === 'active'
-              ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
-              : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'
-          ]"
-        >
-          {{ account.status }}
-        </span>
+        <div class="flex items-center gap-2">
+          <!-- Mode Switch Tabs -->
+          <div
+            class="inline-flex rounded-lg border border-gray-200 bg-white/80 p-0.5 dark:border-dark-500 dark:bg-dark-800"
+          >
+            <button
+              type="button"
+              :disabled="isAnyTestRunning"
+              :title="isAnyTestRunning ? t('admin.accounts.batchTest.stopBeforeSwitchTab') : ''"
+              :class="[
+                'rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed',
+                activeTab === 'single'
+                  ? 'bg-primary-500 text-white shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
+              ]"
+              @click="switchTab('single')"
+            >
+              {{ t('admin.accounts.singleModelTestTab') }}
+            </button>
+            <button
+              type="button"
+              :disabled="isAnyTestRunning"
+              :title="isAnyTestRunning ? t('admin.accounts.batchTest.stopBeforeSwitchTab') : ''"
+              :class="[
+                'rounded-md px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed',
+                activeTab === 'batch'
+                  ? 'bg-primary-500 text-white shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
+              ]"
+              @click="switchTab('batch')"
+            >
+              {{ t('admin.accounts.batchModelTestTab') }}
+            </button>
+          </div>
+          <span
+            :class="[
+              'rounded-full px-2.5 py-1 text-xs font-semibold',
+              account.status === 'active'
+                ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
+                : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'
+            ]"
+          >
+            {{ account.status }}
+          </span>
+        </div>
       </div>
 
+      <!-- Batch Model Test Panel -->
+      <AccountBatchTestPanel
+        v-if="account"
+        v-show="activeTab === 'batch'"
+        ref="batchPanelRef"
+        :account="account"
+        :available-models="availableModels"
+        :loading-models="loadingModels"
+        @update:running="batchRunning = $event"
+        @models-updated="handleBatchModelsUpdated"
+      />
+
+      <!-- Single Model Test Content -->
+      <div v-show="activeTab === 'single'" class="space-y-4">
       <!-- Grok: mode first, then optional model / mode params -->
       <div v-if="isGrokAccount" class="space-y-1.5">
         <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -57,10 +106,24 @@
       </div>
 
       <div v-if="showModelSelect" class="space-y-1.5">
-        <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
-          {{ t('admin.accounts.selectTestModel') }}
-        </label>
+        <div class="flex items-center justify-between">
+          <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            {{ t('admin.accounts.selectTestModel') }}
+          </label>
+          <span
+            v-if="loadingModels"
+            class="inline-flex items-center gap-1 text-xs text-gray-400 dark:text-dark-400"
+          >
+            <Icon name="refresh" size="xs" class="animate-spin" />
+            {{ t('common.loading') }}...
+          </span>
+        </div>
+        <div
+          v-if="loadingModels"
+          class="h-10 w-full animate-pulse rounded-lg border border-gray-200 bg-gray-100 dark:border-dark-600 dark:bg-dark-700"
+        />
         <Select
+          v-else
           v-model="selectedModelId"
           :options="modelOptionsForMode"
           :disabled="loadingModels || status === 'connecting'"
@@ -69,7 +132,7 @@
           searchable
           creatable
           :creatable-prefix="t('admin.accounts.useCustomTestModel')"
-          :placeholder="loadingModels ? t('common.loading') + '...' : t('admin.accounts.selectTestModel')"
+          :placeholder="t('admin.accounts.selectTestModel')"
         />
         <p
           v-if="!loadingModels && modelOptionsForMode.length === 0"
@@ -208,17 +271,45 @@
           <!-- Result Status -->
           <div
             v-if="status === 'success'"
-            class="mt-3 flex items-center gap-2 border-t border-gray-700 pt-3 text-green-400"
+            class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 pt-3 text-green-400"
           >
-            <Icon name="check" size="sm" :stroke-width="2" />
-            <span>{{ t('admin.accounts.testCompleted') }}</span>
+            <div class="flex items-center gap-2">
+              <Icon name="check" size="sm" :stroke-width="2" />
+              <span>{{ t('admin.accounts.testCompleted') }}</span>
+            </div>
+            <div
+              v-if="singleLatencyMs !== null || singleTTFTMs !== null"
+              class="flex items-center gap-3 text-xs text-gray-300"
+            >
+              <span v-if="singleTTFTMs !== null">
+                {{ t('admin.accounts.ttftLabel') }}: {{ formatDurationMs(singleTTFTMs) }}
+              </span>
+              <span v-if="singleLatencyMs !== null">
+                {{ t('admin.accounts.latencyLabel') }}: {{ formatDurationMs(singleLatencyMs) }}
+              </span>
+            </div>
           </div>
           <div
             v-else-if="status === 'error'"
-            class="mt-3 flex items-center gap-2 border-t border-gray-700 pt-3 text-red-400"
+            class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 pt-3 text-red-400"
           >
-            <Icon name="x" size="sm" :stroke-width="2" />
-            <span>{{ errorMessage }}</span>
+            <div class="flex items-center gap-2">
+              <Icon name="x" size="sm" :stroke-width="2" />
+              <span>{{ errorMessage }}</span>
+            </div>
+            <div
+              v-if="singleLatencyMs !== null"
+              class="flex items-center gap-3 text-xs text-gray-400"
+            >
+              <span>{{ t('admin.accounts.latencyLabel') }}: {{ formatDurationMs(singleLatencyMs) }}</span>
+            </div>
+          </div>
+          <div
+            v-else-if="status === 'stopped'"
+            class="mt-3 flex items-center gap-2 border-t border-gray-700 pt-3 text-amber-400"
+          >
+            <Icon name="ban" size="sm" :stroke-width="2" />
+            <span>{{ t('admin.accounts.testStopped') }}</span>
           </div>
         </div>
 
@@ -327,6 +418,7 @@
           {{ testModeSummary }}
         </span>
       </div>
+      </div>
     </div>
 
     <template #footer>
@@ -337,39 +429,42 @@
         >
           {{ t('common.close') }}
         </button>
-        <button
-          @click="startTest"
-          :disabled="!canStartTest"
-          :class="[
-            'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all',
-            !canStartTest
-              ? 'cursor-not-allowed bg-primary-400 text-white'
-              : status === 'success'
-                ? 'bg-green-500 text-white hover:bg-green-600'
-                : status === 'error'
-                  ? 'bg-orange-500 text-white hover:bg-orange-600'
-                  : 'bg-primary-500 text-white hover:bg-primary-600'
-          ]"
-        >
-          <Icon
+        <template v-if="activeTab === 'single'">
+          <button
             v-if="status === 'connecting'"
-            name="refresh"
-            size="sm"
-            class="animate-spin"
-            :stroke-width="2"
-          />
-          <Icon v-else-if="status === 'idle'" name="play" size="sm" :stroke-width="2" />
-          <Icon v-else name="refresh" size="sm" :stroke-width="2" />
-          <span>
-            {{
-              status === 'connecting'
-                ? t('admin.accounts.testing')
-                : status === 'idle'
+            type="button"
+            @click="stopSingleTest"
+            class="flex items-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition-all hover:bg-red-600"
+          >
+            <Icon name="ban" size="sm" :stroke-width="2" />
+            <span>{{ t('admin.accounts.stopTest') }}</span>
+          </button>
+          <button
+            v-else
+            @click="startTest"
+            :disabled="!canStartTest"
+            :class="[
+              'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all',
+              !canStartTest
+                ? 'cursor-not-allowed bg-primary-400 text-white'
+                : status === 'success'
+                  ? 'bg-green-500 text-white hover:bg-green-600'
+                  : status === 'error'
+                    ? 'bg-orange-500 text-white hover:bg-orange-600'
+                    : 'bg-primary-500 text-white hover:bg-primary-600'
+            ]"
+          >
+            <Icon v-if="status === 'idle'" name="play" size="sm" :stroke-width="2" />
+            <Icon v-else name="refresh" size="sm" :stroke-width="2" />
+            <span>
+              {{
+                status === 'idle'
                   ? t('admin.accounts.startTest')
                   : t('admin.accounts.retry')
-            }}
-          </span>
-        </button>
+              }}
+            </span>
+          </button>
+        </template>
       </div>
     </template>
   </BaseDialog>
@@ -381,10 +476,10 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import TextArea from '@/components/common/TextArea.vue'
+import AccountBatchTestPanel from './AccountBatchTestPanel.vue'
 import { Icon } from '@/components/icons'
 import { useClipboard } from '@/composables/useClipboard'
-import { buildApiUrl } from '@/api/client'
-import { ADMIN_UI_REQUEST_HEADER } from '@/api/adminUIRequest'
+import { streamAccountTest, type AccountTestSSEEvent } from '@/api/admin/accounts'
 import { adminAPI } from '@/api/admin'
 import type { Account, ClaudeModel } from '@/types'
 
@@ -408,13 +503,34 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'models-updated', accountId: number): void
 }>()
 
+const activeTab = ref<'single' | 'batch'>('single')
+const batchRunning = ref(false)
+const batchPanelRef = ref<InstanceType<typeof AccountBatchTestPanel> | null>(null)
 const terminalRef = ref<HTMLElement | null>(null)
-const status = ref<'idle' | 'connecting' | 'success' | 'error'>('idle')
+const status = ref<'idle' | 'connecting' | 'success' | 'error' | 'stopped'>('idle')
 const outputLines = ref<OutputLine[]>([])
 const streamingContent = ref('')
 const errorMessage = ref('')
+const singleTTFTMs = ref<number | null>(null)
+const singleLatencyMs = ref<number | null>(null)
+let singleStartAt = 0
+let singleHasFirstToken = false
+const isAnyTestRunning = computed(() => status.value === 'connecting' || batchRunning.value)
+
+const switchTab = (tab: 'single' | 'batch') => {
+  if (isAnyTestRunning.value) return
+  activeTab.value = tab
+}
+
+const formatDurationMs = (ms: number): string => {
+  if (ms >= 1000) {
+    return `${(ms / 1000).toFixed(2)}s`
+  }
+  return `${Math.round(ms)}ms`
+}
 const availableModels = ref<ClaudeModel[]>([])
 const selectedModelId = ref('')
 const testPrompt = ref('')
@@ -748,6 +864,9 @@ watch(
   () => props.show,
   async (newVal) => {
     if (newVal && props.account) {
+      activeTab.value = 'single'
+      batchRunning.value = false
+      batchPanelRef.value?.resetAll()
       testPrompt.value = ''
       testMode.value = 'default'
       grokTestMode.value = 'text'
@@ -759,6 +878,7 @@ watch(
       }
     } else {
       abortStream()
+      batchPanelRef.value?.stopTest()
     }
   }
 )
@@ -806,6 +926,10 @@ const resetState = () => {
   outputLines.value = []
   streamingContent.value = ''
   errorMessage.value = ''
+  singleTTFTMs.value = null
+  singleLatencyMs.value = null
+  singleStartAt = 0
+  singleHasFirstToken = false
   generatedImages.value = []
   generatedAudios.value = []
   generatedVideos.value = []
@@ -814,7 +938,45 @@ const resetState = () => {
 
 const handleClose = () => {
   abortStream()
+  batchPanelRef.value?.stopTest()
   emit('close')
+}
+
+const stopSingleTest = () => {
+  if (abortController) {
+    abortController.abort()
+    abortController = null
+  }
+  if (status.value === 'connecting') {
+    if (streamingContent.value) {
+      addLine(streamingContent.value, 'text-green-300')
+      streamingContent.value = ''
+    }
+    status.value = 'stopped'
+  }
+}
+
+const handleBatchModelsUpdated = (payload: {
+  availableModels?: ClaudeModel[]
+  explicitModels: string[]
+  explicitTotalCount: number
+  explicitSource: string
+}) => {
+  if (Array.isArray(payload.availableModels)) {
+    availableModels.value =
+      props.account?.platform === 'gemini' || props.account?.platform === 'antigravity'
+        ? sortTestModels(payload.availableModels)
+        : payload.availableModels
+    if (
+      selectedModelId.value &&
+      !availableModels.value.some((m) => m.id === selectedModelId.value)
+    ) {
+      selectedModelId.value = availableModels.value[0]?.id || ''
+    }
+  }
+  if (props.account) {
+    emit('models-updated', props.account.id)
+  }
 }
 
 const abortStream = () => {
@@ -888,78 +1050,33 @@ const startTest = async () => {
       }
     }
 
-    // Use the configured API base; EventSource does not support POST.
-    const url = buildApiUrl(`/admin/accounts/${props.account.id}/test`)
+    singleStartAt = Date.now()
+    singleHasFirstToken = false
 
-    // Use fetch with streaming for SSE since EventSource doesn't support POST
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('auth_token')}`,
-        'Content-Type': 'application/json',
-        [ADMIN_UI_REQUEST_HEADER]: '1'
-      },
-      body: JSON.stringify(requestBody),
-      signal: abortController.signal
+    await streamAccountTest(props.account.id, requestBody, {
+      signal: abortController.signal,
+      onEvent: handleEvent
     })
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
-    }
-
-    const reader = response.body?.getReader()
-    if (!reader) {
-      throw new Error(t('admin.accounts.grok.noResponseBody'))
-    }
-
-    const decoder = new TextDecoder()
-    let buffer = ''
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          const jsonStr = line.slice(6).trim()
-          if (jsonStr) {
-            try {
-              const event = JSON.parse(jsonStr)
-              handleEvent(event)
-            } catch (e) {
-              console.error('Failed to parse SSE event:', e)
-            }
-          }
-        }
-      }
-    }
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      status.value = 'idle'
+      if (status.value === 'connecting') {
+        status.value = 'stopped'
+      }
       return
     }
     status.value = 'error'
+    if (singleStartAt > 0 && singleLatencyMs.value === null) {
+      singleLatencyMs.value = Math.max(0, Date.now() - singleStartAt)
+    }
     const msg = error instanceof Error ? error.message : t('common.unknownError')
     errorMessage.value = msg
     addLine(t('admin.accounts.errorPrefix', { message: msg }), 'text-red-400')
+  } finally {
+    abortController = null
   }
 }
 
-const handleEvent = (event: {
-  type: string
-  text?: string
-  model?: string
-  success?: boolean
-  error?: string
-  image_url?: string
-  audio_url?: string
-  video_url?: string
-  mime_type?: string
-}) => {
+const handleEvent = (event: AccountTestSSEEvent) => {
   switch (event.type) {
     case 'test_start':
       addLine(t('admin.accounts.connectedToApi'), 'text-green-400')
@@ -992,6 +1109,10 @@ const handleEvent = (event: {
 
     case 'content':
       if (event.text) {
+        if (!singleHasFirstToken && singleStartAt > 0) {
+          singleHasFirstToken = true
+          singleTTFTMs.value = Math.max(0, Date.now() - singleStartAt)
+        }
         streamingContent.value += event.text
         scrollToBottom()
       }
@@ -999,6 +1120,10 @@ const handleEvent = (event: {
 
     case 'image':
       if (event.image_url) {
+        if (!singleHasFirstToken && singleStartAt > 0) {
+          singleHasFirstToken = true
+          singleTTFTMs.value = Math.max(0, Date.now() - singleStartAt)
+        }
         generatedImages.value.push({
           url: event.image_url,
           mimeType: event.mime_type
@@ -1009,6 +1134,10 @@ const handleEvent = (event: {
 
     case 'audio':
       if (event.audio_url) {
+        if (!singleHasFirstToken && singleStartAt > 0) {
+          singleHasFirstToken = true
+          singleTTFTMs.value = Math.max(0, Date.now() - singleStartAt)
+        }
         generatedAudios.value.push({
           url: event.audio_url,
           mimeType: event.mime_type
@@ -1019,6 +1148,10 @@ const handleEvent = (event: {
 
     case 'video':
       if (event.video_url) {
+        if (!singleHasFirstToken && singleStartAt > 0) {
+          singleHasFirstToken = true
+          singleTTFTMs.value = Math.max(0, Date.now() - singleStartAt)
+        }
         generatedVideos.value.push({
           url: event.video_url,
           mimeType: event.mime_type
@@ -1034,6 +1167,14 @@ const handleEvent = (event: {
       break
 
     case 'test_complete':
+      if (typeof event.ttft_ms === 'number') {
+        singleTTFTMs.value = event.ttft_ms
+      }
+      if (typeof event.latency_ms === 'number') {
+        singleLatencyMs.value = event.latency_ms
+      } else if (singleStartAt > 0) {
+        singleLatencyMs.value = Math.max(0, Date.now() - singleStartAt)
+      }
       // Move streaming content to output lines
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')
@@ -1048,6 +1189,14 @@ const handleEvent = (event: {
       break
 
     case 'error':
+      if (typeof event.ttft_ms === 'number') {
+        singleTTFTMs.value = event.ttft_ms
+      }
+      if (typeof event.latency_ms === 'number') {
+        singleLatencyMs.value = event.latency_ms
+      } else if (singleStartAt > 0) {
+        singleLatencyMs.value = Math.max(0, Date.now() - singleStartAt)
+      }
       status.value = 'error'
       errorMessage.value = event.error || t('common.unknownError')
       if (streamingContent.value) {

@@ -29,6 +29,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -1303,6 +1304,21 @@ type TestAccountRequest struct {
 	AudioDataURL string `json:"audio_data_url"`
 }
 
+// BatchTestAccountRequest represents the request body for batch testing multiple models on one account.
+type BatchTestAccountRequest struct {
+	ModelIDs           []string `json:"model_ids"`
+	Concurrency        int      `json:"concurrency"`
+	TimeoutSeconds     int      `json:"timeout_seconds"`
+	Mode               string   `json:"mode"`
+	Prompt             string   `json:"prompt"`
+	MutateAccountState bool     `json:"mutate_account_state"`
+}
+
+// RemoveAccountModelsRequest represents the request body for removing explicit models from an account.
+type RemoveAccountModelsRequest struct {
+	ModelIDs []string `json:"model_ids"`
+}
+
 type SyncFromCRSRequest struct {
 	BaseURL            string   `json:"base_url" binding:"required"`
 	Username           string   `json:"username" binding:"required"`
@@ -1346,6 +1362,107 @@ func (h *AccountHandler) Test(c *gin.Context) {
 			_ = c.Error(err)
 		}
 	}
+}
+
+// BatchTest handles testing multiple models for a single account over one multiplexed SSE stream.
+// POST /api/v1/admin/accounts/:id/test/batch
+func (h *AccountHandler) BatchTest(c *gin.Context) {
+	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid account ID")
+		return
+	}
+
+	var req BatchTestAccountRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	if h.accountTestService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Account test service unavailable")
+		return
+	}
+
+	normalized := service.NormalizeBatchTestModelIDs(req.ModelIDs)
+	servermiddleware.SetAuditExtra(c, map[string]any{
+		"requested_count": len(normalized),
+	})
+
+	summary, err := h.accountTestService.BatchTestAccountConnections(c, accountID, service.BatchTestAccountInput{
+		ModelIDs:           req.ModelIDs,
+		Concurrency:        req.Concurrency,
+		TimeoutSeconds:     req.TimeoutSeconds,
+		Mode:               req.Mode,
+		Prompt:             req.Prompt,
+		MutateAccountState: req.MutateAccountState,
+	})
+	if err != nil {
+		if !c.Writer.Written() {
+			response.ErrorFrom(c, err)
+		}
+		return
+	}
+
+	if summary != nil {
+		servermiddleware.SetAuditExtra(c, map[string]any{
+			"requested_count": summary.Total,
+			"matched_count":   summary.Succeeded,
+			"latency_ms":      summary.DurationMs,
+		})
+	}
+}
+
+// RemoveModels atomically removes exact models from an account's explicit model configuration.
+// POST /api/v1/admin/accounts/:id/models/remove
+func (h *AccountHandler) RemoveModels(c *gin.Context) {
+	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid account ID")
+		return
+	}
+
+	var req RemoveAccountModelsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	if h.accountTestService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Account test service unavailable")
+		return
+	}
+
+	normalized := service.NormalizeBatchTestModelIDs(req.ModelIDs)
+	servermiddleware.SetAuditExtra(c, map[string]any{
+		"requested_count": len(normalized),
+	})
+
+	result, err := h.accountTestService.RemoveAccountModels(c.Request.Context(), accountID, req.ModelIDs)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	servermiddleware.SetAuditExtra(c, map[string]any{
+		"requested_count": len(normalized),
+		"matched_count":   len(result.RemovedModels),
+	})
+
+	var availableModels any
+	if result.UpdatedAccount != nil {
+		availableModels = h.resolveAvailableModels(c.Request.Context(), result.UpdatedAccount)
+	}
+
+	response.Success(c, gin.H{
+		"removed_models":       result.RemovedModels,
+		"remaining_count":      result.RemainingCount,
+		"skipped_models":       result.SkippedModels,
+		"explicit_source":      result.ExplicitSource,
+		"explicit_models":      result.ExplicitModels,
+		"explicit_total_count": result.ExplicitTotalCount,
+		"available_models":     availableModels,
+	})
 }
 
 // RecoverState handles unified recovery of recoverable account runtime state.
@@ -2855,27 +2972,28 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 }
 
 func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service.Account) {
+	response.Success(c, h.resolveAvailableModels(c.Request.Context(), account))
+}
+
+func (h *AccountHandler) resolveAvailableModels(ctx context.Context, account *service.Account) any {
 	// Handle OpenAI accounts
 	if account.IsOpenAI() {
 		// Prefer the shared, account-keyed upstream catalog. If discovery fails,
 		// retain the legacy local catalog below so the test dialog remains usable.
 		if h.accountTestService != nil {
-			if models, fetchErr := h.accountTestService.FetchOpenAIAccountModels(c.Request.Context(), account); fetchErr == nil {
-				response.Success(c, models)
-				return
+			if models, fetchErr := h.accountTestService.FetchOpenAIAccountModels(ctx, account); fetchErr == nil {
+				return models
 			}
 		}
 		// OpenAI 自动透传会绕过常规模型改写，未开启"透传时按账号模型筛选"时回落到默认模型集；
 		// 开启筛选后映射键即账号模型白名单，与非透传账号一样优先返回已配置的精确模型键。
 		if account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled() {
-			response.Success(c, openai.DefaultModels)
-			return
+			return openai.DefaultModels
 		}
 
 		mapping := account.GetModelMapping()
 		if len(mapping) == 0 {
-			response.Success(c, openai.DefaultModels)
-			return
+			return openai.DefaultModels
 		}
 
 		defaultByID := make(map[string]openai.Model, len(openai.DefaultModels))
@@ -2895,8 +3013,7 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 			requestedModels = append(requestedModels, requestedModel)
 		}
 		if len(requestedModels) == 0 {
-			response.Success(c, openai.DefaultModels)
-			return
+			return openai.DefaultModels
 		}
 		sort.Strings(requestedModels)
 
@@ -2918,8 +3035,7 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 				})
 			}
 		}
-		response.Success(c, models)
-		return
+		return models
 	}
 
 	// Handle Gemini accounts
@@ -2929,18 +3045,15 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		// channel cannot serve.
 		if account.IsOAuth() {
 			if account.IsGeminiGoogleOne() {
-				response.Success(c, geminicli.GoogleOneModels)
-				return
+				return geminicli.GoogleOneModels
 			}
-			response.Success(c, geminicli.DefaultModels)
-			return
+			return geminicli.DefaultModels
 		}
 
 		// For API Key accounts: return models based on model_mapping
 		mapping := account.GetModelMapping()
 		if len(mapping) == 0 {
-			response.Success(c, geminicli.DefaultModels)
-			return
+			return geminicli.DefaultModels
 		}
 
 		var models []geminicli.Model
@@ -2962,14 +3075,12 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 				})
 			}
 		}
-		response.Success(c, models)
-		return
+		return models
 	}
 
 	// Explicit account mappings expose their request-side names to connectivity tests.
 	if account.Platform == service.PlatformAntigravity {
-		response.Success(c, antigravityAccountTestModels(account.Credentials["model_mapping"]))
-		return
+		return antigravityAccountTestModels(account.Credentials["model_mapping"])
 	}
 
 	// Handle Grok accounts
@@ -2984,14 +3095,12 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 			hasExplicitMapping = len(rawMapping) > 0
 		}
 		if !hasExplicitMapping {
-			response.Success(c, defaultModels)
-			return
+			return defaultModels
 		}
 
 		mapping := account.GetModelMapping()
 		if len(mapping) == 0 {
-			response.Success(c, defaultModels)
-			return
+			return defaultModels
 		}
 
 		defaultByID := make(map[string]xai.Model, len(defaultModels))
@@ -3018,8 +3127,7 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 				DisplayName: requestedModel,
 			})
 		}
-		response.Success(c, models)
-		return
+		return models
 	}
 
 	// TypeSafe accounts serve the native System One protocol. An explicit
@@ -3037,11 +3145,9 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 				for _, id := range ids {
 					models = append(models, claude.Model{ID: id, Type: "model", DisplayName: id})
 				}
-				response.Success(c, models)
-				return
+				return models
 			}
-			response.Success(c, []claude.Model{{ID: typesafe.JevLatestModel, Type: "model", DisplayName: typesafe.JevLatestModel}})
-			return
+			return []claude.Model{{ID: typesafe.JevLatestModel, Type: "model", DisplayName: typesafe.JevLatestModel}}
 		}
 		requestedModels := make([]string, 0, len(mapping))
 		for requestedModel := range mapping {
@@ -3052,8 +3158,7 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		for _, requestedModel := range requestedModels {
 			models = append(models, claude.Model{ID: requestedModel, Type: "model", DisplayName: requestedModel})
 		}
-		response.Success(c, models)
-		return
+		return models
 	}
 
 	if account.IsOllamaCloud() && len(account.GetModelMapping()) == 0 {
@@ -3065,23 +3170,20 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		for _, id := range allowed {
 			models = append(models, claude.Model{ID: id, Type: "model", DisplayName: id})
 		}
-		response.Success(c, models)
-		return
+		return models
 	}
 
 	// Handle Claude/Anthropic accounts
 	// For OAuth and Setup-Token accounts: return default models
 	if account.IsOAuth() {
-		response.Success(c, claude.DefaultModels)
-		return
+		return claude.DefaultModels
 	}
 
 	// For API Key accounts: return models based on model_mapping
 	mapping := account.GetModelMapping()
 	if len(mapping) == 0 {
 		// No mapping configured, return default models
-		response.Success(c, claude.DefaultModels)
-		return
+		return claude.DefaultModels
 	}
 
 	// Return mapped models (keys of the mapping are the available model IDs)
@@ -3107,7 +3209,7 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 		}
 	}
 
-	response.Success(c, models)
+	return models
 }
 
 // antigravityAccountTestModels uses the stored mapping rather than GetModelMapping,
