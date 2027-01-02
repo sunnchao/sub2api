@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -1721,7 +1722,7 @@ func (r *accountRepository) UpdateGrokOAuthCredentialsIfUnchanged(
 	expectedProxyID *int64,
 	credentials map[string]any,
 ) (bool, error) {
-	return r.updateOAuthCredentialsIfUnchanged(ctx, id, service.PlatformGrok, expectedCredentials, expectedProxyID, credentials)
+	return r.updateOAuthCredentialsIfUnchanged(ctx, id, service.PlatformGrok, service.AccountTypeOAuth, expectedCredentials, expectedProxyID, credentials)
 }
 
 // UpdateOpenAIOAuthCredentialsIfUnchanged preserves a completed token rotation
@@ -1733,33 +1734,49 @@ func (r *accountRepository) UpdateOpenAIOAuthCredentialsIfUnchanged(
 	expectedProxyID *int64,
 	credentials map[string]any,
 ) (bool, error) {
-	return r.updateOAuthCredentialsIfUnchanged(ctx, id, service.PlatformOpenAI, expectedCredentials, expectedProxyID, credentials)
+	return r.updateOAuthCredentialsIfUnchanged(ctx, id, service.PlatformOpenAI, service.AccountTypeOAuth, expectedCredentials, expectedProxyID, credentials)
 }
 
 // UpdateOAuthCredentialsIfUnchanged conditionally persists rotated OAuth
-// credentials for any OAuth platform (Gemini, Antigravity, Anthropic, etc.)
-// only while the stored credentials and proxy match the expected snapshot.
+// credentials for supported OAuth/setup-token platform+type combinations only
+// while the stored type, credentials, and proxy match the expected snapshot.
 func (r *accountRepository) UpdateOAuthCredentialsIfUnchanged(
 	ctx context.Context,
 	id int64,
 	platform string,
+	expectedType string,
 	expectedCredentials map[string]any,
 	expectedProxyID *int64,
 	credentials map[string]any,
 ) (bool, error) {
-	return r.updateOAuthCredentialsIfUnchanged(ctx, id, platform, expectedCredentials, expectedProxyID, credentials)
+	return r.updateOAuthCredentialsIfUnchanged(ctx, id, platform, expectedType, expectedCredentials, expectedProxyID, credentials)
+}
+
+func isAllowedOAuthCASPlatformType(platform, accountType string) bool {
+	switch platform {
+	case service.PlatformAnthropic:
+		return accountType == service.AccountTypeOAuth || accountType == service.AccountTypeSetupToken
+	case service.PlatformOpenAI, service.PlatformGemini, service.PlatformAntigravity, service.PlatformGrok:
+		return accountType == service.AccountTypeOAuth
+	default:
+		return false
+	}
 }
 
 func (r *accountRepository) updateOAuthCredentialsIfUnchanged(
 	ctx context.Context,
 	id int64,
 	platform string,
+	expectedType string,
 	expectedCredentials map[string]any,
 	expectedProxyID *int64,
 	credentials map[string]any,
 ) (bool, error) {
 	if r == nil || r.sql == nil {
 		return false, errors.New("account repository SQL executor is not configured")
+	}
+	if !isAllowedOAuthCASPlatformType(platform, expectedType) {
+		return false, fmt.Errorf("unsupported OAuth CAS platform/type combination: %s/%s", platform, expectedType)
 	}
 	expectedJSON, err := json.Marshal(normalizeJSONMap(expectedCredentials))
 	if err != nil {
@@ -1789,9 +1806,89 @@ func (r *accountRepository) updateOAuthCredentialsIfUnchanged(
 		string(credentialsJSON),
 		id,
 		platform,
-		service.AccountTypeOAuth,
+		expectedType,
 		string(expectedJSON),
 		expectedProxyID,
+		service.SchedulerOutboxEventAccountChanged,
+	)
+	if err != nil {
+		return false, err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if rowsAffected == 0 {
+		return false, nil
+	}
+	r.syncSchedulerAccountSnapshotDetached(ctx, id)
+	return true, nil
+}
+
+// BackfillOAuthProjectIDIfMissing conditionally patches only project_id (and
+// optional tier_id) inside credentials via jsonb_set when project_id is still
+// empty and the stored OAuth identity/token version has not changed. This
+// avoids full-column UpdateCredentials writes that could roll back rotated
+// refresh tokens or resurrect removed model_mapping entries.
+func (r *accountRepository) BackfillOAuthProjectIDIfMissing(
+	ctx context.Context,
+	id int64,
+	platform string,
+	expectedAccessToken string,
+	expectedRefreshToken string,
+	expectedTokenVersion int64,
+	projectID string,
+	tierID string,
+) (bool, error) {
+	if r == nil || r.sql == nil {
+		return false, errors.New("account repository SQL executor is not configured")
+	}
+	if platform != service.PlatformGemini && platform != service.PlatformAntigravity {
+		return false, fmt.Errorf("unsupported project_id backfill platform: %s", platform)
+	}
+	projectID = strings.TrimSpace(projectID)
+	tierID = strings.TrimSpace(tierID)
+	if projectID == "" {
+		return false, nil
+	}
+	result, err := r.sql.ExecContext(ctx, `
+		WITH updated AS (
+		UPDATE accounts AS a
+		SET credentials = CASE
+				WHEN $7 <> '' THEN jsonb_set(
+					jsonb_set(COALESCE(a.credentials, '{}'::jsonb), '{project_id}', to_jsonb($6::text), true),
+					'{tier_id}', to_jsonb($7::text), true
+				)
+				ELSE jsonb_set(COALESCE(a.credentials, '{}'::jsonb), '{project_id}', to_jsonb($6::text), true)
+			END,
+			updated_at = NOW()
+		WHERE a.id = $1
+			AND a.deleted_at IS NULL
+			AND a.platform = $2
+			AND a.type = $3
+			AND COALESCE(BTRIM(a.credentials->>'project_id'), '') = ''
+			AND COALESCE(a.credentials->>'refresh_token', '') = $4
+			AND (
+				$5 = 0
+				OR COALESCE(NULLIF(a.credentials->>'_token_version', ''), '0')::bigint = $5
+			)
+			AND (
+				$8 = ''
+				OR COALESCE(a.credentials->>'access_token', '') = $8
+			)
+		RETURNING a.id
+		)
+		INSERT INTO scheduler_outbox (event_type, account_id, group_id, payload)
+		SELECT $9, updated.id, NULL, NULL FROM updated
+	`,
+		id,
+		platform,
+		service.AccountTypeOAuth,
+		expectedRefreshToken,
+		expectedTokenVersion,
+		projectID,
+		tierID,
+		expectedAccessToken,
 		service.SchedulerOutboxEventAccountChanged,
 	)
 	if err != nil {

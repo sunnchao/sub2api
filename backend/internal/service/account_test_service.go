@@ -2658,6 +2658,10 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 	// 调用 AntigravityGatewayService.TestConnectionWithPrompt（复用协议转换逻辑）
 	result, err := s.antigravityGatewayService.TestConnectionWithPrompt(ctx, account, testModelID, prompt)
 	if err != nil {
+		var httpErr *antigravityTestHTTPError
+		if errors.As(err, &httpErr) {
+			return s.sendHTTPErrorAndEnd(c, httpErr.StatusCode, httpErr.Error())
+		}
 		return s.sendErrorAndEnd(c, err.Error())
 	}
 

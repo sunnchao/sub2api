@@ -1238,4 +1238,164 @@ describe('AccountTestModal', () => {
     expect(wrapperPrefixStar.text()).toContain('foo-*')
     wrapperPrefixStar.unmount()
   })
+
+  it('P1-2: 缺失 error_category、矛盾错误码/分类及同轮冲突重复终态均不可移除且冲突行降级为 unverified', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'model-a', display_name: 'Model A' },
+      { id: 'model-b', display_name: 'Model B' },
+      { id: 'model-c', display_name: 'Model C' },
+      { id: 'model-d', display_name: 'Model D' },
+      { id: 'model-keep', display_name: 'Keep' }
+    ])
+
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":4,"concurrency":2,"models":["model-a","model-b","model-c","model-d"]}\n',
+        // 1. Missing error_category despite removable_failure: true
+        'data: {"type":"model_complete","model_id":"model-a","index":0,"status":"error","success":false,"error":"failed","removable_failure":true,"latency_ms":10}\n',
+        // 2. Contradictory timeout category + error_code=timeout despite removable_failure: true
+        'data: {"type":"model_complete","model_id":"model-b","index":1,"status":"error","success":false,"error":"timed out","error_code":"timeout","error_category":"timeout","removable_failure":true,"latency_ms":10}\n',
+        // 3. Contradictory upstream_server_error despite removable_failure: true
+        'data: {"type":"model_complete","model_id":"model-c","index":2,"status":"error","success":false,"error":"503","error_category":"upstream_server_error","removable_failure":true,"latency_ms":10}\n',
+        // 4. Duplicate conflicting terminal events: first success, then removable_failure=true model_error
+        'data: {"type":"model_complete","model_id":"model-d","index":3,"status":"success","success":true,"text_preview":"ok","latency_ms":10}\n',
+        'data: {"type":"model_complete","model_id":"model-d","index":3,"status":"error","success":false,"error":"404","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":15}\n',
+        'data: {"type":"batch_complete","total":4,"succeeded":1,"failed":3,"skipped":0,"canceled":0,"duration_ms":20}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 601,
+      name: 'Strict P1-2 Account',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'model-a': 'model-a',
+          'model-b': 'model-b',
+          'model-c': 'model-c',
+          'model-d': 'model-d',
+          'model-keep': 'model-keep'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+
+    // Select model-a..model-d
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    for (let i = 0; i < 4; i++) {
+      await checkboxes[i].setValue(true)
+    }
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    // Conflicting duplicate terminal row (model-d) must downgrade to unverified
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[3].text()).toContain('admin.accounts.batchTest.statusUnverified')
+
+    // None of the 4 rows may enter removableFailedModelIds
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=0')
+    expect(removeBtn.attributes('disabled')).toBeDefined()
+    expect(removeAccountModelsMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('P2-1: 删除中关闭并立即重开同一账号时，晚到的旧目录响应不会覆盖删除后的模型目录', async () => {
+    let resolveReopenModels!: (models: any[]) => void
+    let loadCall = 0
+    getAvailableModels.mockImplementation(() => {
+      loadCall++
+      if (loadCall === 1) {
+        return Promise.resolve([
+          { id: 'keep-m', display_name: 'Keep' },
+          { id: 'bad-m', display_name: 'Bad' }
+        ])
+      }
+      // Second open returns a slow stale pre-removal catalog response
+      return new Promise((resolve) => {
+        resolveReopenModels = resolve
+      })
+    })
+
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":2,"concurrency":2,"models":["keep-m","bad-m"]}\n',
+        'data: {"type":"model_complete","model_id":"keep-m","index":0,"status":"success","success":true,"latency_ms":20}\n',
+        'data: {"type":"model_complete","model_id":"bad-m","index":1,"status":"error","success":false,"error":"API returned 404: model_not_found","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":20}\n',
+        'data: {"type":"batch_complete","total":2,"succeeded":1,"failed":1,"skipped":0,"canceled":0,"duration_ms":25}\n'
+      ])
+    ) as any
+
+    let resolveRemove!: (val: any) => void
+    removeAccountModelsMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRemove = resolve
+        })
+    )
+
+    const account = {
+      id: 602,
+      name: 'Reopen During Remove',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: { 'keep-m': 'keep-m', 'bad-m': 'bad-m' }
+      }
+    }
+    const wrapper = mountModal(account)
+    await wrapper.setProps({ show: true, account: account as any })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testAll'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    // Confirm remove bad-m -> request stays in flight
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!.trigger('click')
+    await flushPromises()
+
+    // Close modal and immediately reopen the SAME account (triggers slow getAvailableModels call #2)
+    await wrapper.setProps({ show: false })
+    await flushPromises()
+    await wrapper.setProps({ show: true, account: account as any })
+    await flushPromises()
+    expect(loadCall).toBe(2)
+
+    // Removal completes first with updated catalog [keep-m]
+    resolveRemove({
+      removed_models: ['bad-m'],
+      remaining_count: 1,
+      skipped_models: [],
+      explicit_source: 'model_mapping',
+      explicit_models: ['keep-m'],
+      explicit_total_count: 1,
+      available_models: [{ id: 'keep-m', display_name: 'Keep' }]
+    })
+    await flushPromises()
+    expect(wrapper.emitted('models-updated')).toEqual([[602]])
+
+    // Now the stale pre-removal getAvailableModels call #2 resolves late with [keep-m, bad-m]
+    resolveReopenModels([
+      { id: 'keep-m', display_name: 'Keep' },
+      { id: 'bad-m', display_name: 'Bad' }
+    ])
+    await flushPromises()
+
+    // Switch to batch tab and verify stale catalog did NOT overwrite [keep-m]
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('keep-m')
+    expect(wrapper.text()).not.toContain('bad-m')
+    wrapper.unmount()
+  })
 })

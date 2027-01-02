@@ -1000,20 +1000,25 @@ const handleRemoveAccountModels = async (
   // Execute inside the persistent AccountTestModal so closing BaseDialog
   // (which unmounts AccountBatchTestPanel) while the request is in flight
   // never drops the post-removal refresh notification to AccountsView.
-  if (
-    props.show &&
-    props.account?.id === targetAccountId &&
-    Array.isArray(res.available_models)
-  ) {
-    availableModels.value =
-      props.account.platform === 'gemini' || props.account.platform === 'antigravity'
-        ? sortTestModels(res.available_models)
-        : res.available_models
-    if (
-      selectedModelId.value &&
-      !availableModels.value.some((m) => m.id === selectedModelId.value)
-    ) {
-      selectedModelId.value = availableModels.value[0]?.id || ''
+  if (props.show && props.account?.id === targetAccountId) {
+    if (Array.isArray(res.available_models)) {
+      // Supersede any older in-flight loadAvailableModels for this account
+      // (e.g. closing and reopening the same account while removal is in flight)
+      // so a late pre-removal catalog response cannot overwrite the removal result.
+      loadModelsSeq++
+      loadingModels.value = false
+      availableModels.value =
+        props.account.platform === 'gemini' || props.account.platform === 'antigravity'
+          ? sortTestModels(res.available_models)
+          : res.available_models
+      if (
+        selectedModelId.value &&
+        !availableModels.value.some((m) => m.id === selectedModelId.value)
+      ) {
+        selectedModelId.value = availableModels.value[0]?.id || ''
+      }
+    } else {
+      void loadAvailableModels(targetAccountId)
     }
   }
   emit('models-updated', targetAccountId)
@@ -1032,6 +1037,8 @@ const handleBatchModelsUpdated = (payload: {
     props.account?.id === payload.accountId &&
     Array.isArray(payload.availableModels)
   ) {
+    loadModelsSeq++
+    loadingModels.value = false
     availableModels.value =
       props.account.platform === 'gemini' || props.account.platform === 'antigravity'
         ? sortTestModels(payload.availableModels)

@@ -489,11 +489,23 @@ func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context
 	}
 
 	if result.resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API 返回 %d: %s", result.resp.StatusCode, string(respBody))
+		return nil, &antigravityTestHTTPError{
+			StatusCode: result.resp.StatusCode,
+			Body:       string(respBody),
+		}
 	}
 
 	text, images := extractContentFromSSEResponse(respBody)
 	return &TestConnectionResult{Text: text, Images: images, MappedModel: mappedModel}, nil
+}
+
+type antigravityTestHTTPError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *antigravityTestHTTPError) Error() string {
+	return fmt.Sprintf("API 返回 %d: %s", e.StatusCode, e.Body)
 }
 
 // testConnectionHandleError 是 TestConnection 使用的轻量 handleError 回调。

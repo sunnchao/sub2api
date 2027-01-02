@@ -1539,4 +1539,705 @@ func TestApplyExplicitModelRemoval_RejectsBlankTargetValues(t *testing.T) {
 	})
 }
 
+// ---------- R3 P0-2, P0-3, P1-3, P1-4, P1-5 regression tests ----------
+
+type backfillAwareBatchAccountRepo struct {
+	*casAwareBatchAccountRepo
+	backfillCalls atomic.Int32
+}
+
+func (r *backfillAwareBatchAccountRepo) BackfillOAuthProjectIDIfMissing(
+	_ context.Context,
+	id int64,
+	platform string,
+	expectedAccessToken string,
+	expectedRefreshToken string,
+	expectedTokenVersion int64,
+	projectID string,
+	tierID string,
+) (bool, error) {
+	r.backfillCalls.Add(1)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	acc, ok := r.accounts[id]
+	if !ok || acc == nil || acc.Platform != platform || acc.Type != AccountTypeOAuth {
+		return false, nil
+	}
+	if strings.TrimSpace(acc.GetCredential("project_id")) != "" {
+		return false, nil
+	}
+	if acc.GetCredential("refresh_token") != expectedRefreshToken {
+		return false, nil
+	}
+	if expectedTokenVersion != 0 && acc.GetCredentialAsInt64("_token_version") != expectedTokenVersion {
+		return false, nil
+	}
+	if expectedAccessToken != "" && acc.GetCredential("access_token") != expectedAccessToken {
+		return false, nil
+	}
+	if acc.Credentials == nil {
+		acc.Credentials = make(map[string]any)
+	}
+	acc.Credentials["project_id"] = projectID
+	if tierID != "" {
+		acc.Credentials["tier_id"] = tierID
+	}
+	return true, nil
+}
+
+// P0-2 regression: non-read-only Gemini warm-cache project_id discovery and
+// Antigravity online project_id backfill must NEVER overwrite rotated tokens or
+// resurrect concurrently removed model_mapping entries.
+func TestProjectIDBackfill_WarmCacheAndAntigravityDoNotOverwriteRotatedTokensOrResurrectModels(t *testing.T) {
+	t.Run("Gemini warm-cache hit with stale snapshot does not rollback rotated refresh_token or resurrect removed model", func(t *testing.T) {
+		initial := &Account{
+			ID:       640,
+			Platform: PlatformGemini,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":           "at-initial",
+				"refresh_token":          "rt-initial",
+				"_token_version":         int64(1),
+				"expires_at":             time.Now().Add(time.Hour).Format(time.RFC3339),
+				"auto_detect_project_id": "true",
+				"model_mapping":          map[string]any{"a": "a", "b": "b"},
+			},
+		}
+		oldSnapshot := cloneAccountForBatchTest(initial)
+
+		casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(initial)}
+		testSvc := &AccountTestService{accountRepo: casRepo}
+
+		// 1. Remove model "a" via real RemoveAccountModels
+		res, err := testSvc.RemoveAccountModels(context.Background(), initial.ID, []string{"a"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"a"}, res.RemovedModels)
+
+		// 2. Rotate refresh_token/access_token via CAS and put rotated token in cache
+		liveBeforeRot, err := casRepo.GetByID(context.Background(), initial.ID)
+		require.NoError(t, err)
+		rotatedCreds := deepCopyAnyMap(liveBeforeRot.Credentials)
+		rotatedCreds["refresh_token"] = "rt-rotated"
+		rotatedCreds["access_token"] = "at-rotated"
+		rotatedCreds["_token_version"] = int64(2)
+		applied, err := casRepo.UpdateOAuthCredentialsIfUnchanged(
+			context.Background(),
+			initial.ID,
+			PlatformGemini,
+			AccountTypeOAuth,
+			liveBeforeRot.Credentials,
+			liveBeforeRot.ProxyID,
+			rotatedCreds,
+		)
+		require.NoError(t, err)
+		require.True(t, applied)
+		updateCallsBeforeWarm := casRepo.updateCredCalls
+
+		cache := newInMemoryCountingTokenCache(true)
+		require.NoError(t, cache.SetAccessToken(context.Background(), GeminiTokenCacheKey(oldSnapshot), "at-rotated", time.Hour))
+
+		var loadCalls atomic.Int32
+		oauthSvc := &GeminiOAuthService{
+			codeAssist: &stubGeminiCodeAssistClient{
+				projectID: "discovered-proj-warm",
+				tierID:    "gcp_standard",
+				calls:     &loadCalls,
+			},
+		}
+		geminiTP := NewGeminiTokenProvider(casRepo, cache, oauthSvc)
+
+		// 3. Non-read-only warm cache hit with the stale oldSnapshot
+		gotToken, err := geminiTP.GetAccessToken(context.Background(), oldSnapshot)
+		require.NoError(t, err)
+		require.Equal(t, "at-rotated", gotToken)
+		require.Equal(t, "discovered-proj-warm", oldSnapshot.GetCredential("project_id"), "in-memory request snapshot still receives discovered project_id")
+		require.Equal(t, updateCallsBeforeWarm, casRepo.updateCredCalls, "stale warm snapshot must not perform full-column overwrite")
+
+		stored, err := casRepo.GetByID(context.Background(), initial.ID)
+		require.NoError(t, err)
+		require.Equal(t, "rt-rotated", stored.GetCredential("refresh_token"), "rotated refresh_token must NOT be rolled back")
+		require.Equal(t, "at-rotated", stored.GetCredential("access_token"))
+		require.Equal(t, map[string]any{"b": "b"}, stored.Credentials["model_mapping"], "removed model 'a' must NOT be resurrected")
+	})
+
+	t.Run("Gemini backfill via BackfillOAuthProjectIDIfMissing preserves removed model_mapping when tokens unchanged", func(t *testing.T) {
+		initial := &Account{
+			ID:       641,
+			Platform: PlatformGemini,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":           "at-live",
+				"refresh_token":          "rt-live",
+				"_token_version":         int64(1),
+				"expires_at":             time.Now().Add(time.Hour).Format(time.RFC3339),
+				"auto_detect_project_id": "true",
+				"model_mapping":          map[string]any{"a": "a", "b": "b"},
+			},
+		}
+		oldSnapshot := cloneAccountForBatchTest(initial)
+		repo := &backfillAwareBatchAccountRepo{
+			casAwareBatchAccountRepo: &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(initial)},
+		}
+		testSvc := &AccountTestService{accountRepo: repo}
+		_, err := testSvc.RemoveAccountModels(context.Background(), initial.ID, []string{"a"})
+		require.NoError(t, err)
+
+		cache := newInMemoryCountingTokenCache(true)
+		require.NoError(t, cache.SetAccessToken(context.Background(), GeminiTokenCacheKey(oldSnapshot), "at-live", time.Hour))
+		oauthSvc := &GeminiOAuthService{
+			codeAssist: &stubGeminiCodeAssistClient{projectID: "proj-safe-backfill", tierID: "gcp_standard"},
+		}
+		geminiTP := NewGeminiTokenProvider(repo, cache, oauthSvc)
+
+		gotToken, err := geminiTP.GetAccessToken(context.Background(), oldSnapshot)
+		require.NoError(t, err)
+		require.Equal(t, "at-live", gotToken)
+		require.Equal(t, int32(1), repo.backfillCalls.Load())
+		require.Equal(t, 0, repo.updateCredCalls, "atomic partial backfill must not call full UpdateCredentials")
+
+		stored, err := repo.GetByID(context.Background(), initial.ID)
+		require.NoError(t, err)
+		require.Equal(t, "proj-safe-backfill", stored.GetCredential("project_id"))
+		require.Equal(t, map[string]any{"b": "b"}, stored.Credentials["model_mapping"], "removed model 'a' must remain deleted")
+	})
+
+	t.Run("Antigravity persistBackfilledOAuthProjectID skips stale rotated snapshot and preserves model_mapping", func(t *testing.T) {
+		initial := &Account{
+			ID:       642,
+			Platform: PlatformAntigravity,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":   "ag-at-initial",
+				"refresh_token":  "ag-rt-initial",
+				"_token_version": int64(1),
+				"model_mapping":  map[string]any{"a": "a", "b": "b"},
+			},
+		}
+		staleSnapshot := cloneAccountForBatchTest(initial)
+		casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(initial)}
+		testSvc := &AccountTestService{accountRepo: casRepo}
+		_, err := testSvc.RemoveAccountModels(context.Background(), initial.ID, []string{"a"})
+		require.NoError(t, err)
+
+		// Concurrently rotate credentials
+		live, err := casRepo.GetByID(context.Background(), initial.ID)
+		require.NoError(t, err)
+		rot := deepCopyAnyMap(live.Credentials)
+		rot["refresh_token"] = "ag-rt-rotated"
+		rot["access_token"] = "ag-at-rotated"
+		rot["_token_version"] = int64(2)
+		applied, err := casRepo.UpdateOAuthCredentialsIfUnchanged(
+			context.Background(), initial.ID, PlatformAntigravity, AccountTypeOAuth, live.Credentials, live.ProxyID, rot,
+		)
+		require.NoError(t, err)
+		require.True(t, applied)
+		callsBefore := casRepo.updateCredCalls
+
+		err = persistBackfilledOAuthProjectID(context.Background(), casRepo, staleSnapshot, "ag-at-initial", "ag-proj-backfill", "")
+		require.NoError(t, err)
+		require.Equal(t, callsBefore, casRepo.updateCredCalls)
+
+		stored, err := casRepo.GetByID(context.Background(), initial.ID)
+		require.NoError(t, err)
+		require.Equal(t, "ag-rt-rotated", stored.GetCredential("refresh_token"))
+		require.Equal(t, map[string]any{"b": "b"}, stored.Credentials["model_mapping"])
+	})
+}
+
+// P0-3 regression: generic 404, HTML 404 (even mentioning "models"), project/org
+// errors, and 401/402/429/503 (even containing "model_not_found") must NEVER be
+// marked removable_failure=true; only explicit structured model errors qualify.
+func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	runTypeSafe := func(t *testing.T, statusCode int, contentType, body string) map[string]any {
+		t.Helper()
+		acc := &Account{
+			ID:       650,
+			Platform: PlatformTypeSafe,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":       "ts-key",
+				"base_url":      "https://typesafe.example.com",
+				"model_mapping": map[string]any{"jev-a": "jev-a", "jev-b": "jev-b"},
+			},
+		}
+		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: statusCode,
+				Header:     http.Header{"Content-Type": []string{contentType}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}}
+		svc := &AccountTestService{
+			accountRepo:  newBatchTestAccountRepo(acc),
+			httpUpstream: upstream,
+			cfg:          &config.Config{},
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/650/test/batch", nil)
+		_, err := svc.BatchTestAccountConnections(c, acc.ID, BatchTestAccountInput{
+			ModelIDs:    []string{"jev-a"},
+			Concurrency: 1,
+		})
+		require.NoError(t, err)
+		for _, ev := range parseBatchSSEEvents(t, rec.Body.String()) {
+			if ev["type"] == "model_complete" && ev["model_id"] == "jev-a" {
+				return ev
+			}
+		}
+		t.Fatalf("missing model_complete event")
+		return nil
+	}
+
+	cases := []struct {
+		name          string
+		statusCode    int
+		contentType   string
+		body          string
+		wantRemovable bool
+		wantCategory  string
+	}{
+		{
+			name:          "generic JSON 404 Not Found is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"detail":"Not Found"}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "HTML 404 mentioning /models/stream is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "text/html",
+			body:          `<!doctype html><html>Cannot POST /models/stream</html>`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "400 The project does not exist is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"The project does not exist"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "403 You do not have access to this organization is NOT removable",
+			statusCode:    http.StatusForbidden,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"You do not have access to this organization"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "401 with model_not_found in body is STILL auth_error and NOT removable",
+			statusCode:    http.StatusUnauthorized,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"model_not_found","message":"The model foo does not exist"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAuthError,
+		},
+		{
+			name:          "429 with model_not_found in body is STILL quota_error and NOT removable",
+			statusCode:    http.StatusTooManyRequests,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"model_not_found","message":"The model foo does not exist"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryQuotaError,
+		},
+		{
+			name:          "503 with model_not_found in body is STILL upstream_server_error and NOT removable",
+			statusCode:    http.StatusServiceUnavailable,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"model_not_found","message":"The model foo does not exist"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUpstreamServerError,
+		},
+		{
+			name:          "structured 404 model_not_found IS removable model_error",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"model_not_found","message":"The model foo does not exist"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "Anthropic 404 not_found_error with model: prefix IS removable model_error",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"type":"error","error":{"type":"not_found_error","message":"model: claude-nonexistent"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "Gemini 404 models/<id> is not found IS removable model_error",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"code":404,"message":"models/gemini-bad is not found for API version v1beta","status":"NOT_FOUND"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := runTypeSafe(t, tc.statusCode, tc.contentType, tc.body)
+			require.Equal(t, tc.wantCategory, ev["error_category"])
+			if tc.wantRemovable {
+				require.Equal(t, true, ev["removable_failure"])
+				require.NotEqual(t, true, ev["account_level"])
+			} else {
+				require.NotEqual(t, true, ev["removable_failure"])
+			}
+		})
+	}
+}
+
+type stubGeminiOAuthClientForR3 struct {
+	resp *geminicli.TokenResponse
+	err  error
+}
+
+func (s *stubGeminiOAuthClientForR3) ExchangeCode(context.Context, string, string, string, string, string) (*geminicli.TokenResponse, error) {
+	return nil, nil
+}
+
+func (s *stubGeminiOAuthClientForR3) RefreshToken(context.Context, string, string, string) (*geminicli.TokenResponse, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.resp, nil
+}
+
+// P1-3 regression: real GeminiTokenRefresher under read-only batch test mode
+// persists rotated OAuth tokens while NEVER persisting newly discovered
+// project_id/tier_id to the repository, yet still routes upstream requests to
+// cloudcode-pa.googleapis.com with the discovered project_id across cold, warm,
+// and expired-refresh paths.
+func TestBatchTestAccountConnections_GeminiRealRefresherReadOnlyDoesNotPersistProjectID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	expiredAcc := &Account{
+		ID:          660,
+		Platform:    PlatformGemini,
+		Type:        AccountTypeOAuth,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"access_token":           "expired-ca-tok",
+			"refresh_token":          "rt-ca-initial",
+			"oauth_type":             "code_assist",
+			"auto_detect_project_id": "true",
+			"expires_at":             time.Now().Add(-15 * time.Minute).Format(time.RFC3339),
+			// intentionally missing project_id and tier_id in DB
+		},
+	}
+	casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(expiredAcc)}
+	cache := newInMemoryCountingTokenCache(true)
+
+	var loadCalls atomic.Int32
+	oauthSvc := NewGeminiOAuthService(
+		nil,
+		&stubGeminiOAuthClientForR3{
+			resp: &geminicli.TokenResponse{
+				AccessToken:  "rotated-ca-tok",
+				RefreshToken: "rt-ca-rotated",
+				ExpiresIn:    3600,
+				TokenType:    "Bearer",
+			},
+		},
+		&stubGeminiCodeAssistClient{
+			projectID: "discovered-ro-proj-999",
+			tierID:    "gcp_standard",
+			calls:     &loadCalls,
+		},
+		nil,
+		&config.Config{},
+	)
+	defer oauthSvc.Stop()
+
+	realRefresher := NewGeminiTokenRefresher(oauthSvc)
+	geminiTP := NewGeminiTokenProvider(casRepo, cache, oauthSvc)
+	geminiTP.SetRefreshAPI(NewOAuthRefreshAPI(casRepo, cache), realRefresher)
+
+	var mu sync.Mutex
+	var seenURLs []string
+	var seenBodies []string
+	upstream := &funcHTTPUpstream{
+		handler: func(req *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(req.Body)
+			mu.Lock()
+			seenURLs = append(seenURLs, req.URL.String())
+			seenBodies = append(seenBodies, string(raw))
+			mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader("data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n")),
+			}, nil
+		},
+	}
+
+	svc := &AccountTestService{
+		accountRepo:         casRepo,
+		geminiTokenProvider: geminiTP,
+		httpUpstream:        upstream,
+		cfg:                 &config.Config{},
+	}
+
+	runOnce := func(t *testing.T) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/660/test/batch", nil)
+		summary, err := svc.BatchTestAccountConnections(c, 660, BatchTestAccountInput{
+			ModelIDs:           []string{"gemini-2.5-flash"},
+			Concurrency:        1,
+			MutateAccountState: false,
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, summary.Succeeded)
+	}
+
+	// 1. Expired refresh path (uses real GeminiTokenRefresher -> LoadCodeAssist discovery)
+	runOnce(t)
+	storedAfterRefresh, err := casRepo.GetByID(context.Background(), 660)
+	require.NoError(t, err)
+	require.Equal(t, "rotated-ca-tok", storedAfterRefresh.GetCredential("access_token"), "rotated OAuth token must persist")
+	require.Equal(t, "rt-ca-rotated", storedAfterRefresh.GetCredential("refresh_token"))
+	require.Empty(t, storedAfterRefresh.GetCredential("project_id"), "read-only refresh must NOT persist newly discovered project_id to repo")
+	require.Empty(t, storedAfterRefresh.GetCredential("tier_id"), "read-only refresh must NOT persist newly discovered tier_id to repo")
+
+	// 2. Warm cache hit path (subsequent read-only batch)
+	runOnce(t)
+	storedAfterWarm, err := casRepo.GetByID(context.Background(), 660)
+	require.NoError(t, err)
+	require.Empty(t, storedAfterWarm.GetCredential("project_id"), "warm read-only run must NOT persist project_id to repo")
+
+	// 3. Cold cache path (clear cache while token is valid)
+	require.NoError(t, cache.DeleteAccessToken(context.Background(), GeminiTokenCacheKey(storedAfterWarm)))
+	runOnce(t)
+	storedAfterCold, err := casRepo.GetByID(context.Background(), 660)
+	require.NoError(t, err)
+	require.Empty(t, storedAfterCold.GetCredential("project_id"), "cold read-only run must NOT persist project_id to repo")
+
+	require.Len(t, seenURLs, 3)
+	for i := range seenURLs {
+		require.Contains(t, seenURLs[i], "cloudcode-pa.googleapis.com")
+		require.Contains(t, seenURLs[i], "v1internal:streamGenerateContent")
+		require.Contains(t, seenBodies[i], `"project":"discovered-ro-proj-999"`)
+	}
+}
+
+// sequenceTokenCache returns scripted results on successive GetAccessToken calls
+// for reproducing P1-4 (1st miss, 2nd returns stale expired token identical to
+// account's local expired token while LockHeld=true).
+type sequenceTokenCache struct {
+	mu         sync.Mutex
+	responses  []string
+	idx        int
+	lockResult bool
+	setCalls   atomic.Int32
+}
+
+func (c *sequenceTokenCache) GetAccessToken(_ context.Context, _ string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.idx >= len(c.responses) {
+		if len(c.responses) == 0 {
+			return "", errors.New("miss")
+		}
+		last := c.responses[len(c.responses)-1]
+		if last == "" {
+			return "", errors.New("miss")
+		}
+		return last, nil
+	}
+	v := c.responses[c.idx]
+	c.idx++
+	if v == "" {
+		return "", errors.New("miss")
+	}
+	return v, nil
+}
+
+func (c *sequenceTokenCache) SetAccessToken(_ context.Context, _ string, _ string, _ time.Duration) error {
+	c.setCalls.Add(1)
+	return nil
+}
+
+func (c *sequenceTokenCache) DeleteAccessToken(_ context.Context, _ string) error { return nil }
+func (c *sequenceTokenCache) AcquireRefreshLock(_ context.Context, _ string, _ time.Duration) (bool, error) {
+	return c.lockResult, nil
+}
+func (c *sequenceTokenCache) ReleaseRefreshLock(_ context.Context, _ string) error { return nil }
+
+// P1-4 regression: AntigravityTokenProvider must reject cached tokens identical
+// to a locally known expired access_token (across initial lookup, LockHeld
+// wait, and cache writes) unless DB proves a renewed future expires_at.
+func TestAntigravityTokenProvider_RejectsStaleExpiredCachedTokenMatchingLocal(t *testing.T) {
+	t.Run("read-only LockHeld wait rejects stale identical expired cached token", func(t *testing.T) {
+		acc := &Account{
+			ID:       670,
+			Platform: PlatformAntigravity,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":  "expired-ag-tok",
+				"refresh_token": "ag-rt",
+				"project_id":    "ag-proj",
+				"expires_at":    time.Now().Add(-15 * time.Minute).Format(time.RFC3339),
+			},
+		}
+		repo := newBatchTestAccountRepo(acc)
+		// 1st cache lookup misses; subsequent lookups during LockHeld wait return
+		// the stale expired token string identical to local access_token.
+		cache := &sequenceTokenCache{
+			responses:  []string{"", "expired-ag-tok"},
+			lockResult: false, // LockHeld = true
+		}
+		agTP := NewAntigravityTokenProvider(repo, cache, nil)
+		agTP.SetRefreshAPI(NewOAuthRefreshAPI(repo, cache), &refreshAPIExecutorStub{needsRefresh: true})
+
+		tok, err := agTP.GetAccessToken(withAccountTestReadOnly(context.Background()), acc)
+		require.Error(t, err)
+		require.Empty(t, tok)
+		require.Equal(t, 0, repo.setTempUnschedCalls, "read-only mode must not mark temp unschedulable")
+		require.Equal(t, int32(0), cache.setCalls.Load(), "expired token must never be written back to cache")
+	})
+
+	t.Run("non-read-only fallback does not cache an already-expired token with 1m TTL", func(t *testing.T) {
+		acc := &Account{
+			ID:       671,
+			Platform: PlatformAntigravity,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":  "expired-ag-tok",
+				"refresh_token": "ag-rt",
+				"project_id":    "ag-proj",
+				"expires_at":    time.Now().Add(-15 * time.Minute).Format(time.RFC3339),
+			},
+		}
+		repo := newBatchTestAccountRepo(acc)
+		cache := &sequenceTokenCache{
+			responses:  []string{"expired-ag-tok"},
+			lockResult: false,
+		}
+		agTP := NewAntigravityTokenProvider(repo, cache, nil)
+		agTP.SetRefreshAPI(NewOAuthRefreshAPI(repo, cache), &refreshAPIExecutorStub{needsRefresh: true})
+
+		tok, err := agTP.GetAccessToken(context.Background(), acc)
+		require.NoError(t, err)
+		require.Equal(t, "expired-ag-tok", tok)
+		require.Equal(t, int32(0), cache.setCalls.Load(), "expired token must not be written back into cache")
+	})
+}
+
+// P1-5 regression: fast batch paths (all-skipped TypeSafe models or immediate
+// Antigravity prewarm failure) must ALWAYS drain and flush every model_complete
+// AND exactly one batch_complete to the SSE response even under GOMAXPROCS=1.
+func TestBatchTestAccountConnections_FastPathsEmitAllEventsAndBatchComplete(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("TypeSafe all-skipped fast path emits model_complete and unique batch_complete", func(t *testing.T) {
+		acc := &Account{
+			ID:       680,
+			Platform: PlatformTypeSafe,
+			Type:     AccountTypeAPIKey,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"api_key":       "ts-key",
+				"model_mapping": map[string]any{"jev-1.16.0": "jev-1.16.0"},
+			},
+		}
+		svc := &AccountTestService{
+			accountRepo: newBatchTestAccountRepo(acc),
+			cfg:         &config.Config{},
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/680/test/batch", nil)
+
+		summary, err := svc.BatchTestAccountConnections(c, acc.ID, BatchTestAccountInput{
+			ModelIDs:    []string{"unknown-1", "unknown-2"},
+			Concurrency: 1,
+		})
+		require.NoError(t, err)
+		require.Equal(t, 2, summary.Skipped)
+
+		events := parseBatchSSEEvents(t, rec.Body.String())
+		modelCompleteCount := 0
+		batchCompleteCount := 0
+		for _, ev := range events {
+			switch ev["type"] {
+			case "model_complete":
+				modelCompleteCount++
+				require.Equal(t, BatchModelStatusSkipped, ev["status"])
+			case "batch_complete":
+				batchCompleteCount++
+			}
+		}
+		require.Equal(t, 2, modelCompleteCount, "SSE output must contain all 2 skipped model_complete events")
+		require.Equal(t, 1, batchCompleteCount, "SSE output must contain exactly 1 batch_complete event")
+	})
+
+	t.Run("Antigravity immediate prewarm failure emits all model_complete and unique batch_complete", func(t *testing.T) {
+		acc := &Account{
+			ID:       681,
+			Platform: PlatformAntigravity,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				// Missing access_token -> immediate prewarm error without sleeping
+				"project_id": "ag-proj",
+			},
+		}
+		repo := newBatchTestAccountRepo(acc)
+		agTP := NewAntigravityTokenProvider(repo, nil, nil)
+		agGateway := &AntigravityGatewayService{
+			accountRepo:   repo,
+			tokenProvider: agTP,
+		}
+		svc := &AccountTestService{
+			accountRepo:               repo,
+			antigravityGatewayService: agGateway,
+			cfg:                       &config.Config{},
+		}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/681/test/batch", nil)
+
+		summary, err := svc.BatchTestAccountConnections(c, acc.ID, BatchTestAccountInput{
+			ModelIDs:    []string{"gemini-2.5-flash", "gemini-2.5-pro"},
+			Concurrency: 1,
+		})
+		require.NoError(t, err)
+		require.Equal(t, 2, summary.Failed)
+
+		events := parseBatchSSEEvents(t, rec.Body.String())
+		modelCompleteCount := 0
+		batchCompleteCount := 0
+		for _, ev := range events {
+			switch ev["type"] {
+			case "model_complete":
+				modelCompleteCount++
+				require.Equal(t, BatchModelStatusError, ev["status"])
+				require.Equal(t, true, ev["account_level"])
+				require.NotEqual(t, true, ev["removable_failure"])
+			case "batch_complete":
+				batchCompleteCount++
+			}
+		}
+		require.Equal(t, 2, modelCompleteCount, "SSE output must contain all 2 failed model_complete events")
+		require.Equal(t, 1, batchCompleteCount, "SSE output must contain exactly 1 batch_complete event")
+	})
+}
+
 var _ *tlsfingerprint.Profile

@@ -208,6 +208,8 @@ func (p *GeminiTokenProvider) ensureAutoDetectedProjectID(
 
 	if activeAccount.Credentials == nil {
 		activeAccount.Credentials = make(map[string]any)
+	} else {
+		activeAccount.Credentials = deepCopyAnyMap(activeAccount.Credentials)
 	}
 	activeAccount.Credentials["project_id"] = detected
 	if tierID != "" {
@@ -216,6 +218,8 @@ func (p *GeminiTokenProvider) ensureAutoDetectedProjectID(
 	if callerAccount != nil && callerAccount != activeAccount {
 		if callerAccount.Credentials == nil {
 			callerAccount.Credentials = make(map[string]any)
+		} else {
+			callerAccount.Credentials = deepCopyAnyMap(callerAccount.Credentials)
 		}
 		callerAccount.Credentials["project_id"] = detected
 		if tierID != "" {
@@ -223,8 +227,94 @@ func (p *GeminiTokenProvider) ensureAutoDetectedProjectID(
 		}
 	}
 	if !isAccountTestReadOnly(ctx) {
-		_ = persistAccountCredentials(ctx, p.accountRepo, activeAccount, activeAccount.Credentials)
+		if backfillErr := persistBackfilledOAuthProjectID(ctx, p.accountRepo, activeAccount, accessToken, detected, tierID); backfillErr != nil {
+			slog.Warn("gemini_project_id_backfill_persist_failed",
+				"account_id", activeAccount.ID,
+				"error", backfillErr,
+			)
+		}
 	}
+}
+
+// persistBackfilledOAuthProjectID conditionally persists a newly discovered
+// project_id (and optional tier_id) without full-column UpdateCredentials
+// overwrites that could roll back concurrently rotated tokens or resurrect
+// removed model_mapping entries.
+func persistBackfilledOAuthProjectID(
+	ctx context.Context,
+	repo AccountRepository,
+	snapshot *Account,
+	accessToken string,
+	projectID string,
+	tierID string,
+) error {
+	if repo == nil || snapshot == nil || snapshot.IsCredentialShadow() || isAccountTestReadOnly(ctx) {
+		return nil
+	}
+	projectID = strings.TrimSpace(projectID)
+	tierID = strings.TrimSpace(tierID)
+	if projectID == "" {
+		return nil
+	}
+	expectedAT := strings.TrimSpace(accessToken)
+	if expectedAT == "" {
+		expectedAT = strings.TrimSpace(snapshot.GetCredential("access_token"))
+	}
+	expectedRT := snapshot.GetCredential("refresh_token")
+	expectedVer := snapshot.GetCredentialAsInt64("_token_version")
+
+	if backfillRepo, ok := repo.(AccountProjectIDBackfillRepository); ok {
+		_, err := backfillRepo.BackfillOAuthProjectIDIfMissing(
+			ctx,
+			snapshot.ID,
+			snapshot.Platform,
+			expectedAT,
+			expectedRT,
+			expectedVer,
+			projectID,
+			tierID,
+		)
+		return err
+	}
+
+	// Fallback when the repository does not expose BackfillOAuthProjectIDIfMissing:
+	// reread the latest row, verify OAuth identity/tokens did not rotate and
+	// project_id is still missing, then patch ONLY project_id/tier_id onto the
+	// latest row (using CAS when available).
+	latest, err := repo.GetByID(ctx, snapshot.ID)
+	if err != nil || latest == nil {
+		return err
+	}
+	if !genericOAuthIdentityUnchanged(snapshot, latest) {
+		return nil
+	}
+	if expectedAT != "" && strings.TrimSpace(latest.GetCredential("access_token")) != expectedAT {
+		return nil
+	}
+	if strings.TrimSpace(latest.GetCredential("project_id")) != "" {
+		return nil
+	}
+	patched := deepCopyAnyMap(latest.Credentials)
+	if patched == nil {
+		patched = make(map[string]any, 2)
+	}
+	patched["project_id"] = projectID
+	if tierID != "" {
+		patched["tier_id"] = tierID
+	}
+	if casRepo, ok := repo.(OAuthRefreshCredentialsCASRepository); ok {
+		_, casErr := casRepo.UpdateOAuthCredentialsIfUnchanged(
+			ctx,
+			latest.ID,
+			latest.Platform,
+			latest.Type,
+			latest.Credentials,
+			latest.ProxyID,
+			patched,
+		)
+		return casErr
+	}
+	return persistAccountCredentials(ctx, repo, latest, patched)
 }
 
 func (p *GeminiTokenProvider) getServiceAccountAccessToken(ctx context.Context, account *Account) (string, error) {

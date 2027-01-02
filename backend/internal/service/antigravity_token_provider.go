@@ -87,10 +87,11 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 
 	cacheKey := AntigravityTokenCacheKey(account)
 
-	// 1) Try cache first.
+	// 1) Try cache first, rejecting cached tokens identical to a locally known
+	// expired access_token unless DB confirms a renewed future expires_at.
 	if p.tokenCache != nil {
-		if token, err := p.tokenCache.GetAccessToken(ctx, cacheKey); err == nil && strings.TrimSpace(token) != "" {
-			return token, nil
+		if token, err := p.tokenCache.GetAccessToken(ctx, cacheKey); err == nil && p.isAcceptableCachedToken(ctx, account, token) {
+			return strings.TrimSpace(token), nil
 		}
 	}
 
@@ -115,8 +116,8 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 			}
 		} else if result.LockHeld {
 			if p.refreshPolicy.OnLockHeld == ProviderLockHeldWaitForCache && p.tokenCache != nil {
-				if token, cacheErr := p.tokenCache.GetAccessToken(ctx, cacheKey); cacheErr == nil && strings.TrimSpace(token) != "" {
-					return token, nil
+				if token, cacheErr := p.tokenCache.GetAccessToken(ctx, cacheKey); cacheErr == nil && p.isAcceptableCachedToken(ctx, account, token) {
+					return strings.TrimSpace(token), nil
 				}
 			}
 			tokenValid := strings.TrimSpace(account.GetCredential("access_token")) != "" &&
@@ -149,12 +150,19 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 	}
 
 	// Backfill project_id online when missing, with cooldown to avoid hammering.
+	// Use guarded partial backfill instead of full-column UpdateCredentials so
+	// concurrent token rotations or model_mapping edits are never overwritten.
 	if !isAccountTestReadOnly(ctx) && strings.TrimSpace(account.GetCredential("project_id")) == "" && p.antigravityOAuthService != nil {
 		if p.shouldAttemptBackfill(account.ID) {
 			p.markBackfillAttempted(account.ID)
 			if projectID, err := p.antigravityOAuthService.FillProjectID(ctx, account, accessToken); err == nil && projectID != "" {
+				if account.Credentials == nil {
+					account.Credentials = make(map[string]any)
+				} else {
+					account.Credentials = deepCopyAnyMap(account.Credentials)
+				}
 				account.Credentials["project_id"] = projectID
-				if updateErr := persistAccountCredentials(ctx, p.accountRepo, account, account.Credentials); updateErr != nil {
+				if updateErr := persistBackfilledOAuthProjectID(ctx, p.accountRepo, account, accessToken, projectID, ""); updateErr != nil {
 					slog.Warn("antigravity_project_id_backfill_persist_failed",
 						"account_id", account.ID,
 						"error", updateErr,
@@ -164,7 +172,7 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 		}
 	}
 
-	// 3) Populate cache with TTL.
+	// 3) Populate cache with TTL (never cache a token already known to be expired).
 	if p.tokenCache != nil {
 		latestAccount, isStale := CheckTokenVersion(ctx, account, p.accountRepo)
 		if isStale && latestAccount != nil {
@@ -174,6 +182,7 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 				return "", errors.New("access_token not found after version check")
 			}
 		} else {
+			shouldCache := true
 			ttl := 30 * time.Minute
 			if expiresAt != nil {
 				until := time.Until(*expiresAt)
@@ -183,10 +192,12 @@ func (p *AntigravityTokenProvider) GetAccessToken(ctx context.Context, account *
 				case until > 0:
 					ttl = until
 				default:
-					ttl = time.Minute
+					shouldCache = false
 				}
 			}
-			_ = p.tokenCache.SetAccessToken(ctx, cacheKey, accessToken, ttl)
+			if shouldCache {
+				_ = p.tokenCache.SetAccessToken(ctx, cacheKey, accessToken, ttl)
+			}
 		}
 	}
 
@@ -250,6 +261,41 @@ func AntigravityTokenCacheKey(account *Account) string {
 	return "ag:account:" + strconv.FormatInt(account.ID, 10)
 }
 
+func isKnownExpiredAntigravityToken(account *Account, candidate string) bool {
+	if account == nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(candidate)
+	if trimmed == "" {
+		return true
+	}
+	localToken := strings.TrimSpace(account.GetCredential("access_token"))
+	expiresAt := account.GetCredentialAsTime("expires_at")
+	return localToken != "" && trimmed == localToken && expiresAt != nil && !time.Now().Before(*expiresAt)
+}
+
+func (p *AntigravityTokenProvider) isAcceptableCachedToken(ctx context.Context, account *Account, cachedToken string) bool {
+	token := strings.TrimSpace(cachedToken)
+	if token == "" {
+		return false
+	}
+	if !isKnownExpiredAntigravityToken(account, token) {
+		return true
+	}
+	// Reject a cached value identical to the account's locally known expired
+	// token unless the durable DB row confirms a renewed future expires_at.
+	if p.accountRepo != nil && account != nil && account.ID > 0 {
+		if latest, err := p.accountRepo.GetByID(ctx, account.ID); err == nil && latest != nil {
+			latestToken := strings.TrimSpace(latest.GetCredential("access_token"))
+			latestExp := latest.GetCredentialAsTime("expires_at")
+			if latestToken == token && latestExp != nil && time.Now().Before(*latestExp) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p *AntigravityTokenProvider) waitForFreshTokenReadOnly(ctx context.Context, account *Account, cacheKey string) (string, bool) {
 	waitCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 	defer cancel()
@@ -258,7 +304,7 @@ func (p *AntigravityTokenProvider) waitForFreshTokenReadOnly(ctx context.Context
 
 	for {
 		if p.tokenCache != nil {
-			if token, err := p.tokenCache.GetAccessToken(waitCtx, cacheKey); err == nil && strings.TrimSpace(token) != "" {
+			if token, err := p.tokenCache.GetAccessToken(waitCtx, cacheKey); err == nil && p.isAcceptableCachedToken(waitCtx, account, token) {
 				return strings.TrimSpace(token), true
 			}
 		}

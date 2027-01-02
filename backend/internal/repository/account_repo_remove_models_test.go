@@ -198,8 +198,19 @@ func TestRemoveAccountExplicitModels_RejectsMalformedStructuresAndEmptyMappingWi
 func TestUpdateOAuthCredentialsIfUnchanged_GeminiAndAntigravityAtomicCASAndOutbox(t *testing.T) {
 	t.Parallel()
 
-	for _, platform := range []string{service.PlatformGemini, service.PlatformAntigravity} {
-		t.Run(platform+" applies when unchanged and misses when stale", func(t *testing.T) {
+	cases := []struct {
+		name         string
+		platform     string
+		expectedType string
+	}{
+		{name: "gemini oauth", platform: service.PlatformGemini, expectedType: service.AccountTypeOAuth},
+		{name: "antigravity oauth", platform: service.PlatformAntigravity, expectedType: service.AccountTypeOAuth},
+		{name: "anthropic setup-token", platform: service.PlatformAnthropic, expectedType: service.AccountTypeSetupToken},
+		{name: "anthropic oauth", platform: service.PlatformAnthropic, expectedType: service.AccountTypeOAuth},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+" applies when unchanged and misses when stale", func(t *testing.T) {
 			t.Parallel()
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
@@ -221,19 +232,77 @@ func TestUpdateOAuthCredentialsIfUnchanged_GeminiAndAntigravityAtomicCASAndOutbo
 
 			// 1. Stale credentials (0 rows updated -> applied=false)
 			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = \$1::jsonb,\s+updated_at = NOW\(\)\s+WHERE a\.id = \$2.*AND a\.platform = \$3.*AND a\.type = \$4.*AND a\.credentials = \$5::jsonb.*INSERT INTO scheduler_outbox`).
-				WithArgs(sqlmock.AnyArg(), int64(55), platform, service.AccountTypeOAuth, sqlmock.AnyArg(), nil, service.SchedulerOutboxEventAccountChanged).
+				WithArgs(sqlmock.AnyArg(), int64(55), tc.platform, tc.expectedType, sqlmock.AnyArg(), nil, service.SchedulerOutboxEventAccountChanged).
 				WillReturnResult(sqlmock.NewResult(0, 0))
 
-			applied, err := repo.UpdateOAuthCredentialsIfUnchanged(context.Background(), 55, platform, expectedCreds, nil, newCreds)
+			applied, err := repo.UpdateOAuthCredentialsIfUnchanged(context.Background(), 55, tc.platform, tc.expectedType, expectedCreds, nil, newCreds)
 			require.NoError(t, err)
 			require.False(t, applied)
 
 			// 2. Matching credentials (1 row updated -> applied=true)
 			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = \$1::jsonb,\s+updated_at = NOW\(\)\s+WHERE a\.id = \$2.*AND a\.platform = \$3.*AND a\.type = \$4.*AND a\.credentials = \$5::jsonb.*INSERT INTO scheduler_outbox`).
-				WithArgs(sqlmock.AnyArg(), int64(55), platform, service.AccountTypeOAuth, sqlmock.AnyArg(), nil, service.SchedulerOutboxEventAccountChanged).
+				WithArgs(sqlmock.AnyArg(), int64(55), tc.platform, tc.expectedType, sqlmock.AnyArg(), nil, service.SchedulerOutboxEventAccountChanged).
 				WillReturnResult(sqlmock.NewResult(0, 1))
 
-			applied, err = repo.UpdateOAuthCredentialsIfUnchanged(context.Background(), 55, platform, expectedCreds, nil, newCreds)
+			applied, err = repo.UpdateOAuthCredentialsIfUnchanged(context.Background(), 55, tc.platform, tc.expectedType, expectedCreds, nil, newCreds)
+			require.NoError(t, err)
+			require.True(t, applied)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+
+	t.Run("rejects unsupported platform/type combination without executing SQL", func(t *testing.T) {
+		t.Parallel()
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+		t.Cleanup(func() { _ = client.Close() })
+		repo := newAccountRepositoryWithSQL(client, db, nil)
+
+		applied, err := repo.UpdateOAuthCredentialsIfUnchanged(
+			context.Background(),
+			55,
+			service.PlatformGemini,
+			service.AccountTypeSetupToken,
+			map[string]any{"access_token": "old"},
+			nil,
+			map[string]any{"access_token": "new"},
+		)
+		require.Error(t, err)
+		require.False(t, applied)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestBackfillOAuthProjectIDIfMissing_PatchesOnlyProjectIDAndTierIDAtomically(t *testing.T) {
+	t.Parallel()
+
+	for _, platform := range []string{service.PlatformGemini, service.PlatformAntigravity} {
+		t.Run(platform+" patches via jsonb_set when unchanged and skips when rotated", func(t *testing.T) {
+			t.Parallel()
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+			t.Cleanup(func() { _ = client.Close() })
+			repo := newAccountRepositoryWithSQL(client, db, nil)
+
+			// 1. Rotated refresh_token / token_version -> 0 rows affected
+			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = CASE.*jsonb_set.*\{project_id\}.*WHERE a\.id = \$1.*AND a\.platform = \$2.*AND a\.type = \$3.*project_id.*refresh_token.*_token_version.*access_token.*INSERT INTO scheduler_outbox`).
+				WithArgs(int64(66), platform, service.AccountTypeOAuth, "rt-initial", int64(1), "proj-1", "gcp_standard", "at-old", service.SchedulerOutboxEventAccountChanged).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+
+			applied, err := repo.BackfillOAuthProjectIDIfMissing(context.Background(), 66, platform, "at-old", "rt-initial", 1, "proj-1", "gcp_standard")
+			require.NoError(t, err)
+			require.False(t, applied)
+
+			// 2. Unchanged identity & empty project_id -> 1 row affected + outbox
+			mock.ExpectExec(`(?s)WITH updated AS \(\s*UPDATE accounts AS a\s+SET credentials = CASE.*jsonb_set.*\{project_id\}.*INSERT INTO scheduler_outbox`).
+				WithArgs(int64(66), platform, service.AccountTypeOAuth, "rt-current", int64(2), "proj-1", "", "at-live", service.SchedulerOutboxEventAccountChanged).
+				WillReturnResult(sqlmock.NewResult(0, 1))
+
+			applied, err = repo.BackfillOAuthProjectIDIfMissing(context.Background(), 66, platform, "at-live", "rt-current", 2, "proj-1", "")
 			require.NoError(t, err)
 			require.True(t, applied)
 			require.NoError(t, mock.ExpectationsWereMet())

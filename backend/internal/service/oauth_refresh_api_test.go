@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/oauth"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/imroc/req/v3"
 	"github.com/stretchr/testify/require"
@@ -1388,6 +1389,7 @@ func (r *casAwareBatchAccountRepo) UpdateOAuthCredentialsIfUnchanged(
 	_ context.Context,
 	id int64,
 	platform string,
+	expectedType string,
 	expectedCredentials map[string]any,
 	expectedProxyID *int64,
 	credentials map[string]any,
@@ -1395,8 +1397,11 @@ func (r *casAwareBatchAccountRepo) UpdateOAuthCredentialsIfUnchanged(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.casCalls++
+	if !isAllowedOAuthRefreshCASPlatformType(platform, expectedType) {
+		return false, fmt.Errorf("unsupported OAuth CAS platform/type combination: %s/%s", platform, expectedType)
+	}
 	acc, ok := r.accounts[id]
-	if !ok || acc == nil || acc.Platform != platform || acc.Type != AccountTypeOAuth ||
+	if !ok || acc == nil || acc.Platform != platform || acc.Type != expectedType ||
 		!reflect.DeepEqual(acc.Credentials, expectedCredentials) ||
 		!reflect.DeepEqual(acc.ProxyID, expectedProxyID) {
 		return false, nil
@@ -1677,5 +1682,320 @@ func TestGeminiAndAntigravityOAuthRefresh_DoesNotResurrectRemovedModelMapping(t 
 		require.NoError(t, err)
 		require.Equal(t, "fallback-new-at", stored.GetCredential("access_token"))
 		require.Equal(t, map[string]any{"b": "b"}, stored.Credentials["model_mapping"])
+	})
+}
+
+// ---------- R3 P0-1, P1-1, P2-2 regression tests ----------
+
+type stubClaudeOAuthClientForR3 struct {
+	resp      *oauth.TokenResponse
+	err       error
+	onRefresh func(ctx context.Context)
+}
+
+func (s *stubClaudeOAuthClientForR3) GetOrganizationUUID(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (s *stubClaudeOAuthClientForR3) GetAuthorizationCode(context.Context, string, string, string, string, string, string) (string, error) {
+	return "", nil
+}
+
+func (s *stubClaudeOAuthClientForR3) ExchangeCodeForToken(context.Context, string, string, string, string, bool) (*oauth.TokenResponse, error) {
+	return nil, nil
+}
+
+func (s *stubClaudeOAuthClientForR3) RefreshToken(ctx context.Context, _ string, _ string) (*oauth.TokenResponse, error) {
+	if s.onRefresh != nil {
+		s.onRefresh(ctx)
+	}
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.resp, nil
+}
+
+// P0-1 regression: Anthropic setup-token accounts must persist rotated OAuth
+// credentials through UpdateOAuthCredentialsIfUnchanged with expectedType=setup-token,
+// preserve concurrent model removals, and refuse writes when account type changes.
+func TestClaudeSetupTokenRefreshCAS_SucceedsPreservesModelRemovalAndRejectsTypeChange(t *testing.T) {
+	t.Run("setup-token refreshes and persists cleanly through real ClaudeTokenRefresher and CAS", func(t *testing.T) {
+		acc := &Account{
+			ID:       720,
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeSetupToken,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":  "old-setup-at",
+				"refresh_token": "old-setup-rt",
+				"expires_at":    time.Now().Add(-5 * time.Minute).Format(time.RFC3339),
+			},
+		}
+		casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(acc)}
+		oauthSvc := NewOAuthService(nil, &stubClaudeOAuthClientForR3{
+			resp: &oauth.TokenResponse{
+				AccessToken:  "rotated-setup-at",
+				RefreshToken: "rotated-setup-rt",
+				TokenType:    "Bearer",
+				ExpiresIn:    28800,
+			},
+		})
+		defer oauthSvc.Stop()
+		refresher := NewClaudeTokenRefresher(oauthSvc)
+		require.True(t, refresher.CanRefresh(acc))
+
+		result, err := NewOAuthRefreshAPI(casRepo, nil).RefreshIfNeeded(context.Background(), acc, refresher, 15*time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.True(t, result.Refreshed)
+		require.Equal(t, 1, casRepo.casCalls, "matching setup-token row must succeed on 1st CAS attempt")
+
+		stored, err := casRepo.GetByID(context.Background(), acc.ID)
+		require.NoError(t, err)
+		require.Equal(t, AccountTypeSetupToken, stored.Type)
+		require.Equal(t, "rotated-setup-at", stored.GetCredential("access_token"))
+		require.Equal(t, "rotated-setup-rt", stored.GetCredential("refresh_token"))
+	})
+
+	t.Run("setup-token refresh interleaved with RemoveAccountModels preserves rotated tokens and deletion", func(t *testing.T) {
+		acc := &Account{
+			ID:       721,
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeSetupToken,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":  "old-setup-at",
+				"refresh_token": "old-setup-rt",
+				"expires_at":    time.Now().Add(-5 * time.Minute).Format(time.RFC3339),
+				"model_mapping": map[string]any{"a": "a", "b": "b"},
+			},
+		}
+		casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(acc)}
+		testSvc := &AccountTestService{accountRepo: casRepo}
+		oauthSvc := NewOAuthService(nil, &stubClaudeOAuthClientForR3{
+			onRefresh: func(ctx context.Context) {
+				_, removeErr := testSvc.RemoveAccountModels(ctx, acc.ID, []string{"a"})
+				require.NoError(t, removeErr)
+			},
+			resp: &oauth.TokenResponse{
+				AccessToken:  "rotated-setup-at",
+				RefreshToken: "rotated-setup-rt",
+				TokenType:    "Bearer",
+				ExpiresIn:    28800,
+			},
+		})
+		defer oauthSvc.Stop()
+		refresher := NewClaudeTokenRefresher(oauthSvc)
+
+		result, err := NewOAuthRefreshAPI(casRepo, nil).RefreshIfNeeded(context.Background(), acc, refresher, 15*time.Minute)
+		require.NoError(t, err)
+		require.True(t, result.Refreshed)
+		require.Equal(t, 2, casRepo.casCalls, "1st CAS misses on model removal, 2nd merged CAS succeeds")
+
+		stored, err := casRepo.GetByID(context.Background(), acc.ID)
+		require.NoError(t, err)
+		require.Equal(t, "rotated-setup-at", stored.GetCredential("access_token"))
+		require.Equal(t, "rotated-setup-rt", stored.GetCredential("refresh_token"))
+		require.Equal(t, map[string]any{"b": "b"}, stored.Credentials["model_mapping"])
+	})
+
+	t.Run("concurrent account type change during setup-token refresh aborts CAS overwrite", func(t *testing.T) {
+		acc := &Account{
+			ID:       722,
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeSetupToken,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":  "old-setup-at",
+				"refresh_token": "old-setup-rt",
+				"expires_at":    time.Now().Add(-5 * time.Minute).Format(time.RFC3339),
+			},
+		}
+		casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(acc)}
+		oauthSvc := NewOAuthService(nil, &stubClaudeOAuthClientForR3{
+			onRefresh: func(_ context.Context) {
+				casRepo.mu.Lock()
+				casRepo.accounts[acc.ID].Type = AccountTypeOAuth
+				casRepo.mu.Unlock()
+			},
+			resp: &oauth.TokenResponse{
+				AccessToken:  "stale-setup-at",
+				RefreshToken: "stale-setup-rt",
+				ExpiresIn:    28800,
+			},
+		})
+		defer oauthSvc.Stop()
+		refresher := NewClaudeTokenRefresher(oauthSvc)
+
+		result, err := NewOAuthRefreshAPI(casRepo, nil).RefreshIfNeeded(context.Background(), acc, refresher, 15*time.Minute)
+		require.NoError(t, err)
+		require.False(t, result.Refreshed)
+		require.Equal(t, 1, casRepo.casCalls)
+		require.Equal(t, 0, casRepo.updateCredCalls)
+		stored, err := casRepo.GetByID(context.Background(), acc.ID)
+		require.NoError(t, err)
+		require.Equal(t, AccountTypeOAuth, stored.Type)
+		require.Equal(t, "old-setup-at", stored.GetCredential("access_token"))
+	})
+}
+
+// P1-1 regression: Grok OAuth identity verification must include client_id,
+// sub, and team_id in both OAuthRefreshAPI and TokenRefreshService fallback.
+func TestGrokOAuthRefreshCAS_IdentityFieldsClientIDSubTeamIDStopMerge(t *testing.T) {
+	fields := []struct {
+		field    string
+		oldValue string
+		newValue string
+	}{
+		{field: "client_id", oldValue: "cid-1", newValue: "cid-2"},
+		{field: "sub", oldValue: "sub-1", newValue: "sub-2"},
+		{field: "team_id", oldValue: "team-1", newValue: "team-2"},
+	}
+
+	for _, tc := range fields {
+		t.Run("OAuthRefreshAPI skips merge when "+tc.field+" changes concurrently", func(t *testing.T) {
+			account := &Account{
+				ID:       730,
+				Platform: PlatformGrok,
+				Type:     AccountTypeOAuth,
+				Status:   StatusActive,
+				Credentials: map[string]any{
+					"access_token":   "same-at",
+					"refresh_token":  "same-rt",
+					"_token_version": int64(1),
+					"email":          "same@example.com",
+					"client_id":      "cid-1",
+					"sub":            "sub-1",
+					"team_id":        "team-1",
+					"model_mapping":  map[string]any{"a": "a", "b": "b"},
+				},
+			}
+			repo := &refreshAPIAccountRepo{account: account}
+			repo.beforeSuccessCAS = func(r *refreshAPIAccountRepo) {
+				updated := deepCopyAnyMap(r.account.Credentials)
+				updated[tc.field] = tc.newValue
+				r.account.Credentials = updated
+			}
+			executor := &dynamicRefreshExecutor{
+				canRefresh:       true,
+				cacheKey:         "test:r3:grok:id:" + tc.field,
+				needsRefreshFunc: func() bool { return true },
+				refreshFunc: func(_ context.Context, fresh *Account) (map[string]any, error) {
+					return MergeCredentials(deepCopyAnyMap(fresh.Credentials), map[string]any{
+						"access_token":  "rotated-at",
+						"refresh_token": "rotated-rt",
+						tc.field:        tc.oldValue,
+					}), nil
+				},
+			}
+
+			result, err := NewOAuthRefreshAPI(repo, nil).RefreshIfNeeded(context.Background(), account, executor, time.Hour)
+			require.NoError(t, err)
+			require.False(t, result.Refreshed, "changing %s must stop Grok CAS retry merge", tc.field)
+			require.Equal(t, 1, repo.successCASCalls)
+			require.Zero(t, repo.updateCredentialsCalls)
+			require.Equal(t, tc.newValue, repo.account.GetCredential(tc.field))
+		})
+
+		t.Run("TokenRefreshService fallback skips merge when "+tc.field+" changes concurrently", func(t *testing.T) {
+			acc := &Account{
+				ID:       731,
+				Platform: PlatformGrok,
+				Type:     AccountTypeOAuth,
+				Status:   StatusActive,
+				Credentials: map[string]any{
+					"access_token":   "same-at",
+					"refresh_token":  "same-rt",
+					"_token_version": int64(1),
+					"email":          "same@example.com",
+					"client_id":      "cid-1",
+					"sub":            "sub-1",
+					"team_id":        "team-1",
+				},
+			}
+			casRepo := &casAwareBatchAccountRepo{batchTestAccountRepo: newBatchTestAccountRepo(acc)}
+			refresher := &dynamicRefreshExecutor{
+				canRefresh:       true,
+				cacheKey:         "test:r3:grok:trs:" + tc.field,
+				needsRefreshFunc: func() bool { return true },
+				refreshFunc: func(_ context.Context, fresh *Account) (map[string]any, error) {
+					stale := deepCopyAnyMap(fresh.Credentials)
+					casRepo.mu.Lock()
+					casRepo.accounts[acc.ID].Credentials[tc.field] = tc.newValue
+					casRepo.mu.Unlock()
+					return MergeCredentials(stale, map[string]any{
+						"access_token":  "rotated-at",
+						"refresh_token": "rotated-rt",
+						tc.field:        tc.oldValue,
+					}), nil
+				},
+			}
+			trs := &TokenRefreshService{
+				accountRepo: casRepo,
+				cfg:         &config.TokenRefreshConfig{MaxRetries: 1},
+			}
+			err := trs.refreshWithRetry(context.Background(), acc, refresher, nil, time.Hour)
+			require.ErrorIs(t, err, errRefreshSkipped)
+			require.Equal(t, 0, casRepo.updateCredCalls)
+			stored, readErr := casRepo.GetByID(context.Background(), acc.ID)
+			require.NoError(t, readErr)
+			require.Equal(t, tc.newValue, stored.GetCredential(tc.field))
+		})
+	}
+}
+
+// P2-2 regression: non-CAS repository fallback must fail closed when GetByID
+// fails or returns nil, performing zero UpdateCredentials calls.
+func TestPersistGenericOAuthRefreshCredentials_NonCASRereadFailureFailsClosed(t *testing.T) {
+	t.Run("GetByID error fails closed without writing credentials", func(t *testing.T) {
+		acc := &Account{
+			ID:       740,
+			Platform: PlatformGemini,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token":  "old-at",
+				"model_mapping": map[string]any{"a": "a"},
+			},
+		}
+		repo := &refreshAPIAccountRepo{
+			account:    acc,
+			getByIDErr: errors.New("database read timeout"),
+		}
+
+		_, _, applied, err := persistGenericOAuthRefreshCredentials(
+			context.Background(),
+			repo,
+			snapshotOAuthRefreshAccount(acc),
+			map[string]any{"access_token": "new-at", "model_mapping": map[string]any{"a": "a"}},
+		)
+		require.Error(t, err)
+		require.False(t, applied)
+		require.Zero(t, repo.updateCalls)
+		require.Zero(t, repo.updateCredentialsCalls)
+	})
+
+	t.Run("GetByID nil account fails closed without writing credentials", func(t *testing.T) {
+		acc := &Account{
+			ID:       741,
+			Platform: PlatformGemini,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+			Credentials: map[string]any{
+				"access_token": "old-at",
+			},
+		}
+		repo := &refreshAPIAccountRepo{account: nil}
+
+		_, _, applied, err := persistGenericOAuthRefreshCredentials(
+			context.Background(),
+			repo,
+			snapshotOAuthRefreshAccount(acc),
+			map[string]any{"access_token": "new-at"},
+		)
+		require.ErrorIs(t, err, ErrAccountNotFound)
+		require.False(t, applied)
+		require.Zero(t, repo.updateCalls)
+		require.Zero(t, repo.updateCredentialsCalls)
 	})
 }

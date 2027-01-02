@@ -684,6 +684,26 @@ const ACCOUNT_LEVEL_ERROR_CODES = new Set([
   'internal_panic'
 ])
 const ACCOUNT_LEVEL_ERROR_CATEGORIES = new Set(['auth_error', 'quota_error', 'account_error'])
+const NON_REMOVABLE_ERROR_CODES = new Set([
+  'timeout',
+  'canceled',
+  'auth_error',
+  'quota_error',
+  'upstream_server_error',
+  'transport_error',
+  'account_error',
+  'unknown_error',
+  'account_credential_error',
+  'agent_identity_task_missing',
+  'agent_identity_task_invalid',
+  'internal_panic',
+  'unsupported_model',
+  'unsupported_wildcard_model',
+  'invalid_event',
+  'stream_interrupted',
+  'incomplete_results',
+  'request_failed'
+])
 
 type BatchRowStatus = 'pending' | 'running' | 'success' | 'error' | 'skipped' | 'canceled' | 'unverified'
 type StatusFilterKey = 'all' | 'success' | 'error' | 'skipped' | 'canceled' | 'unverified'
@@ -1108,9 +1128,9 @@ const failedModelIds = computed(() =>
 )
 
 // Strictly allow removing only backend-authorized model-level failures that
-// belong to the account's valid explicit removable model configuration.
-// Transport, auth (401), quota (429), 5xx, premature EOF (unverified), malformed
-// SSE events, and malformed mappings are never eligible for model removal.
+// carry error_category === 'model_error', non-account-level flags, no
+// contradictory non-model error_code, and belong to the account's valid
+// explicit removable model configuration.
 const removableFailedModelIds = computed(() => {
   if (explicitAccountInfo.value.hasMalformedConfig) {
     return [] as string[]
@@ -1121,6 +1141,8 @@ const removableFailedModelIds = computed(() => {
         row.status === 'error' &&
         row.serverConfirmedFailure &&
         row.removableFailure &&
+        row.errorCategory === 'model_error' &&
+        !NON_REMOVABLE_ERROR_CODES.has(row.errorCode.toLowerCase()) &&
         !row.accountLevelError &&
         explicitRemovableSet.value.has(row.modelId)
     )
@@ -1308,6 +1330,7 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
 
   const targetModelSet = new Set(uniqueModels)
   const rowMap = new Map(results.value.map((r) => [r.modelId, r]))
+  const terminalStatesByModel = new Map<string, BatchRowStatus>()
   const startedAt = Date.now()
   const runSeq = ++activeRunSeq
   const localController = new AbortController()
@@ -1331,7 +1354,7 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
           if (event.type === 'batch_complete') {
             sawBatchComplete = true
           }
-          handleBatchEvent(event, rowMap, targetModelSet)
+          handleBatchEvent(event, rowMap, targetModelSet, terminalStatesByModel)
         }
       }
     )
@@ -1378,10 +1401,24 @@ const startBatchTest = async (modelIds: string[], mergeIntoExisting: boolean) =>
   }
 }
 
+const markRowInvalidEvent = (row: BatchResultRow, event?: BatchTestSSEEvent) => {
+  row.status = 'unverified'
+  row.ttftMs = typeof event?.ttft_ms === 'number' ? event.ttft_ms : row.ttftMs
+  row.latencyMs = typeof event?.latency_ms === 'number' ? event.latency_ms : row.latencyMs
+  row.textPreview = event?.text_preview || ''
+  row.error = event?.error || t('admin.accounts.batchTest.invalidEventWarning')
+  row.errorCode = 'invalid_event'
+  row.errorCategory = ''
+  row.accountLevelError = false
+  row.serverConfirmedFailure = false
+  row.removableFailure = false
+}
+
 const handleBatchEvent = (
   event: BatchTestSSEEvent,
   rowMap: Map<string, BatchResultRow>,
-  targetModelSet: Set<string>
+  targetModelSet: Set<string>,
+  terminalStatesByModel: Map<string, BatchRowStatus>
 ) => {
   switch (event.type) {
     case 'batch_start':
@@ -1392,6 +1429,7 @@ const handleBatchEvent = (
 
     case 'model_start': {
       if (!event.model_id || !targetModelSet.has(event.model_id)) return
+      if (terminalStatesByModel.has(event.model_id)) return
       const row = rowMap.get(event.model_id)
       if (row) {
         row.status = 'running'
@@ -1413,41 +1451,67 @@ const handleBatchEvent = (
       const rawStatus = typeof event.status === 'string' ? event.status : ''
       const hasValidStatus = VALID_TERMINAL_MODEL_STATUSES.has(rawStatus)
       const hasValidSuccess = typeof event.success === 'boolean'
+      const hasValidAccountLevel =
+        event.account_level === undefined || typeof event.account_level === 'boolean'
       const statusConsistent =
         hasValidStatus &&
         hasValidSuccess &&
+        hasValidAccountLevel &&
         (rawStatus === 'success' ? event.success === true : event.success === false)
 
       if (!statusConsistent) {
-        row.status = 'unverified'
-        row.ttftMs = typeof event.ttft_ms === 'number' ? event.ttft_ms : null
-        row.latencyMs = typeof event.latency_ms === 'number' ? event.latency_ms : null
-        row.textPreview = event.text_preview || ''
-        row.error = event.error || t('admin.accounts.batchTest.invalidEventWarning')
-        row.errorCode = 'invalid_event'
-        row.errorCategory = ''
-        row.accountLevelError = false
-        row.serverConfirmedFailure = false
-        row.removableFailure = false
+        markRowInvalidEvent(row, event)
+        terminalStatesByModel.set(event.model_id, 'unverified')
         return
       }
+
+      const previousTerminal = terminalStatesByModel.get(event.model_id)
+      if (previousTerminal !== undefined) {
+        // Any conflicting duplicate terminal event in the same run (e.g. success
+        // followed by removable error, or already marked unverified) immediately
+        // downgrades the row to unverified and revokes removable eligibility.
+        if (previousTerminal === 'unverified' || previousTerminal !== rawStatus) {
+          markRowInvalidEvent(row)
+          terminalStatesByModel.set(event.model_id, 'unverified')
+          return
+        }
+      }
+
+      const rawCategory =
+        typeof event.error_category === 'string' ? event.error_category.trim() : ''
+      const rawErrorCode =
+        typeof event.error_code === 'string' ? event.error_code.trim() : ''
+      const hasContradictoryCode =
+        rawErrorCode !== '' && NON_REMOVABLE_ERROR_CODES.has(rawErrorCode.toLowerCase())
+      const hasStrictModelCategory = rawCategory === 'model_error'
+      const isExplicitlyNonAccountLevel =
+        event.account_level === undefined || event.account_level === false
 
       row.status = rawStatus as BatchRowStatus
       row.ttftMs = typeof event.ttft_ms === 'number' ? event.ttft_ms : null
       row.latencyMs = typeof event.latency_ms === 'number' ? event.latency_ms : null
       row.textPreview = event.text_preview || ''
       row.error = event.error || ''
-      row.errorCode = event.error_code || ''
-      row.errorCategory = event.error_category || ''
+      row.errorCode = rawErrorCode
+      row.errorCategory = rawCategory
       row.accountLevelError =
-        Boolean(event.account_level) ||
-        ACCOUNT_LEVEL_ERROR_CODES.has(row.errorCode) ||
-        ACCOUNT_LEVEL_ERROR_CATEGORIES.has(row.errorCategory)
+        event.account_level === true ||
+        ACCOUNT_LEVEL_ERROR_CODES.has(rawErrorCode) ||
+        ACCOUNT_LEVEL_ERROR_CATEGORIES.has(rawCategory)
       row.serverConfirmedFailure = row.status === 'error' && !row.accountLevelError
       row.removableFailure =
         row.status === 'error' &&
+        event.success === false &&
         event.removable_failure === true &&
-        !row.accountLevelError
+        hasStrictModelCategory &&
+        isExplicitlyNonAccountLevel &&
+        !row.accountLevelError &&
+        !hasContradictoryCode
+
+      if (previousTerminal === 'error' && !row.removableFailure) {
+        row.removableFailure = false
+      }
+      terminalStatesByModel.set(event.model_id, row.status)
       break
     }
 

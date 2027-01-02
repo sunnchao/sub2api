@@ -27,9 +27,18 @@ type poolHealthAccountRepo struct {
 	getByIDErr           error
 }
 
-func (r *poolHealthAccountRepo) GetByID(_ context.Context, _ int64) (*Account, error) {
+func (r *poolHealthAccountRepo) GetByID(_ context.Context, id int64) (*Account, error) {
 	if r.getByIDErr != nil {
 		return nil, r.getByIDErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, accounts := range r.pages {
+		for i := range accounts {
+			if accounts[i].ID == id {
+				return snapshotOAuthRefreshAccount(&accounts[i]), nil
+			}
+		}
 	}
 	return nil, ErrAccountNotFound
 }
@@ -578,7 +587,13 @@ func TestTokenRefreshService_SaturatedProviderPreservesConcurrencyAndActualQPSSt
 		providerQPS         = 20
 		attemptCount        = 8
 	)
-	repo := &poolHealthAccountRepo{}
+	accounts := make([]Account, 0, attemptCount)
+	for i := 0; i < attemptCount; i++ {
+		accounts = append(accounts, grokPoolAccount(int64(i+1)))
+	}
+	repo := &poolHealthAccountRepo{
+		pages: map[int64][]Account{0: accounts},
+	}
 	refresher := &poolHealthRefresher{
 		// The first two QPS-spaced attempts finish together. If queued callers
 		// reserve QPS slots before acquiring provider capacity, two expired

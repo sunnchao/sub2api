@@ -51,7 +51,125 @@ const (
 	BatchErrorCategoryUnknownError        = "unknown_error"
 )
 
-var batchHTTPStatusPattern = regexp.MustCompile(`(?i)(?:api\s+returned|api\s*返回|endpoint\s+returned|upstream\s+returned|returned\s+status|http)\s+(\d{3})\b|\((\d{3})\)`)
+var (
+	batchHTTPStatusPattern = regexp.MustCompile(`(?i)(?:api\s+returned|api\s*返回|endpoint\s+returned|upstream\s+returned|returned\s+status|http)\s+(\d{3})\b|\((\d{3})\)`)
+
+	// Strict model-subject rejection patterns (P0-3): require model/deployment/engine
+	// to be the direct subject or object of the rejection rather than generic
+	// "Not Found", "project does not exist", or "organization access" messages.
+	batchModelSubjectRejectionPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\b(?:the\s+)?(?:model|deployment|engine)\b[^.!?\n]{0,120}\b(?:does not exist|not found|is not found|was not found|cannot be found|could not be found|is not supported|not supported|unsupported|is not available|not available|unavailable|is invalid|not valid|invalid|not permitted|not allowed|not enabled|not authorized|has been deprecated|is deprecated|has been retired|decommissioned|not in whitelist)\b`),
+		regexp.MustCompile(`(?i)\b(?:unknown|invalid|unsupported|unrecognized|no such|deprecated|retired|decommissioned)\s+(?:model|deployment|engine)\b`),
+		regexp.MustCompile(`(?i)\b(?:model|deployment|engine)\s+(?:not found|not supported|not available|not permitted|not allowed|id is invalid|name is invalid)\b`),
+		regexp.MustCompile(`(?i)\b(?:do not have access to|does not have access to|not authorized to use|no access to|permission denied for|no available channel for)\s+(?:the\s+)?(?:model|deployment|engine)\b`),
+		regexp.MustCompile(`(?i)\bmodels/[a-z0-9._:/-]+\s+is\s+not\s+found\b`),
+		regexp.MustCompile(`(?i)\bmodel\s+[^\s,;]+\s+not\s+in\s+whitelist\b`),
+		regexp.MustCompile(`(?i)\bunsupported\s+bedrock\s+model\b`),
+		regexp.MustCompile(`(?i)\bnot\s+supported\s+on\s+opencode\b`),
+	}
+
+	batchExplicitModelErrorCodes = map[string]struct{}{
+		"model_not_found":      {},
+		"invalid_model":        {},
+		"unsupported_model":    {},
+		"model_not_supported":  {},
+		"unknown_model":        {},
+		"model_not_available":  {},
+		"model_unavailable":    {},
+		"model_decommissioned": {},
+		"model_deprecated":     {},
+		"model_retired":        {},
+		"deployment_not_found": {},
+		"deploymentnotfound":   {},
+		"engine_not_found":     {},
+		"model_access_denied":  {},
+		"model_not_allowed":    {},
+		"model_not_permitted":  {},
+	}
+
+	batchNonModelSubjectRejectionPattern = regexp.MustCompile(`(?i)\b(?:project|organization|org|workspace|tenant|account|subscription|billing|route|endpoint|path|url|api[\s_-]?key|token|user|consumer)\b[^.!?\n]{0,80}\b(?:does not exist|not found|is not found|invalid|unauthorized|forbidden|disabled|suspended|deleted)\b|\b(?:do not have access to|does not have access to|no access to|not authorized to access)\s+(?:this\s+|the\s+)?(?:project|organization|org|workspace|tenant|account|route|endpoint|resource)\b`)
+)
+
+type structuredUpstreamError struct {
+	code    string
+	errType string
+	message string
+	isJSON  bool
+}
+
+func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
+	var out structuredUpstreamError
+	trimmed := strings.TrimSpace(errMsg)
+	if trimmed == "" {
+		return out
+	}
+
+	startObj := strings.IndexByte(trimmed, '{')
+	startArr := strings.IndexByte(trimmed, '[')
+	start := -1
+	switch {
+	case startObj >= 0 && startArr >= 0:
+		if startObj < startArr {
+			start = startObj
+		} else {
+			start = startArr
+		}
+	case startObj >= 0:
+		start = startObj
+	case startArr >= 0:
+		start = startArr
+	default:
+		return out
+	}
+
+	candidate := strings.TrimSpace(trimmed[start:])
+	var raw any
+	if err := json.Unmarshal([]byte(candidate), &raw); err != nil {
+		return out
+	}
+	if arr, ok := raw.([]any); ok && len(arr) > 0 {
+		raw = arr[0]
+	}
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return out
+	}
+	out.isJSON = true
+
+	extractFromMap := func(m map[string]any) {
+		if m == nil {
+			return
+		}
+		if code, ok := m["code"].(string); ok && strings.TrimSpace(code) != "" && out.code == "" {
+			out.code = strings.TrimSpace(code)
+		}
+		if typ, ok := m["type"].(string); ok && strings.TrimSpace(typ) != "" && out.errType == "" {
+			out.errType = strings.TrimSpace(typ)
+		}
+		if status, ok := m["status"].(string); ok && strings.TrimSpace(status) != "" && out.errType == "" {
+			out.errType = strings.TrimSpace(status)
+		}
+		if msg, ok := m["message"].(string); ok && strings.TrimSpace(msg) != "" && out.message == "" {
+			out.message = strings.TrimSpace(msg)
+		}
+		if detail, ok := m["detail"].(string); ok && strings.TrimSpace(detail) != "" && out.message == "" {
+			out.message = strings.TrimSpace(detail)
+		}
+	}
+
+	if errField, exists := obj["error"]; exists {
+		switch typed := errField.(type) {
+		case map[string]any:
+			extractFromMap(typed)
+		case string:
+			if strings.TrimSpace(typed) != "" {
+				out.message = strings.TrimSpace(typed)
+			}
+		}
+	}
+	extractFromMap(obj)
+	return out
+}
 
 type responseWriterUnwrapper interface {
 	Unwrap() http.ResponseWriter
@@ -102,11 +220,11 @@ func extractBatchErrorHTTPStatus(errMsg string) int {
 }
 
 // classifyBatchTestError applies a strict, fail-closed whitelist for removable
-// model failures. Only confirmed model-level rejections (e.g., 404 model not
-// found or explicit model-unsupported/not-permitted 400/403/422 errors without
-// auth/quota/account signals) set removableFailure=true. All auth, credential,
-// quota, 5xx, transport, timeout, cancellation, and unknown errors keep
-// removableFailure=false.
+// model failures. HTML pages, generic 404/Not Found responses, wrong routes,
+// project/organization/account/auth/quota/5xx/transport/timeout/canceled/unknown
+// errors ALWAYS keep removableFailure=false. Only explicit structured model
+// error codes or unambiguous model-subject rejections under HTTP 400/403/404/422
+// (or local whitelist checks) set removableFailure=true.
 func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel bool, errMsg string) (category string, accountLevel bool, removableFailure bool) {
 	codeLower := strings.ToLower(strings.TrimSpace(errCode))
 	msgLower := strings.ToLower(strings.TrimSpace(errMsg))
@@ -129,8 +247,34 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		httpStatus = extractBatchErrorHTTPStatus(errMsg)
 	}
 
+	structured := extractStructuredUpstreamError(errMsg)
+	structCodeLower := strings.ToLower(strings.TrimSpace(structured.code))
+	structTypeLower := strings.ToLower(strings.TrimSpace(structured.errType))
+	structMsgLower := strings.ToLower(strings.TrimSpace(structured.message))
+
+	// 0. Unconditional HTML / reverse-proxy / wrong-route guard (never removable,
+	// even if the request URL path contains "model", e.g. Cannot POST /models/stream).
+	if containsAnySubstring(msgLower,
+		"<!doctype",
+		"<html",
+		"<head>",
+		"<body",
+		"</html>",
+		"cannot post ",
+		"cannot get ",
+		"cannot put ",
+		"cannot delete ",
+		"404 page not found",
+	) {
+		return BatchErrorCategoryAccountError, true, false
+	}
+
 	// 1. Account-level authentication / credential / configuration failures (never removable).
 	if httpStatus == http.StatusUnauthorized ||
+		structCodeLower == "invalid_api_key" ||
+		structCodeLower == "authentication_error" ||
+		structTypeLower == "authentication_error" ||
+		structTypeLower == "unauthenticated" ||
 		containsAnySubstring(msgLower,
 			"no api key available",
 			"no access token available",
@@ -169,6 +313,8 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	// 2. Account-level quota / billing / rate limit failures (never removable).
 	if httpStatus == http.StatusPaymentRequired ||
 		httpStatus == http.StatusTooManyRequests ||
+		structTypeLower == "rate_limit_error" ||
+		structTypeLower == "resource_exhausted" ||
 		containsAnySubstring(msgLower,
 			"insufficient_quota",
 			"insufficient balance",
@@ -220,47 +366,45 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		return BatchErrorCategoryTransportError, false, false
 	}
 
-	// 5. Explicit model-level failure whitelist.
-	if httpStatus == http.StatusNotFound {
-		// Guard against generic HTML/proxy 404 pages on a misconfigured base_url.
-		if containsAnySubstring(msgLower, "<!doctype", "<html", "404 page not found", "cannot post /") &&
-			!containsAnySubstring(msgLower, "model", "deployment", "engine") {
-			return BatchErrorCategoryAccountError, true, false
-		}
+	// 5. Strict model-level failure whitelist (HTTP 0 / 400 / 403 / 404 / 422 only).
+	statusAllowsModelError := httpStatus == 0 ||
+		httpStatus == http.StatusBadRequest ||
+		httpStatus == http.StatusForbidden ||
+		httpStatus == http.StatusNotFound ||
+		httpStatus == http.StatusUnprocessableEntity
+	if !statusAllowsModelError {
+		return BatchErrorCategoryUnknownError, false, false
+	}
+
+	// 5a. Explicit structured model error code whitelist.
+	if _, ok := batchExplicitModelErrorCodes[codeLower]; ok {
+		return BatchErrorCategoryModelError, false, true
+	}
+	if _, ok := batchExplicitModelErrorCodes[structCodeLower]; ok {
 		return BatchErrorCategoryModelError, false, true
 	}
 
-	isExplicitModelRejection := containsAnySubstring(msgLower,
-		"model_not_found",
-		"model not found",
-		"not_found_error",
-		"does not exist",
-		"model is not supported",
-		"unsupported model",
-		"unsupported bedrock model",
-		"not in whitelist",
-		"not supported on opencode",
-		"invalid model",
-		"invalid_model",
-		"unknown model",
-		"no such model",
-		"model not permitted",
-		"model not allowed",
-		"access to model",
-		"do not have access to",
-		"does not have access to",
-		"not authorized to use model",
-		"has been deprecated",
-		"has been retired",
-		"decommissioned",
-		"no available channel for model",
-		"model_not_available",
-		"is not found for api version",
-	)
+	evalMsg := msgLower
+	if structured.isJSON && structMsgLower != "" {
+		evalMsg = structMsgLower
+	}
 
-	if isExplicitModelRejection &&
-		(httpStatus == 0 || httpStatus == http.StatusBadRequest || httpStatus == http.StatusForbidden || httpStatus == http.StatusUnprocessableEntity) {
+	// 5b. Anthropic structured 404: {"type":"error","error":{"type":"not_found_error","message":"model: <id>"}}
+	if httpStatus == http.StatusNotFound &&
+		structTypeLower == "not_found_error" &&
+		strings.HasPrefix(strings.TrimSpace(evalMsg), "model:") {
 		return BatchErrorCategoryModelError, false, true
+	}
+
+	// 5c. Reject non-model subject errors (project/organization/workspace/account/route/etc.)
+	// unless a direct model-subject rejection pattern matches.
+	for _, pat := range batchModelSubjectRejectionPatterns {
+		if pat.MatchString(evalMsg) {
+			return BatchErrorCategoryModelError, false, true
+		}
+	}
+	if batchNonModelSubjectRejectionPattern.MatchString(evalMsg) {
+		return BatchErrorCategoryAccountError, true, false
 	}
 
 	return BatchErrorCategoryUnknownError, false, false
@@ -1050,12 +1194,14 @@ func (s *AccountTestService) BatchTestAccountConnections(
 	// Commit SSE headers and emit batch_start synchronously before spawning
 	// workers so an immediate write or FlushError failure cancels batchCtx
 	// deterministically before any prewarm or model probe starts.
+	initWriteFailed := false
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.WriteHeaderNow()
 	if initFlushErr := flushResponseWriter(c.Writer); initFlushErr != nil {
+		initWriteFailed = true
 		batchCancel()
 	} else if startPayload, marshalErr := json.Marshal(batchStartSSEEvent{
 		Type:        "batch_start",
@@ -1064,8 +1210,10 @@ func (s *AccountTestService) BatchTestAccountConnections(
 		Models:      models,
 	}); marshalErr == nil {
 		if _, writeErr := fmt.Fprintf(c.Writer, "data: %s\n\n", startPayload); writeErr != nil {
+			initWriteFailed = true
 			batchCancel()
 		} else if flushErr := flushResponseWriter(c.Writer); flushErr != nil {
+			initWriteFailed = true
 			batchCancel()
 		}
 	}
@@ -1082,75 +1230,84 @@ func (s *AccountTestService) BatchTestAccountConnections(
 
 	// Single writer goroutine owns c.Writer exclusively and emits keepalive comments.
 	// Any write/flush error or panic cancels batchCtx immediately so in-flight and
-	// queued worker probes stop without executing remaining models.
+	// queued worker probes stop without executing remaining models. Normal completion
+	// closes eventCh and waits for writerWg to flush every queued event (including
+	// batch_complete) BEFORE calling batchCancel(), preventing GOMAXPROCS=1 races.
 	eventCh := make(chan any, max(32, len(models)*4))
 	writerDone := make(chan struct{})
 	var writerWg sync.WaitGroup
-	writerWg.Add(1)
-	go func() {
-		defer writerWg.Done()
-		defer close(writerDone)
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("batch SSE writer recovered from panic: %v", r)
+	if initWriteFailed {
+		close(writerDone)
+	} else {
+		writerWg.Add(1)
+		go func() {
+			defer writerWg.Done()
+			defer close(writerDone)
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("batch SSE writer recovered from panic: %v", r)
+					batchCancel()
+					for range eventCh {
+					}
+				}
+			}()
+
+			ticker := time.NewTicker(keepaliveInterval)
+			defer ticker.Stop()
+
+			abortWriter := func() {
 				batchCancel()
 				for range eventCh {
 				}
 			}
+
+			for {
+				select {
+				case ev, ok := <-eventCh:
+					if !ok {
+						return
+					}
+					payload, marshalErr := json.Marshal(ev)
+					if marshalErr != nil {
+						continue
+					}
+					if _, writeErr := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); writeErr != nil {
+						abortWriter()
+						return
+					}
+					if flushErr := flushWriter(); flushErr != nil {
+						abortWriter()
+						return
+					}
+				case <-ticker.C:
+					if _, writeErr := fmt.Fprint(c.Writer, ": keepalive\n\n"); writeErr != nil {
+						abortWriter()
+						return
+					}
+					if flushErr := flushWriter(); flushErr != nil {
+						abortWriter()
+						return
+					}
+				}
+			}
 		}()
-
-		ticker := time.NewTicker(keepaliveInterval)
-		defer ticker.Stop()
-
-		abortWriter := func() {
-			batchCancel()
-			for range eventCh {
-			}
-		}
-
-		if batchCtx.Err() != nil {
-			abortWriter()
-			return
-		}
-
-		for {
-			select {
-			case ev, ok := <-eventCh:
-				if !ok {
-					return
-				}
-				payload, marshalErr := json.Marshal(ev)
-				if marshalErr != nil {
-					continue
-				}
-				if _, writeErr := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); writeErr != nil {
-					abortWriter()
-					return
-				}
-				if flushErr := flushWriter(); flushErr != nil {
-					abortWriter()
-					return
-				}
-			case <-ticker.C:
-				if _, writeErr := fmt.Fprint(c.Writer, ": keepalive\n\n"); writeErr != nil {
-					abortWriter()
-					return
-				}
-				if flushErr := flushWriter(); flushErr != nil {
-					abortWriter()
-					return
-				}
-			}
-		}
-	}()
+	}
 
 	var workersWg sync.WaitGroup
-	defer func() {
-		batchCancel()
-		workersWg.Wait()
-		close(eventCh)
-		writerWg.Wait()
-	}()
+	var cleanupOnce sync.Once
+	finishStream := func(cancelWorkersFirst bool) {
+		cleanupOnce.Do(func() {
+			if cancelWorkersFirst {
+				batchCancel()
+			}
+			workersWg.Wait()
+			close(eventCh)
+			writerWg.Wait()
+			batchCancel()
+		})
+	}
+	// Abnormal exits (panic / early return) cancel workers first, then drain writer.
+	defer finishStream(true)
 
 	emitEvent := func(ev any) {
 		select {
@@ -1329,6 +1486,10 @@ func (s *AccountTestService) BatchTestAccountConnections(
 		Canceled:   summary.Canceled,
 		DurationMs: summary.DurationMs,
 	})
+
+	// Normal completion: close eventCh and wait for writerWg to flush every
+	// queued event (including batch_complete) BEFORE canceling batchCtx.
+	finishStream(false)
 
 	return summary, nil
 }
