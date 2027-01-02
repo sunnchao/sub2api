@@ -57,10 +57,10 @@ type TestEvent struct {
 	Code     string `json:"code,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
 	// AudioURL / VideoURL are data: or https URLs for in-browser media players.
-	AudioURL  string `json:"audio_url,omitempty"`
-	VideoURL  string `json:"video_url,omitempty"`
-	MimeType  string `json:"mime_type,omitempty"`
-	Data      any    `json:"data,omitempty"`
+	AudioURL     string `json:"audio_url,omitempty"`
+	VideoURL     string `json:"video_url,omitempty"`
+	MimeType     string `json:"mime_type,omitempty"`
+	Data         any    `json:"data,omitempty"`
 	Success      bool   `json:"success,omitempty"`
 	Error        string `json:"error,omitempty"`
 	TTFTMs       *int64 `json:"ttft_ms,omitempty"`
@@ -2875,7 +2875,6 @@ func createGeminiTestPayload(modelID string, prompt string) []byte {
 func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
 	seenContent := false
-	seenFinish := false
 	var rawNonSSE strings.Builder
 
 	for {
@@ -2889,7 +2888,7 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 		if trimmed != "" && strings.HasPrefix(trimmed, "data:") {
 			jsonStr := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
 			if jsonStr == "[DONE]" {
-				if !seenContent && !seenFinish {
+				if !seenContent {
 					return s.sendErrorAndEnd(c, "Gemini stream finished without valid response output")
 				}
 				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
@@ -2934,7 +2933,6 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 
 						// Check for completion after extracting content
 						if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
-							seenFinish = true
 							s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 							return nil
 						}
@@ -2951,11 +2949,11 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 				}
 			}
 		} else if trimmed != "" && rawNonSSE.Len() < 4096 {
-			rawNonSSE.WriteString(trimmed)
+			_, _ = rawNonSSE.WriteString(trimmed)
 		}
 
 		if isEOF {
-			if seenFinish || seenContent {
+			if seenContent {
 				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 				return nil
 			}
@@ -3020,7 +3018,6 @@ func createOpenAIChatCompletionsTestPayload(modelID string, prompt string) map[s
 func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
 	seenContent := false
-	seenMessageStop := false
 	var rawNonSSE strings.Builder
 
 	for {
@@ -3034,7 +3031,7 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 		if trimmed != "" && sseDataPrefix.MatchString(trimmed) {
 			jsonStr := sseDataPrefix.ReplaceAllString(trimmed, "")
 			if jsonStr == "[DONE]" {
-				if !seenContent && !seenMessageStop {
+				if !seenContent {
 					return s.sendErrorAndEnd(c, "Anthropic stream finished without valid response output")
 				}
 				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
@@ -3054,7 +3051,6 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 						}
 					}
 				case "message_stop":
-					seenMessageStop = true
 					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 					return nil
 				case "error":
@@ -3068,11 +3064,11 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 				}
 			}
 		} else if trimmed != "" && rawNonSSE.Len() < 4096 {
-			rawNonSSE.WriteString(trimmed)
+			_, _ = rawNonSSE.WriteString(trimmed)
 		}
 
 		if isEOF {
-			if seenMessageStop || seenContent {
+			if seenContent {
 				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 				return nil
 			}

@@ -25,20 +25,20 @@ import (
 
 type batchTestAccountRepo struct {
 	mockAccountRepoForGemini
-	mu                    sync.Mutex
-	accounts              map[int64]*Account
-	setErrorCalls         int
-	setRateLimitedCalls   int
-	setTempUnschedCalls   int
-	setModelRateLimCalls  int
-	updateExtraCalls      int
-	clearErrorCalls       int
-	clearRateLimitCalls   int
-	updateCalls           int
-	updateCredCalls       int
-	removeExplicitCalls   int
-	lastUpdatedCreds      map[string]any
-	lastUpdatedExtra      map[string]any
+	mu                   sync.Mutex
+	accounts             map[int64]*Account
+	setErrorCalls        int
+	setRateLimitedCalls  int
+	setTempUnschedCalls  int
+	setModelRateLimCalls int
+	updateExtraCalls     int
+	clearErrorCalls      int
+	clearRateLimitCalls  int
+	updateCalls          int
+	updateCredCalls      int
+	removeExplicitCalls  int
+	lastUpdatedCreds     map[string]any
+	lastUpdatedExtra     map[string]any
 }
 
 func newBatchTestAccountRepo(accounts ...*Account) *batchTestAccountRepo {

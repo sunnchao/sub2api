@@ -434,7 +434,7 @@ func TestBatchTestAccountConnections_OpenAIAgentIdentityReadOnlyIsolation(t *tes
 			Status:      StatusActive,
 			Concurrency: 2,
 			Credentials: map[string]any{
-				"auth_mode":        OpenAIAuthModeAgentIdentity,
+				"auth_mode":         OpenAIAuthModeAgentIdentity,
 				"agent_runtime_id":  "runtime-ro-1",
 				"agent_private_key": privKeyB64,
 				// intentionally missing task_id
@@ -489,10 +489,10 @@ func TestBatchTestAccountConnections_OpenAIAgentIdentityReadOnlyIsolation(t *tes
 			Status:      StatusActive,
 			Concurrency: 1,
 			Credentials: map[string]any{
-				"auth_mode":        OpenAIAuthModeAgentIdentity,
+				"auth_mode":         OpenAIAuthModeAgentIdentity,
 				"agent_runtime_id":  "runtime-ro-2",
 				"agent_private_key": privKeyB64,
-				"task_id":          "existing-task-id",
+				"task_id":           "existing-task-id",
 			},
 		}
 		var upstreamCalls atomic.Int32
@@ -567,10 +567,10 @@ func (e *failingOAuthRefreshExecutor) Refresh(_ context.Context, _ *Account) (ma
 }
 
 // P1-8 regression:
-// 1. Prewarm failure short-circuits the batch cleanly with account_level: true
-//    instead of repeating N failing refreshes across workers.
-// 2. Gemini OAuth read-only auto_detect_project_id discovers project_id in memory
-//    so workers target Code Assist instead of misrouting to AI Studio, with zero DB writes.
+//  1. Prewarm failure short-circuits the batch cleanly with account_level: true
+//     instead of repeating N failing refreshes across workers.
+//  2. Gemini OAuth read-only auto_detect_project_id discovers project_id in memory
+//     so workers target Code Assist instead of misrouting to AI Studio, with zero DB writes.
 func TestBatchTestAccountConnections_PrewarmShortCircuitAndReadOnlyGeminiProjectDiscovery(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -795,9 +795,9 @@ func TestCloneAccountForBatchTest_DeepCopyIsolationUnderRace(t *testing.T) {
 }
 
 // P2-5 regression:
-// 1. Single-model TestAccountConnection initializes initAccountTestLogger only once
-//    (producing a single test_id field, never duplicated).
-// 2. OpenAI Compact probe omits ttft_ms because its completion message is local/synthetic.
+//  1. Single-model TestAccountConnection initializes initAccountTestLogger only once
+//     (producing a single test_id field, never duplicated).
+//  2. OpenAI Compact probe omits ttft_ms because its completion message is local/synthetic.
 func TestAccountTestLoggerInitOnceAndCompactOmitsSyntheticTTFT(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -1295,11 +1295,11 @@ func TestBatchTestAccountConnections_GeminiSecondReadOnlyRunPreservesCodeAssistP
 }
 
 // P1-F regression:
-// 1. AntigravityGatewayService.TestConnectionWithPrompt consumes the batch
-//    prewarmed token so testing 2 models reads the token cache ONCE (not 3x).
-// 2. When an Antigravity OAuth token is expired and the refresh lock is held,
-//    read-only batch prewarm fails cleanly with account_level=true,
-//    removable_failure=false instead of silently reusing the expired token.
+//  1. AntigravityGatewayService.TestConnectionWithPrompt consumes the batch
+//     prewarmed token so testing 2 models reads the token cache ONCE (not 3x).
+//  2. When an Antigravity OAuth token is expired and the refresh lock is held,
+//     read-only batch prewarm fails cleanly with account_level=true,
+//     removable_failure=false instead of silently reusing the expired token.
 func TestBatchTestAccountConnections_AntigravityConsumesPrewarmedTokenOnceAndShortCircuitsLockHeldExpired(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

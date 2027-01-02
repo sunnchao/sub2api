@@ -172,7 +172,7 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 
 	startObj := strings.IndexByte(trimmed, '{')
 	startArr := strings.IndexByte(trimmed, '[')
-	start := -1
+	var start int
 	switch {
 	case startObj >= 0 && startArr >= 0:
 		if startObj < startArr {
@@ -1816,7 +1816,7 @@ func (s *AccountTestService) runSingleBatchModelTest(
 			}
 		case "content":
 			if ev.Text != "" && !textPreviewFull {
-				textBuilder.WriteString(ev.Text)
+				_, _ = textBuilder.WriteString(ev.Text)
 				if len([]rune(textBuilder.String())) >= batchTestTextPreviewMaxRunes {
 					textPreviewFull = true
 				}
