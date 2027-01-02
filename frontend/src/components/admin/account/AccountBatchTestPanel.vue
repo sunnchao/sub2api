@@ -718,9 +718,9 @@ const isAllowedRemovableModelErrorCode = (errorCode: string): boolean => {
 interface TerminalModelFingerprint {
   status: BatchRowStatus
   errorCategory: string
-  accountLevel: boolean
+  rawAccountLevel: boolean
   errorCode: string
-  removableFailure: boolean
+  rawRemovableFailure: boolean
   lockedUnverified: boolean
 }
 
@@ -1472,10 +1472,19 @@ const handleBatchEvent = (
       const hasValidSuccess = typeof event.success === 'boolean'
       const hasValidAccountLevel =
         event.account_level === undefined || typeof event.account_level === 'boolean'
+      const hasValidErrorCodeType =
+        event.error_code === undefined || typeof event.error_code === 'string'
+      const hasValidErrorCategoryType =
+        event.error_category === undefined || typeof event.error_category === 'string'
+      const hasValidRemovableFailureType =
+        event.removable_failure === undefined || typeof event.removable_failure === 'boolean'
       const statusConsistent =
         hasValidStatus &&
         hasValidSuccess &&
         hasValidAccountLevel &&
+        hasValidErrorCodeType &&
+        hasValidErrorCategoryType &&
+        hasValidRemovableFailureType &&
         (rawStatus === 'success' ? event.success === true : event.success === false)
 
       if (!statusConsistent) {
@@ -1483,32 +1492,30 @@ const handleBatchEvent = (
         terminalStatesByModel.set(event.model_id, {
           status: 'unverified',
           errorCategory: '',
-          accountLevel: false,
+          rawAccountLevel: false,
           errorCode: 'invalid_event',
-          removableFailure: false,
+          rawRemovableFailure: false,
           lockedUnverified: true
         })
         return
       }
 
       const nextStatus = rawStatus as BatchRowStatus
-      const rawCategory =
-        typeof event.error_category === 'string' ? event.error_category.trim() : ''
-      const rawErrorCode =
-        typeof event.error_code === 'string' ? event.error_code.trim() : ''
+      const rawCategory = event.error_category === undefined ? '' : event.error_category.trim()
+      const rawErrorCode = event.error_code === undefined ? '' : event.error_code.trim()
+      const rawAccountLevel = event.account_level === true
+      const rawRemovableFailure = event.removable_failure === true
       const nextAccountLevel =
-        event.account_level === true ||
+        rawAccountLevel ||
         ACCOUNT_LEVEL_ERROR_CODES.has(rawErrorCode) ||
         ACCOUNT_LEVEL_ERROR_CATEGORIES.has(rawCategory)
       const hasStrictModelCategory = rawCategory === 'model_error'
-      const isExplicitlyNonAccountLevel =
-        event.account_level === undefined || event.account_level === false
       const nextRemovable =
         nextStatus === 'error' &&
         event.success === false &&
-        event.removable_failure === true &&
+        rawRemovableFailure &&
         hasStrictModelCategory &&
-        isExplicitlyNonAccountLevel &&
+        !rawAccountLevel &&
         !nextAccountLevel &&
         isAllowedRemovableModelErrorCode(rawErrorCode)
 
@@ -1518,26 +1525,26 @@ const handleBatchEvent = (
           markRowInvalidEvent(row)
           return
         }
-        const sameSemantics =
+        // Compare raw wire-protocol fields (R5-4) so derived normalization
+        // never masks conflicting flags such as account_level flipping true->false.
+        const sameProtocolEvent =
           previousTerminal.status === nextStatus &&
           previousTerminal.errorCategory === rawCategory &&
-          previousTerminal.accountLevel === nextAccountLevel &&
+          previousTerminal.rawAccountLevel === rawAccountLevel &&
           previousTerminal.errorCode === rawErrorCode &&
-          previousTerminal.removableFailure === nextRemovable
-        if (sameSemantics) {
+          previousTerminal.rawRemovableFailure === rawRemovableFailure
+        if (sameProtocolEvent) {
           return
         }
-        // Any conflicting duplicate terminal event in the same run (including
-        // same-status error events with conflicting category, account_level,
-        // error_code, or removable_failure) locks the row as unverified and
-        // permanently revokes removable eligibility for this run.
+        // Any conflicting duplicate terminal event in the same run locks the
+        // row as unverified and permanently revokes removable eligibility.
         markRowInvalidEvent(row)
         terminalStatesByModel.set(event.model_id, {
           status: 'unverified',
           errorCategory: '',
-          accountLevel: false,
+          rawAccountLevel: false,
           errorCode: 'invalid_event',
-          removableFailure: false,
+          rawRemovableFailure: false,
           lockedUnverified: true
         })
         return
@@ -1557,9 +1564,9 @@ const handleBatchEvent = (
       terminalStatesByModel.set(event.model_id, {
         status: nextStatus,
         errorCategory: rawCategory,
-        accountLevel: nextAccountLevel,
+        rawAccountLevel,
         errorCode: rawErrorCode,
-        removableFailure: nextRemovable,
+        rawRemovableFailure,
         lockedUnverified: false
       })
       break

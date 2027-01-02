@@ -1753,8 +1753,14 @@ func TestProjectIDBackfill_WarmCacheAndAntigravityDoNotOverwriteRotatedTokensOrR
 func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	runTypeSafe := func(t *testing.T, statusCode int, contentType, body string) map[string]any {
+	runTypeSafe := func(t *testing.T, modelID string, mapping map[string]any, statusCode int, contentType, body string) map[string]any {
 		t.Helper()
+		if modelID == "" {
+			modelID = "jev-a"
+		}
+		if mapping == nil {
+			mapping = map[string]any{modelID: modelID, "jev-b": "jev-b"}
+		}
 		acc := &Account{
 			ID:       650,
 			Platform: PlatformTypeSafe,
@@ -1763,7 +1769,7 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 			Credentials: map[string]any{
 				"api_key":       "ts-key",
 				"base_url":      "https://typesafe.example.com",
-				"model_mapping": map[string]any{"jev-a": "jev-a", "jev-b": "jev-b"},
+				"model_mapping": mapping,
 			},
 		}
 		upstream := &funcHTTPUpstream{handler: func(req *http.Request) (*http.Response, error) {
@@ -1782,12 +1788,12 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/650/test/batch", nil)
 		_, err := svc.BatchTestAccountConnections(c, acc.ID, BatchTestAccountInput{
-			ModelIDs:    []string{"jev-a"},
+			ModelIDs:    []string{modelID},
 			Concurrency: 1,
 		})
 		require.NoError(t, err)
 		for _, ev := range parseBatchSSEEvents(t, rec.Body.String()) {
-			if ev["type"] == "model_complete" && ev["model_id"] == "jev-a" {
+			if ev["type"] == "model_complete" && ev["model_id"] == modelID {
 				return ev
 			}
 		}
@@ -1797,6 +1803,8 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 
 	cases := []struct {
 		name          string
+		modelID       string
+		mapping       map[string]any
 		statusCode    int
 		contentType   string
 		body          string
@@ -1868,7 +1876,8 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 			wantCategory:  BatchErrorCategoryModelError,
 		},
 		{
-			name:          "Anthropic 404 not_found_error with model: prefix IS removable model_error",
+			name:          "Anthropic 404 not_found_error with exact tested model: ID IS removable model_error",
+			modelID:       "claude-nonexistent",
 			statusCode:    http.StatusNotFound,
 			contentType:   "application/json",
 			body:          `{"type":"error","error":{"type":"not_found_error","message":"model: claude-nonexistent"}}`,
@@ -1876,7 +1885,8 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 			wantCategory:  BatchErrorCategoryModelError,
 		},
 		{
-			name:          "Gemini 404 models/<id> is not found IS removable model_error",
+			name:          "Gemini 404 models/<tested-id> is not found IS removable model_error",
+			modelID:       "gemini-bad",
 			statusCode:    http.StatusNotFound,
 			contentType:   "application/json",
 			body:          `{"error":{"code":404,"message":"models/gemini-bad is not found for API version v1beta","status":"NOT_FOUND"}}`,
@@ -1967,11 +1977,130 @@ func TestBatchTestAccountConnections_R3StrictModelErrorWhitelist(t *testing.T) {
 			wantRemovable: true,
 			wantCategory:  BatchErrorCategoryModelError,
 		},
+		// R5-1 counterexamples: structured non-model param, ordinary nouns after
+		// "model" (input/configuration/output/metadata), Anthropic trailing clause,
+		// and non-matching model IDs must NEVER set removable_failure=true.
+		{
+			name:          "R5-1 400 param=messages Model input is invalid is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"code":"invalid_request_error","param":"messages","message":"Model input is invalid"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R5-1 no-param 400 Model input is invalid is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Model input is invalid"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R5-1 no-param 400 Model configuration is invalid is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Model configuration is invalid"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R5-1 no-param 400 Model output is invalid is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Model output is invalid"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R5-1 no-param 404 Model metadata not found is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Model metadata not found"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R5-1 404 Anthropic not_found_error with trailing project clause is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"type":"not_found_error","message":"model: jev-a, project not found"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryAccountError,
+		},
+		{
+			name:          "R5-1 404 Anthropic not_found_error with mismatched model ID is NOT removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"type":"not_found_error","message":"model: other-model-id"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R5-1 400 unquoted mismatched model ID is NOT removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Unsupported model other-model-id"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		{
+			name:          "R5-1 400 non-model param=temperature overrides matching model text",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"param":"temperature","message":"Unsupported model jev-a"}}`,
+			wantRemovable: false,
+			wantCategory:  BatchErrorCategoryUnknownError,
+		},
+		// R5-3 positive controls: unquoted rejections naming the exact tested or
+		// mapped/resolved model ID MUST be accepted as removable model_error.
+		{
+			name:          "R5-3 400 text/plain Unsupported model jev-a IS removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "text/plain",
+			body:          `Unsupported model jev-a`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "R5-3 400 JSON Invalid model jev-a IS removable",
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Invalid model jev-a"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "R5-3 404 text/plain Unknown model jev-a IS removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "text/plain",
+			body:          `Unknown model jev-a`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "R5-3 404 Anthropic not_found_error exact model: jev-a IS removable",
+			statusCode:    http.StatusNotFound,
+			contentType:   "application/json",
+			body:          `{"error":{"type":"not_found_error","message":"model: jev-a"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
+		{
+			name:          "R5-3 400 mapped resolved model ID Unsupported model upstream-jev-target IS removable",
+			modelID:       "alias-a",
+			mapping:       map[string]any{"alias-a": "upstream-jev-target", "jev-b": "jev-b"},
+			statusCode:    http.StatusBadRequest,
+			contentType:   "application/json",
+			body:          `{"error":{"message":"Unsupported model upstream-jev-target"}}`,
+			wantRemovable: true,
+			wantCategory:  BatchErrorCategoryModelError,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ev := runTypeSafe(t, tc.statusCode, tc.contentType, tc.body)
+			ev := runTypeSafe(t, tc.modelID, tc.mapping, tc.statusCode, tc.contentType, tc.body)
 			require.Equal(t, tc.wantCategory, ev["error_category"])
 			if tc.wantRemovable {
 				require.Equal(t, true, ev["removable_failure"])

@@ -1489,4 +1489,139 @@ describe('AccountTestModal', () => {
     expect(removeAccountModelsMock).toHaveBeenCalledWith(603, ['model-c'])
     wrapper.unmount()
   })
+
+  it('R5-1: 回放后端 param=messages 的 Model input is invalid 真实事件不能触发移除', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'jev-a', display_name: 'jev-a' },
+      { id: 'jev-b', display_name: 'jev-b' }
+    ])
+
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":1,"concurrency":1,"models":["jev-a"]}\n',
+        'data: {"error":"API returned 400: {\\"error\\":{\\"code\\":\\"invalid_request_error\\",\\"param\\":\\"messages\\",\\"message\\":\\"Model input is invalid\\"}}","error_category":"unknown_error","index":0,"latency_ms":12,"model_id":"jev-a","removable_failure":false,"status":"error","success":false,"type":"model_complete"}\n',
+        'data: {"type":"batch_complete","total":1,"succeeded":0,"failed":1,"skipped":0,"canceled":0,"duration_ms":15}\n'
+      ])
+    ) as any
+
+    const wrapper = mountModal({
+      id: 650,
+      name: 'TypeSafe Dual Mapping',
+      platform: 'typesafe',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: { 'jev-a': 'jev-a', 'jev-b': 'jev-b' }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    await checkboxes[0].setValue(true)
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=0')
+    expect(removeBtn.attributes('disabled')).toBeDefined()
+    expect(removeAccountModelsMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('R5-2 & R5-4: 非字符串 error_code（数字/null/对象）与原始 account_level 翻转均锁定 unverified 且不可移除', async () => {
+    getAvailableModels.mockResolvedValue([
+      { id: 'model-num', display_name: 'Num Code' },
+      { id: 'model-null', display_name: 'Null Code' },
+      { id: 'model-obj', display_name: 'Obj Code' },
+      { id: 'model-flip', display_name: 'Account Level Flip' },
+      { id: 'model-valid', display_name: 'Valid Removable' },
+      { id: 'model-keep', display_name: 'Keep' }
+    ])
+
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      createStreamResponse([
+        'data: {"type":"batch_start","total":5,"concurrency":2,"models":["model-num","model-null","model-obj","model-flip","model-valid"]}\n',
+        // R5-2: non-string error_code (number 401, null, object) must lock unverified and never bypass whitelist
+        'data: {"type":"model_complete","model_id":"model-num","index":0,"status":"error","success":false,"error":"unauthorized","error_code":401,"error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":10}\n',
+        'data: {"type":"model_complete","model_id":"model-null","index":1,"status":"error","success":false,"error":"null code","error_code":null,"error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":10}\n',
+        'data: {"type":"model_complete","model_id":"model-obj","index":2,"status":"error","success":false,"error":"obj code","error_code":{"code":"x"},"error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":10}\n',
+        // R5-4: two auth_error events identical except raw account_level flips true -> false
+        'data: {"type":"model_complete","model_id":"model-flip","index":3,"status":"error","success":false,"error":"cred err","error_code":"account_credential_error","error_category":"auth_error","account_level":true,"removable_failure":false,"latency_ms":10}\n',
+        'data: {"type":"model_complete","model_id":"model-flip","index":3,"status":"error","success":false,"error":"cred err","error_code":"account_credential_error","error_category":"auth_error","account_level":false,"removable_failure":false,"latency_ms":12}\n',
+        // Valid removable model_error with omitted error_code (undefined) still works
+        'data: {"type":"model_complete","model_id":"model-valid","index":4,"status":"error","success":false,"error":"404 model not found","error_category":"model_error","account_level":false,"removable_failure":true,"latency_ms":15}\n',
+        'data: {"type":"batch_complete","total":5,"succeeded":0,"failed":5,"skipped":0,"canceled":0,"duration_ms":20}\n'
+      ])
+    ) as any
+
+    removeAccountModelsMock.mockResolvedValueOnce({
+      removed_models: ['model-valid'],
+      remaining_count: 5,
+      skipped_models: [],
+      explicit_source: 'model_mapping',
+      explicit_models: ['model-num', 'model-null', 'model-obj', 'model-flip', 'model-keep'],
+      explicit_total_count: 5,
+      available_models: [
+        { id: 'model-num', display_name: 'Num Code' },
+        { id: 'model-null', display_name: 'Null Code' },
+        { id: 'model-obj', display_name: 'Obj Code' },
+        { id: 'model-flip', display_name: 'Account Level Flip' },
+        { id: 'model-keep', display_name: 'Keep' }
+      ]
+    })
+
+    const wrapper = mountModal({
+      id: 651,
+      name: 'R5-2 and R5-4 Account',
+      platform: 'openai',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        model_mapping: {
+          'model-num': 'model-num',
+          'model-null': 'model-null',
+          'model-obj': 'model-obj',
+          'model-flip': 'model-flip',
+          'model-valid': 'model-valid',
+          'model-keep': 'model-keep'
+        }
+      }
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchModelTestTab'))!.trigger('click')
+    await flushPromises()
+
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    for (let i = 0; i < 5; i++) {
+      await checkboxes[i].setValue(true)
+    }
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.testSelected'))!.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const rows = wrapper.findAll('tbody tr')
+    // R5-2: all 3 malformed error_code rows locked unverified
+    expect(rows[0].text()).toContain('admin.accounts.batchTest.statusUnverified')
+    expect(rows[1].text()).toContain('admin.accounts.batchTest.statusUnverified')
+    expect(rows[2].text()).toContain('admin.accounts.batchTest.statusUnverified')
+    // R5-4: raw account_level flip true -> false locked unverified (NOT statusFailed)
+    expect(rows[3].text()).toContain('admin.accounts.batchTest.statusUnverified')
+    expect(rows[3].text()).not.toContain('admin.accounts.batchTest.statusFailed')
+
+    // Only model-valid (omitted error_code + model_error + removable_failure=true) is removable
+    const removeBtn = wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.removeFailedModels'))!
+    expect(removeBtn.text()).toContain('count=1')
+    await removeBtn.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('admin.accounts.batchTest.confirmRemove'))!.trigger('click')
+    await flushPromises()
+
+    expect(removeAccountModelsMock).toHaveBeenCalledTimes(1)
+    expect(removeAccountModelsMock).toHaveBeenCalledWith(651, ['model-valid'])
+    wrapper.unmount()
+  })
 })

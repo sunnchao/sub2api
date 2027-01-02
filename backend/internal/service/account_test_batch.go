@@ -52,18 +52,60 @@ const (
 )
 
 var (
-	batchHTTPStatusPattern = regexp.MustCompile(`(?i)(?:api\s+returned|api\s*返回|endpoint\s+returned|upstream\s+returned|returned\s+status|http)\s+(\d{3})\b|\((\d{3})\)`)
+	batchHTTPStatusPattern        = regexp.MustCompile(`(?i)(?:api\s+returned|api\s*返回|endpoint\s+returned|upstream\s+returned|returned\s+status|http)\s+(\d{3})\b|\((\d{3})\)`)
+	batchHTTPMessagePrefixPattern = regexp.MustCompile(`(?i)^(?:api\s+returned|api\s*返回|endpoint\s+returned|upstream\s+returned|returned\s+status|http)\s+\d{3}\s*[:：-]\s*`)
 
-	// Strict model-subject rejection patterns (R4-1): require model/deployment/engine
-	// (+ optional single identifier) to be the direct subject or object of a compact
-	// rejection predicate. Never match cross-clause verbs or "Unsupported model parameter".
-	batchModelSubjectRejectionPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\b(?:the\s+)?(?:model|deployment|engine)(?:\s+['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)?\s+(?:does not exist|is not found|was not found|cannot be found|could not be found|not found|is not supported|not supported|is unsupported|is not available|not available|is unavailable|is invalid|is not valid|is not permitted|not permitted|is not allowed|not allowed|is not enabled|is not authorized|has been deprecated|is deprecated|has been retired|is retired|has been decommissioned|is decommissioned|not in whitelist)\b`),
-		regexp.MustCompile(`(?i)\b(?:unknown|invalid|unsupported|unrecognized|no such|deprecated|retired|decommissioned)\s+(?:model|deployment|engine)(?:\s*[:=]\s*['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?|\s+['"\x60][a-z0-9._:/@-]{1,128}['"\x60]|\s*(?:$|[.!?,;]))`),
-		regexp.MustCompile(`(?i)\b(?:do not have access to|does not have access to|not authorized to use|no access to|permission denied for|no available channel for)\s+(?:the\s+)?(?:model|deployment|engine)(?:\s+['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)?(?:\s*(?:$|[.!?,;]))`),
-		regexp.MustCompile(`(?i)\bmodels/[a-z0-9._:/@-]+\s+is\s+not\s+found\b`),
-		regexp.MustCompile(`(?i)\bunsupported\s+bedrock\s+model\b`),
-		regexp.MustCompile(`(?i)\bnot\s+supported\s+on\s+opencode\b`),
+	// Strict Anthropic 404 model-not-found pattern: entire message must be
+	// "model: <id>" with no trailing failure clause (e.g. ", project not found"),
+	// and <id> must match the tested/resolved model ID.
+	batchAnthropicModelPrefixPattern = regexp.MustCompile(`(?i)^model:\s*([^\s,;]+)\s*$`)
+
+	// Strict model-ID-bound rejection patterns (R5-1 + R5-3): capture group 1
+	// is ALWAYS verified against the tested/resolved model ID set so ordinary
+	// nouns after "model" (input, configuration, output, response, metadata,
+	// etc.) can never be mistaken for a model ID, while unquoted rejections
+	// naming the actual tested ID (e.g. "Unsupported model jev-a") are accepted.
+	batchModelIDCapturePatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\b(?:the\s+)?(?:model|deployment|engine)\s+(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)\s+(?:does not exist|is not found|was not found|cannot be found|could not be found|not found|is not supported|not supported|is unsupported|is not available|not available|is unavailable|is invalid|is not valid|is not permitted|not permitted|is not allowed|not allowed|is not enabled|is not authorized|has been deprecated|is deprecated|has been retired|is retired|has been decommissioned|is decommissioned|not in whitelist)\b`),
+		regexp.MustCompile(`(?i)\b(?:unknown|invalid|unsupported|unrecognized|no such|deprecated|retired|decommissioned)\s+(?:model|deployment|engine)(?:\s*[:=]\s*|\s+)(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)(?:\s*(?:$|[.!?,;]))`),
+		regexp.MustCompile(`(?i)\b(?:do not have access to|does not have access to|not authorized to use|no access to|permission denied for|no available channel for)\s+(?:the\s+)?(?:model|deployment|engine)\s+(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)(?:\s*(?:$|[.!?,;]))`),
+		regexp.MustCompile(`(?i)\b(models/[a-z0-9._:/@-]+)\s+is\s+not\s+found\b`),
+		regexp.MustCompile(`(?i)\bunsupported\s+bedrock\s+model:\s*(['"\x60]?[a-z0-9._:/@-]{1,128}['"\x60]?)`),
+	}
+
+	// Standalone minimal model rejection phrases (entire trimmed message with
+	// trailing punctuation stripped) when no model identifier is echoed back.
+	batchStandaloneModelErrorPhrases = map[string]struct{}{
+		"unknown model":             {},
+		"invalid model":             {},
+		"unsupported model":         {},
+		"model not found":           {},
+		"model does not exist":      {},
+		"model is not found":        {},
+		"model is not supported":    {},
+		"model not supported":       {},
+		"model not permitted":       {},
+		"model not allowed":         {},
+		"model not available":       {},
+		"model is not available":    {},
+		"model is invalid":          {},
+		"no such model":             {},
+		"deprecated model":          {},
+		"model has been deprecated": {},
+		"model is deprecated":       {},
+		"deployment not found":      {},
+		"unknown deployment":        {},
+		"invalid deployment":        {},
+	}
+
+	batchAllowedModelParamNames = map[string]struct{}{
+		"model":         {},
+		"model_id":      {},
+		"modelid":       {},
+		"deployment":    {},
+		"deployment_id": {},
+		"engine":        {},
+		"engine_id":     {},
 	}
 
 	batchExplicitModelErrorCodes = map[string]struct{}{
@@ -103,7 +145,8 @@ var (
 	}
 
 	// Non-model subject/parameter/route/account nouns that unconditionally block
-	// text-fallback removable classification (evaluated BEFORE positive patterns).
+	// text-fallback removable classification (evaluated BEFORE Anthropic model:
+	// prefix and BEFORE any positive text patterns).
 	batchNonModelBlockerWordPattern = regexp.MustCompile(`(?i)\b(?:project|organization|org|workspace|tenant|account|subscription|billing|endpoint|parameter|parameters|param|params|route|path|url|uri|quota|rate[\s_-]?limit|api[\s_-]?key|token|credential|credentials|cookie|session|header|headers|consumer)\b`)
 
 	batchNonModelAccountCodeHintPattern = regexp.MustCompile(`(?i)(?:project|org|organization|workspace|tenant|account|endpoint|route|resource|billing|subscription|auth|credential|permission|key|token)`)
@@ -113,6 +156,7 @@ type structuredUpstreamError struct {
 	code    string
 	errType string
 	message string
+	param   string
 	isJSON  bool
 }
 
@@ -174,6 +218,12 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 		if detail, ok := m["detail"].(string); ok && strings.TrimSpace(detail) != "" && out.message == "" {
 			out.message = strings.TrimSpace(detail)
 		}
+		for _, paramKey := range []string{"param", "field", "parameter"} {
+			if p, ok := m[paramKey].(string); ok && strings.TrimSpace(p) != "" && out.param == "" {
+				out.param = strings.TrimSpace(p)
+				break
+			}
+		}
 	}
 
 	if errField, exists := obj["error"]; exists {
@@ -188,6 +238,43 @@ func extractStructuredUpstreamError(errMsg string) structuredUpstreamError {
 	}
 	extractFromMap(obj)
 	return out
+}
+
+func buildTestedModelIDSet(testedModelIDs []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(testedModelIDs)*2)
+	for _, raw := range testedModelIDs {
+		id := strings.ToLower(strings.TrimSpace(raw))
+		if id == "" {
+			continue
+		}
+		out[id] = struct{}{}
+		if trimmed := strings.TrimPrefix(id, "models/"); trimmed != id && trimmed != "" {
+			out[trimmed] = struct{}{}
+		}
+	}
+	return out
+}
+
+func matchesTestedModelID(candidate string, testedSet map[string]struct{}) bool {
+	if len(testedSet) == 0 {
+		return false
+	}
+	clean := strings.TrimSpace(candidate)
+	clean = strings.Trim(clean, "'\"`()[]{}")
+	clean = strings.TrimRight(clean, ".,;:!?")
+	clean = strings.ToLower(strings.TrimSpace(clean))
+	if clean == "" {
+		return false
+	}
+	if _, ok := testedSet[clean]; ok {
+		return true
+	}
+	if trimmed := strings.TrimPrefix(clean, "models/"); trimmed != clean && trimmed != "" {
+		if _, ok := testedSet[trimmed]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 type responseWriterUnwrapper interface {
@@ -244,7 +331,7 @@ func extractBatchErrorHTTPStatus(errMsg string) int {
 // errors ALWAYS keep removableFailure=false. Only explicit structured model
 // error codes or unambiguous model-subject rejections under HTTP 400/403/404/422
 // (or local whitelist checks) set removableFailure=true.
-func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel bool, errMsg string) (category string, accountLevel bool, removableFailure bool) {
+func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel bool, errMsg string, testedModelIDs ...string) (category string, accountLevel bool, removableFailure bool) {
 	codeLower := strings.ToLower(strings.TrimSpace(errCode))
 	msgLower := strings.ToLower(strings.TrimSpace(errMsg))
 
@@ -270,6 +357,7 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	structCodeLower := strings.ToLower(strings.TrimSpace(structured.code))
 	structTypeLower := strings.ToLower(strings.TrimSpace(structured.errType))
 	structMsgLower := strings.ToLower(strings.TrimSpace(structured.message))
+	structParamLower := strings.ToLower(strings.TrimSpace(structured.param))
 
 	// 0. Unconditional HTML / reverse-proxy / wrong-route guard (never removable,
 	// even if the request URL path contains "model", e.g. Cannot POST /models/stream).
@@ -395,7 +483,16 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		return BatchErrorCategoryUnknownError, false, false
 	}
 
-	// 5a. Explicit structured model error code whitelist.
+	// 5a. Structured non-model parameter gate (R5-1): if the upstream explicitly
+	// attributes the error to a non-model request field (e.g. param="messages",
+	// "input", "temperature"), unconditionally reject removable_failure.
+	if structParamLower != "" {
+		if _, ok := batchAllowedModelParamNames[structParamLower]; !ok {
+			return BatchErrorCategoryUnknownError, false, false
+		}
+	}
+
+	// 5b. Explicit structured model error code whitelist.
 	if _, ok := batchExplicitModelErrorCodes[codeLower]; ok {
 		return BatchErrorCategoryModelError, false, true
 	}
@@ -403,7 +500,7 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		return BatchErrorCategoryModelError, false, true
 	}
 
-	// 5b. Fail-closed structured non-model code gate: if the probe or upstream
+	// 5c. Fail-closed structured non-model code gate: if the probe or upstream
 	// returned a specific business error code (not in the explicit model-code
 	// whitelist and not a generic protocol container code), NEVER fall through
 	// to text matching (e.g. project_not_found, endpoint_not_found,
@@ -428,18 +525,14 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 	evalMsg := msgLower
 	if structured.isJSON && structMsgLower != "" {
 		evalMsg = structMsgLower
+	} else {
+		evalMsg = strings.TrimSpace(batchHTTPMessagePrefixPattern.ReplaceAllString(evalMsg, ""))
 	}
 
-	// 5c. Anthropic structured 404: {"type":"error","error":{"type":"not_found_error","message":"model: <id>"}}
-	if httpStatus == http.StatusNotFound &&
-		structTypeLower == "not_found_error" &&
-		strings.HasPrefix(strings.TrimSpace(evalMsg), "model:") {
-		return BatchErrorCategoryModelError, false, true
-	}
-
-	// 5d. Non-model subject/parameter/route blocker evaluated BEFORE any text
-	// fallback so messages mentioning project, organization, workspace, endpoint,
-	// parameter, route, etc. can never be misclassified as removable model errors.
+	// 5d. Non-model subject/parameter/route blocker evaluated BEFORE Anthropic
+	// model: prefix and BEFORE any text fallback so messages mentioning project,
+	// organization, workspace, endpoint, parameter, route, etc. can never be
+	// misclassified as removable model errors.
 	if batchNonModelBlockerWordPattern.MatchString(evalMsg) {
 		if batchNonModelAccountCodeHintPattern.MatchString(evalMsg) {
 			return BatchErrorCategoryAccountError, true, false
@@ -447,11 +540,35 @@ func classifyBatchTestError(httpStatus int, errCode string, explicitAccountLevel
 		return BatchErrorCategoryUnknownError, false, false
 	}
 
-	// 5e. Tightened direct model-subject rejection text fallback.
-	for _, pat := range batchModelSubjectRejectionPatterns {
-		if pat.MatchString(evalMsg) {
-			return BatchErrorCategoryModelError, false, true
+	testedSet := buildTestedModelIDSet(testedModelIDs)
+
+	// 5e. Strict Anthropic 404: {"type":"error","error":{"type":"not_found_error","message":"model: <id>"}}
+	// Entire message must strictly equal "model: <id>" where <id> matches the
+	// tested/resolved model ID (rejecting e.g. "model: jev-a, project not found").
+	if httpStatus == http.StatusNotFound && structTypeLower == "not_found_error" {
+		if m := batchAnthropicModelPrefixPattern.FindStringSubmatch(strings.TrimSpace(evalMsg)); len(m) == 2 {
+			if matchesTestedModelID(m[1], testedSet) {
+				return BatchErrorCategoryModelError, false, true
+			}
 		}
+	}
+
+	// 5f. Model-ID-bound text fallback (R5-1 + R5-3): any captured identifier
+	// MUST strictly equal the requested or resolved model ID so ordinary nouns
+	// like "Model input is invalid" or "Model configuration is invalid" are
+	// unconditionally rejected while unquoted "Unsupported model jev-a" passes.
+	for _, pat := range batchModelIDCapturePatterns {
+		if m := pat.FindStringSubmatch(evalMsg); len(m) == 2 {
+			if matchesTestedModelID(m[1], testedSet) {
+				return BatchErrorCategoryModelError, false, true
+			}
+		}
+	}
+
+	// 5g. Standalone minimal model rejection phrase (entire message, no extra nouns).
+	minimalPhrase := strings.TrimSpace(strings.TrimRight(evalMsg, ".!?;:"))
+	if _, ok := batchStandaloneModelErrorPhrases[minimalPhrase]; ok {
+		return BatchErrorCategoryModelError, false, true
 	}
 
 	return BatchErrorCategoryUnknownError, false, false
@@ -1748,7 +1865,7 @@ func (s *AccountTestService) runSingleBatchModelTest(
 	if errText == "" {
 		errText = "Test failed"
 	}
-	errCategory, classifiedAccountLevel, removableFailure := classifyBatchTestError(httpStatus, errCode, isAccountLevel, errText)
+	errCategory, classifiedAccountLevel, removableFailure := classifyBatchTestError(httpStatus, errCode, isAccountLevel, errText, job.modelID, finalResolved)
 	errText = logredact.RedactText(errText, "api_key", "authorization")
 	errText = truncateString(errText, 2048)
 
